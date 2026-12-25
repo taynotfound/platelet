@@ -1,0 +1,261 @@
+/// Turns Adblock Plus filter lists (EasyList and friends) into WebKit content-blocker JSON.
+/// Filters WebKit cannot express are left out rather than approximated.
+namespace platelet.adblock
+
+/// WebKit refuses a rule set larger than this.
+pub const MAX_RULES: u64 = 149_000
+
+pub struct Rules { pub json: std.bytes.Bytes, pub count: u64 }
+
+struct Out { json: std.bytes.Bytes, allow: std.bytes.Bytes, count: u64 }
+
+/// What the `$options` of a filter ask for.
+struct Options {
+    types: Vec<str> = []
+    not_types: Vec<str> = []
+    frame: bool = false
+    party: str = ""
+    on: Vec<str> = []
+    off: Vec<str> = []
+}
+
+const ALL: [str; 10] = ["image", "style-sheet", "script", "font", "media", "popup", "ping", "fetch", "websocket", "other"]
+
+fn webkit_type(name: str) -> str {
+    match name {
+        "image" => "image"
+        "stylesheet" => "style-sheet"
+        "script" => "script"
+        "font" => "font"
+        "media" => "media"
+        "popup" => "popup"
+        "ping" => "ping"
+        "xmlhttprequest" => "fetch"
+        "websocket" => "websocket"
+        "other" => "other"
+        "object" => "other"
+        _ => ""
+    }
+}
+
+fn plain_domain(d: str) -> bool {
+    if d.is_empty() { return false }
+    for i in 0..d.len() {
+        let c = d.byte(i)
+        let fine = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+        if !fine { return false }
+    }
+    true
+}
+
+/// The parsed options, or `.None` when one of them has no WebKit equivalent.
+fn options(text: str) -> Option<Options> {
+    let o = Options {}
+    if text.is_empty() { return .Some(move o) }
+    let parts = text.split(",")
+    for raw in parts {
+        let p = raw.trim().clone()
+        if p == "third-party" || p == "3p" { o.party = "third-party"; continue }
+        if p == "~third-party" || p == "1p" || p == "first-party" { o.party = "first-party"; continue }
+        if p == "subdocument" { o.frame = true; continue }
+        if p == "~subdocument" || p == "important" || p == "all" { continue }
+        if p.starts_with("domain=") {
+            let names: str = p[7..p.len()].clone()
+            let list = names.split("|")
+            for d in list {
+                let off = d.starts_with("~")
+                let name: str = if off { d[1..d.len()].clone() } else { d.clone() }
+                if !plain_domain(name) { return .None }
+                if off { o.off.push(name) } else { o.on.push(name) }
+            }
+            continue
+        }
+        let no = p.starts_with("~")
+        let bare: str = if no { p[1..p.len()].clone() } else { p.clone() }
+        let t = webkit_type(bare)
+        if t.is_empty() { return .None }
+        if no { o.not_types.push(t) } else { o.types.push(t) }
+    }
+    .Some(move o)
+}
+
+fn put(mut b: std.bytes.Bytes, s: str) { for i in 0..s.len() { b.push_byte(s.byte(i)) } }
+
+/// Appends `s` as the inside of a JSON string.
+fn put_json(mut b: std.bytes.Bytes, s: str) {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == '\\' { b.push_byte('\\') }
+        if c >= 32 { b.push_byte(c) }
+    }
+}
+
+fn put_list(mut b: std.bytes.Bytes, names: Vec<str>, before: str) {
+    b.push_byte('[')
+    let first = true
+    for n in names {
+        if !first { b.push_byte(',') }
+        first = false
+        b.push_byte('"')
+        put(mut b, before)
+        put_json(mut b, n)
+        b.push_byte('"')
+    }
+    b.push_byte(']')
+}
+
+/// The WebKit regular expression for an address pattern, or `.None` for one it cannot hold.
+fn pattern(p: str) -> Option<str> {
+    let out = std.bytes.Bytes.with_capacity(p.len() * 2 + 32)
+    let i: u64 = 0
+    let n = p.len()
+    if p.starts_with("||") { put(mut out, "^[a-z-]+://([^/]+\\.)?"); i = 2 } else if p.starts_with("|") { out.push_byte('^'); i = 1 }
+    while i < n {
+        let c = p.byte(i)
+        if c >= 127 || c <= 32 { return .None }
+        if c == '*' {
+            // A star at either end says nothing.
+            if i > 0 && i + 1 < n { put(mut out, ".*") }
+        } else if c == '^' {
+            // The end of the address also counts as a separator, so a last one is dropped
+            // unless a host stands before it, which a slash always follows.
+            if i + 1 < n || p.starts_with("||") { put(mut out, "[^a-z0-9_.%-]") }
+        } else if c == '|' {
+            if i + 1 != n { return .None }
+            out.push_byte('$')
+        } else {
+            let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            if !word && c != '/' && c != '-' && c != '_' && c != ':' && c != '=' && c != '&' && c != '%' && c != ',' && c != ';' && c != '~' && c != '@' && c != '!' && c != '#' && c != '<' && c != '>' && c != '\'' && c != '"' && c != ' ' {
+                out.push_byte('\\')
+            }
+            out.push_byte(c)
+        }
+        i += 1
+    }
+    if out.len() == 0 { return .None }
+    let regex = out.to_str() ?? return .None
+    .Some(regex)
+}
+
+fn put_rule(mut b: std.bytes.Bytes, regex: str, o: Options, types: Vec<str>, frame: bool, action: str) {
+    put(mut b, "{\"trigger\":{\"url-filter\":\"")
+    put_json(mut b, regex)
+    put(mut b, "\",\"resource-type\":")
+    put_list(mut b, types, "")
+    if frame { put(mut b, ",\"load-context\":[\"child-frame\"]") }
+    if !o.party.is_empty() { put(mut b, ",\"load-type\":[\""); put(mut b, o.party); put(mut b, "\"]") }
+    if o.on.len() > 0 { put(mut b, ",\"if-domain\":"); put_list(mut b, o.on, "*") }
+    else if o.off.len() > 0 { put(mut b, ",\"unless-domain\":"); put_list(mut b, o.off, "*") }
+    put(mut b, "},\"action\":{\"type\":\"")
+    put(mut b, action)
+    put(mut b, "\"}},\n")
+}
+
+fn network(mut out: Out, line: str) {
+    let allow = line.starts_with("@@")
+    let body: str = if allow { line[2..line.len()].clone() } else { line.clone() }
+    let cut = body.len()
+    let rest = ""
+    if body.contains("$") {
+        // The options follow the last dollar sign.
+        let i = body.len()
+        while i > 0 {
+            i -= 1
+            if body.byte(i) == '$' { break }
+        }
+        cut = i
+        rest = body[i + 1..body.len()].clone()
+    }
+    let address: str = body[0..cut].clone()
+    if address.len() > 1 && address.starts_with("/") && address.ends_with("/") { return }
+    let o = options(rest) ?? return
+    // Without an address, a filter must at least name the sites it is for.
+    if address.len() < 3 && o.on.len() == 0 { return }
+    let regex = if address.is_empty() || address == "*" { ".*".clone() } else { pattern(address) ?? return }
+    let action = if allow { "ignore-previous-rules" } else { "block" }
+    let types: Vec<str> = []
+    if o.types.len() > 0 { for t in o.types { types.push(t.clone()) } }
+    else if !o.frame { for t in ALL { if !has(o.not_types, t) { types.push(t.clone()) } } }
+    if types.len() > 0 {
+        if allow { put_rule(mut out.allow, regex, o, types, false, action) } else { put_rule(mut out.json, regex, o, types, false, action) }
+        out.count += 1
+    }
+    if o.frame {
+        let doc: Vec<str> = ["document"]
+        if allow { put_rule(mut out.allow, regex, o, doc, true, action) } else { put_rule(mut out.json, regex, o, doc, true, action) }
+        out.count += 1
+    }
+}
+
+fn has(list: Vec<str>, s: str) -> bool {
+    for x in list { if x == s { return true } }
+    false
+}
+
+/// Selectors only Adblock's own engine understands.
+fn special(sel: str) -> bool {
+    sel.contains(":-abp") || sel.contains(":has-text") || sel.contains(":matches-") || sel.contains(":xpath") || sel.contains(":upward") || sel.contains(":remove") || sel.contains(":style") || sel.contains("+js(") || sel.contains(":contains(")
+}
+
+fn hiding(mut out: Out, domains: str, sel: str, exceptions: std.Map<str, str>) {
+    if sel.is_empty() || special(sel) { return }
+    let on: Vec<str> = []
+    let off: Vec<str> = []
+    if !domains.is_empty() {
+        let list = domains.split(",")
+        for d in list {
+            let no = d.starts_with("~")
+            let name: str = if no { d[1..d.len()].clone() } else { d.clone() }
+            if !plain_domain(name) { return }
+            if no { off.push(name) } else { on.push(name) }
+        }
+    }
+    if on.len() == 0 {
+        if exceptions.lookup_str(sel) is .Some(list) {
+            let names = list.split(",")
+            for d in names {
+                // An exception for every site switches the filter off.
+                if d.is_empty() { return }
+                if plain_domain(d) { off.push(d.clone()) }
+            }
+        }
+    }
+    put(mut out.json, "{\"trigger\":{\"url-filter\":\".*\"")
+    if on.len() > 0 { put(mut out.json, ",\"if-domain\":"); put_list(mut out.json, on, "*") }
+    else if off.len() > 0 { put(mut out.json, ",\"unless-domain\":"); put_list(mut out.json, off, "*") }
+    put(mut out.json, "},\"action\":{\"type\":\"css-display-none\",\"selector\":\"")
+    put_json(mut out.json, sel)
+    put(mut out.json, "\"}},\n")
+    out.count += 1
+}
+
+/// Converts whole lists. Exceptions come last, since WebKit lets later rules undo earlier ones.
+pub fn convert(text: str) -> Rules {
+    let lines = text.split("\n")
+    let exceptions: std.Map<str, str> = std.Map.new<str, str>()
+    for line in lines {
+        if line.starts_with("!") { continue }
+        let at = line.find("#@#") ?? continue
+        let sel: str = line[at + 3..line.len()].trim().clone()
+        let names: str = line[0..at].clone()
+        let all = if exceptions.lookup_str(sel) is .Some(old) { "$old,$names" } else { names }
+        let _ = exceptions.insert(sel, all)
+    }
+    let out = Out { json: std.bytes.Bytes.with_capacity(text.len() * 5), allow: std.bytes.Bytes.with_capacity(65536), count: 0 }
+    out.json.push_byte('[')
+    for raw in lines {
+        if out.count >= MAX_RULES { break }
+        let line = raw.trim().clone()
+        if line.is_empty() || line.starts_with("!") || line.starts_with("[") { continue }
+        if line.contains("#@#") || line.contains("#?#") || line.contains("#$#") || line.contains("#%#") { continue }
+        if line.contains("##") {
+            let at = line.find("##") ?? continue
+            hiding(mut out, line[0..at].clone(), line[at + 2..line.len()].clone(), exceptions)
+        } else { network(mut out, line) }
+    }
+    let Out { json, allow, count } = move out
+    json.push_bytes(allow)
+    // Ends the array without a trailing comma.
+    put(mut json, "{\"trigger\":{\"url-filter\":\"^platelet-end:\"},\"action\":{\"type\":\"block\"}}]")
+    Rules { json: move json, count: count + 1 }
+}

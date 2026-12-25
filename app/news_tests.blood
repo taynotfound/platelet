@@ -1,0 +1,61 @@
+namespace platelet.news
+
+const LIST: str = "<table><tr class=\"athing submission\" id=\"5\"><td><span class=\"rank\">1.</span></td><td class=\"title\"><span class=\"titleline\"><a href=\"https://a.org/?x=1&amp;y=2\">Fish &amp; chips</a><span class=\"sitebit comhead\"> (<a href=\"from?site=a.org\"><span class=\"sitestr\">a.org</span></a>)</span></span></td></tr><tr><td class=\"subtext\"><span class=\"subline\"><span class=\"score\" id=\"score_5\">56 points</span> by <a href=\"user?id=tosh\" class=\"hnuser\">tosh</a> <span class=\"age\" title=\"2026\"><a href=\"item?id=5\">3 hours ago</a></span> | <a href=\"item?id=5\">8&nbsp;comments</a></span></td></tr><tr class=\"athing submission\" id=\"6\"><td><span class=\"titleline\"><a href=\"item?id=6\">A job</a></span></td></tr><tr><td class=\"subtext\"><span class=\"age\" title=\"x\"><a href=\"item?id=6\">1 hour ago</a></span></td></tr><tr><td class='title'><a href='?p=2' class='morelink' rel='next'>More</a></td></tr></table>"
+
+fn reply(id: str, depth: u64, text: str) -> str {
+    "<tr class=\"athing comtr\" id=\"$id\"><td class=\"ind\" indent=\"$depth\"></td><td><a href=\"user?id=u$id\">u$id</a> <span class=\"age\" title=\"x\"><a href=\"item?id=$id\">now</a></span><div class=\"comment\"><div class=\"commtext c00\">$text</div><div class=\"reply\"></div></div></td></tr>"
+}
+
+test "the story list is read" {
+    let .Some(b) = read(LIST, "https://news.ycombinator.com/") else { assert false; return }
+    assert b.stories.len() == 2 && !b.thread && b.more == "?p=2"
+    let s = b.stories[0]
+    assert s.title == "Fish & chips" && s.url == "https://a.org/?x=1&y=2" && s.site == "a.org"
+    assert s.points == "56" && s.user == "tosh" && s.age == "3 hours ago" && s.item == "item?id=5" && s.count == "8"
+    assert b.stories[1].points == "" && b.stories[1].count == ""
+    assert b.lines(700.0).lines.len() == 4
+}
+
+test "other sites and other pages are left alone" {
+    assert read(LIST, "https://a.org/") is .None
+    assert read(LIST, "https://news.ycombinator.com/user?id=tosh") is .None
+    assert read("<p>Sorry.</p>", "https://news.ycombinator.com/") is .None
+}
+
+test "a thread folds a comment together with its replies" {
+    let html = LIST.clone()
+    html.push(reply("10", 0, "First<p>Second"))
+    html.push(reply("11", 1, "Under"))
+    html.push(reply("12", 0, "Last"))
+    let .Some(b) = read(html, "https://news.ycombinator.com/item?id=5") else { assert false; return }
+    assert b.thread && b.comments.len() == 3 && b.comments[1].depth == 1
+    let open = b.page()
+    assert open.text.contains("Second") && open.text.contains("Under") && open.links.contains("fold:10")
+    b.toggle("10")
+    let shut = b.page()
+    assert !shut.text.contains("Under") && shut.text.contains("Last")
+    let .Some(h) = b.head("10") else { assert false; return }
+    assert h.shut && h.replies == 1 && h.age == "now" && b.head("99") is .None
+    b.toggle("10")
+    assert b.page().text.contains("Under")
+}
+
+test "a conversation shares one card, and quotes stand apart" {
+    let html = LIST.clone()
+    html.push(reply("10", 0, "&gt; Said before<p>Mine"))
+    html.push(reply("11", 1, "Under"))
+    html.push(reply("12", 0, "Last"))
+    let .Some(b) = read(html, "https://news.ycombinator.com/item?id=5") else { assert false; return }
+    let page = b.page()
+    assert page.text.contains("Said before") && !page.text.contains(">")
+    let l = on_cards(platelet.layout.build(page, [], 600.0) { s, size, face => s.len().to_f32() * 8.0 }, 640.0)
+    let tops: u64 = 0
+    let ends: u64 = 0
+    let heads: u64 = 0
+    for line in l.lines {
+        if line.card == .Top { tops += 1; assert tops == ends + 1 }
+        if line.card == .Bottom { ends += 1; assert tops == ends }
+        if line.kind is .Heading { level } && level == 6 { heads += 1; assert line.card == .Middle }
+    }
+    assert tops == 2 && ends == 2 && heads == 3 && l.width == 640.0
+}

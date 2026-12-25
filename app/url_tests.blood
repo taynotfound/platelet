@@ -1,0 +1,49 @@
+namespace platelet.url
+
+test "omnibox text becomes an address" {
+    assert from_input(" example.com ") == "https://example.com"
+    assert from_input("http://a.b/c") == "http://a.b/c"
+    assert from_input("") == HOME
+    assert from_input("what is 1.5+2") == "https://html.duckduckgo.com/html/?q=what+is+1.5%2B2"
+    assert from_input("blood") == "https://html.duckduckgo.com/html/?q=blood"
+}
+
+test "links resolve against their page" {
+    let base = "https://a.org/x/y.html"
+    assert (resolve(base, "z.html") ?? "") == "https://a.org/x/z.html"
+    assert (resolve(base, "/q?r=1#s") ?? "") == "https://a.org/q?r=1"
+    assert (resolve(base, "//b.org/") ?? "") == "https://b.org/"
+    assert resolve(base, "javascript:alert(1)") is .None
+    assert resolve(base, "mailto:x@y.z") is .None
+}
+
+test "search redirects are unwrapped" {
+    let got = resolve("https://html.duckduckgo.com/html/", "//duckduckgo.com/l/?uddg=https%3A%2F%2Fblood%2Dlang.org%2F&rut=1") ?? ""
+    assert got == "https://blood-lang.org/"
+}
+
+test "the browser's own pages have their own scheme" {
+    assert from_input("platelet://settings") == "platelet://settings"
+    assert from_input("platelet:about") == "platelet://about"
+    assert (own("platelet://settings/") ?? "") == "settings"
+    assert own("https://a.org/platelet://settings") is .None
+    // No page on the web may send anyone there.
+    assert resolve("https://a.org/", "platelet://vault") is .None
+}
+
+test "home network addresses are typed without a certificate in mind" {
+    assert from_input("127.0.0.1:8931") == "http://127.0.0.1:8931"
+    assert from_input("localhost:3000/a") == "http://localhost:3000/a"
+    assert from_input("10.example.com") == "https://10.example.com"
+}
+
+test "Blood sites have addresses of their own" {
+    assert from_input("blood://a.org") == "blood://a.org/"
+    assert program("blood://a.org/x/y") == "https://a.org/site.wasm" && path("blood://a.org/x/y") == "/x/y"
+    assert program("blood://localhost:8080/") == "http://localhost:8080/site.wasm"
+    assert host("blood://a.org/x") == "a.org"
+    assert (resolve("blood://a.org/x", "/about") ?? "") == "blood://a.org/about"
+    assert (resolve("blood://a.org/x", "https://b.org/") ?? "") == "https://b.org/"
+    assert (resolve("https://b.org/", "blood://a.org") ?? "") == "blood://a.org/"
+    assert resolve("blood://a.org/x", "platelet://vault") is .None
+}

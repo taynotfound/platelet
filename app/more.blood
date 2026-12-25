@@ -1,0 +1,705 @@
+/// The parts of the browser's state around pages: questions they ask, tabs and what is kept of
+/// them, finding, downloads, and the engine for calls.
+namespace platelet.state
+
+/// Something a page wants to know. `seq` is the engine's number for it.
+pub struct Question { pub tab: u64, pub seq: u64, pub kind: str, pub host: str, pub text: str, pub preset: str }
+
+/// What the reader decided for a site for good.
+/// `day` is when the site was last visited, in days since 1970; 0 is not known yet.
+pub struct Allowed { pub host: str, pub kind: str, pub on: bool, pub day: u64 = 0 }
+fn Allowed.line(x: Allowed) -> str { "decided ${x.kind} ${x.host} ${bit(x.on)}" }
+
+/// Where fetching the engine for calls stands.
+pub enum MediaOffer { None, Open, Busy, Failed { why: str }, Refused }
+
+pub struct Finder { pub open: bool = false, pub field: ui.TextField = ui.TextField {}, pub count: Option<u64> = Option.None }
+
+pub enum FetchState { Going, Done, Failed { why: str } }
+pub struct Fetch { pub seq: u64, pub path: str, pub got: u64 = 0, pub total: u64 = 0, pub state: FetchState = FetchState.Going }
+
+/// What is kept between runs, and whether it is.
+pub struct Past {
+    pub tabs: bool = true
+    pub history: bool = true
+    pub marks: Vec<platelet.keep.Mark> = []
+    pub visits: Vec<platelet.keep.Visit> = []
+    pub closed: Vec<platelet.keep.Open> = []
+    /// Folder for all of it. Empty in tests.
+    pub folder: str = ""
+    /// The open tabs as they were last written.
+    pub told: str = ""
+    pub told_at: u64 = 0
+    /// Changes may be waiting to be written.
+    pub waiting: bool = false
+    pub fresh_visits: bool = false
+    /// Bring new entries over from other browsers at each start.
+    pub follow: bool = false
+    /// Older visits of theirs are left alone, and so are bookmarks removed here.
+    pub since: u64 = 0
+    pub gone: Vec<str> = []
+}
+
+@derive(Copy)
+pub enum KeepPart { Tabs, History, Follow }
+
+/// The menu of tab `ix`, at a place in the window.
+pub struct TabMenu { pub ix: u64, pub x: f32, pub y: f32 }
+/// The light engine's menu: over a link, or over none.
+pub struct Spot { pub link: str, pub x: f32, pub y: f32 }
+/// A site's picture.
+pub struct Face { pub host: str, pub id: ui.ImageId }
+
+/// From here on, numbers were given out by the engine for calls.
+const MEDIA_NUMBERS: u64 = 1_000_000_000
+
+pub fn find_id() -> ui.Id { ui.key("all").child("find").child("bar").child("box").child("find") }
+
+/// Height of the tabs on top, and width of those at the side. The little window has none.
+pub fn App.top_h(a: App) -> f32 { if a.little || a.wm { 0.0 } else { a.style.strip_h() } }
+pub fn App.side_w(a: App) -> f32 { if a.little || a.wm { 0.0 } else { a.style.side_w() } }
+
+/// Whether tab `ix` shows in the group in front. Pinned ones show in all of them.
+pub fn App.here(a: App, ix: u64) -> bool { a.tabs[ix].pinned || a.tabs[ix].group == a.group }
+
+/// The tab `by` places on in the group in front, going round.
+fn App.next_here(a: App, by: i64) -> u64 {
+    let list: Vec<u64> = []
+    let at: i64 = 0
+    for i in 0..a.tabs.len() { if a.here(i) { if i == a.active { at = list.len().to_i64() }; list.push(i) } }
+    let n = list.len().to_i64()
+    if n == 0 { return a.active }
+    list[((at + by + n) % n).to_u64()]
+}
+
+pub fn App.group_name(a: App, id: u64) -> str {
+    for g in a.groups { if g.id == id { return g.name.clone() } }
+    "Tabs"
+}
+
+pub fn App.group_size(a: App, id: u64) -> u64 {
+    let n: u64 = 0
+    for t in a.tabs { if t.group == id { n += 1 } }
+    n
+}
+
+fn App.move_to_group(mut a: App, tab: u64, id: u64) {
+    let ix = a.tab_at(tab) ?? return
+    a.tabs[ix].group = id
+    a.tabs[ix].pinned = false
+    if ix == a.active { a.group = id }
+}
+
+/// Shows group `id`, at the tab last looked at there.
+fn App.to_group(mut a: App, id: u64) {
+    if id == a.group { return }
+    let best = a.tabs.len()
+    for i in 0..a.tabs.len() { if a.tabs[i].group == id && !a.tabs[i].pinned && (best == a.tabs.len() || a.tabs[i].seen > a.tabs[best].seen) { best = i } }
+    if best < a.tabs.len() { a.pick(best); a.group = id; return }
+    a.group = id
+    a.new_tab()
+}
+
+/// Whether the page has the whole window.
+pub fn App.bare(a: App) -> bool { a.page_full && a.status is .Web }
+
+pub fn App.wants_full(a: App) -> bool { a.window_full || a.bare() }
+
+/// Which engine a line is for. Most name a tab; answers and downloads go by number.
+fn App.for_media(a: App, line: str) -> bool {
+    let p = line.replace("\t", " ").split(" ")
+    if p.len() < 2 { return false }
+    let n = std.num.parse_u64(p[1]) ?? return false
+    if p[0] == "answer" || p[0] == "dl-stop" { return n >= MEDIA_NUMBERS }
+    for t in a.tabs { if t.id == n { return t.media } }
+    false
+}
+
+fn App.tell_media(mut a: App, line: str) {
+    if a.media is .Missing { return }
+    if a.media is .Off {
+        a.media = .Starting
+        a.media_out = []
+        a.push_size()
+        a.media_out.push("proxy ${a.calls_way()}")
+        a.media_out.push("dns ${a.dns}")
+        if a.sweep_on && !a.swept_media { a.media_out.push("sweep ${a.kept_sites()}") }
+        a.swept_media = true
+        a.media_out.push("signal ${bit(a.signal_on)}")
+        for l in a.guard_greeting(true) { a.media_out.push(l.clone()) }
+        a.media_out.push("block ${bit(a.extras.block)}")
+        a.media_out.push("dark ${bit(a.extras.dark)}")
+        if a.extras.rules > 0 && !a.cache.is_empty() { a.media_out.push("hosts ${a.cache}/lists/ads.json") }
+        for x in a.allowed { a.media_out.push(x.line()) }
+        a.push_tell()
+        a.media_out.push("passkeys ${if a.vault.email.value.is_empty() { "1" } else { "2" }}")
+    }
+    a.media_out.push(line.clone())
+}
+
+/// Tells the engines that run that no page of theirs is on screen.
+fn App.hide(mut a: App) {
+    if a.helper is .On { a.out.push("show 0") }
+    if a.media is .On { a.media_out.push("show 0") }
+}
+
+pub fn App.media_count(a: App) -> u64 {
+    let n: u64 = 0
+    for t in a.tabs { if t.live && t.media { n += 1 } }
+    n
+}
+
+fn App.load_verb(a: App, t: u64) -> str { if a.tabs[t].alone { "load-private" } else { "load" } }
+
+/// The sign-ins have arrived, or never will: loads the page that waited for them.
+fn App.moved(mut a: App) {
+    let ix = a.tab_at(a.moving) ?? { a.moving = 0; return }
+    a.moving = 0
+    if a.tabs[ix].live && a.tabs[ix].media { a.tell("${a.load_verb(ix)} ${a.tabs[ix].id} ${a.tabs[ix].url}"); if ix == a.active && a.status is .Web { a.tell("show ${a.tabs[ix].id}") } }
+}
+
+/// Gives the active tab to one engine, taking it from the other.
+fn App.settle_engine(mut a: App, media: bool) {
+    let t = a.active
+    if a.tabs[t].media == media { return }
+    if a.tabs[t].live { a.tell("close ${a.tabs[t].id}"); a.tabs[t].live = false; a.tabs[t].loud = false; a.tabs[t].can_back = false; a.tabs[t].can_forward = false }
+    a.tabs[t].media = media
+}
+
+/// The engine for calls ended, by request or not.
+pub fn App.media_gone(mut a: App) {
+    let shown = a.status is .Web && a.tabs[a.active].media
+    for i in 0..a.tabs.len() { if a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
+    if !(a.media is .Missing) { a.media = .Off }
+    a.media_out = []
+    a.graphics_on = false
+    a.passkeys_gone(true)
+    a.drop_orphans()
+    let again = std.mem.replace(mut a.again, 0)
+    // The state says nothing here: a last picture of the ending engine may have come in after the order to end.
+    if again > 0 && again == a.tabs[a.active].id && a.tabs[a.active].media { a.load(0); return }
+    for i in 0..a.fetches.len() { if a.fetches[i].seq >= MEDIA_NUMBERS && a.fetches[i].state is .Going { a.fetches[i].state = .Failed { why: "The engine stopped." } } }
+    if shown { a.framed = false; a.menu = .None; a.page_full = false; a.status = .Failed { why: "The engine for calls and video stopped." } }
+}
+
+/// Lets go of questions from pages that no longer run.
+fn App.drop_orphans(mut a: App) {
+    let i: u64 = 0
+    while i < a.questions.len() {
+        let there = false
+        for t in a.tabs { if t.id == a.questions[i].tab && t.live { there = true } }
+        if there { i += 1 } else { let _ = a.questions.remove(i) ?? return }
+    }
+}
+
+/// The question to show: the oldest one of the tab in front.
+pub fn App.question(a: App) -> Option<u64> {
+    if !(a.status is .Web) { return .None }
+    for i in 0..a.questions.len() { if a.questions[i].tab == a.tabs[a.active].id { return .Some(i) } }
+    .None
+}
+
+/// Whether a question is about something a site may be allowed for good.
+pub fn lasting(kind: str) -> bool {
+    match kind { "alert" => false, "confirm" => false, "prompt" => false, "leave" => false, "signin" => false, "signin-again" => false, "screen" => false, _ => true }
+}
+
+fn App.answer(mut a: App, word: str, always: bool) {
+    let at = a.question() ?? return
+    let q = a.questions.remove(at) ?? return
+    let yes = word == "yes"
+    let line = "answer ${q.seq}\t$word"
+    if yes && q.kind == "prompt" { line.push("\t${platelet.web.escape(a.reply.value)}") }
+    if yes && q.kind.starts_with("signin") { line.push("\t${platelet.web.escape(a.reply.value)}\t${platelet.web.escape(a.secret)}") }
+    a.tell(line)
+    a.secret = ""
+    a.reply.set("")
+    if a.question() is .Some(next) { if a.questions[next].kind == "prompt" { let preset = a.questions[next].preset.clone(); a.reply.set(preset) } }
+    let private = if a.tab_at(q.tab) is .Some(t) { a.tabs[t].alone } else { true }
+    if always && lasting(q.kind) && !private && q.host != "-" { a.allow(q.host, q.kind, yes) }
+}
+
+fn App.allow(mut a: App, host: str, kind: str, on: bool) {
+    let i: u64 = 0
+    while i < a.allowed.len() { if a.allowed[i].host == host && a.allowed[i].kind == kind { let _ = a.allowed.remove(i) ?? return } else { i += 1 } }
+    if kind == "notifications" && !on { a.push_forget(host) }
+    let x = Allowed { host: host.clone(), kind: kind.clone(), on, day: a.now / 86400 }
+    if a.helper is .On { a.out.push(x.line()) }
+    if a.media is .On { a.media_out.push(x.line()) }
+    a.allowed.push(move x)
+    a.save()
+}
+
+/// Opens `url` beside the tab it came from, in front or behind.
+fn App.open_from(mut a: App, id: u64, url: str, front: bool) {
+    if platelet.url.blood(url) { if front { a.visit(url) }; return }
+    if !url.starts_with("http://") && !url.starts_with("https://") { return }
+    let from = a.tab_of(id) ?? a.active
+    let host = platelet.url.host(url)
+    let call = platelet.engine.before(url, host, a.sites) is .Some(.Media) && !(a.media is .Missing)
+    // Such addresses are often good for one visit, so they skip the light engine.
+    a.add_beside(from, Tab { id: a.next_id, group: a.tabs[from].group, title: host, url: url.clone(), full: !(a.helper is .Missing) || call, media: call, alone: a.tabs[from].alone }, front)
+}
+
+/// Puts a tab after the ones that `from` already opened, which are those not looked at yet.
+fn App.add_beside(mut a: App, from: u64, move one: Tab, front: bool) {
+    let at = from + 1
+    while !front && at < a.tabs.len() && a.tabs[at].used == 0 && !a.tabs[at].live && a.tabs[at].back.is_empty() { at += 1 }
+    while at < a.tabs.len() && a.tabs[at].pinned { at += 1 }
+    a.next_id += 1
+    if front { a.leave_tab() }
+    a.tabs.insert(at, move one) catch { _ => return }
+    if front { a.active = at; a.reopen() } else if at <= a.active { a.active += 1 }
+}
+
+/// The address behind a link of the light engine's page.
+fn App.link_to(a: App, link: u32) -> Option<str> {
+    let ix = link.to_u64()
+    if ix == 0 || ix > a.page.links.len() { return .None }
+    let to = a.page.links[ix - 1].clone()
+    if platelet.keep.elsewhere(to) { return .Some(to) }
+    let here = a.tabs[a.active].url.clone()
+    let base = if a.page.base.is_empty() { here.clone() } else { platelet.url.resolve(here, a.page.base) ?? here.clone() }
+    platelet.url.resolve(base, to)
+}
+
+// What is kept
+
+fn App.write(mut a: App, name: str, move text: str) {
+    if a.past.folder.is_empty() { return }
+    a.chore(.Save { path: "${a.past.folder}/$name", text })
+}
+
+fn App.save_marks(mut a: App) { let text = platelet.keep.write_marks(a.past.marks); a.write("bookmarks", move text); let gone = ""; for g in a.past.gone { gone.push(g); gone.push("\n") }; a.write("bookmarks-gone", move gone) }
+
+pub fn App.marked(a: App, url: str) -> bool {
+    for m in a.past.marks { if m.url == url { return true } }
+    false
+}
+
+fn App.unmark(mut a: App, url: str) {
+    let i: u64 = 0
+    while i < a.past.marks.len() { if a.past.marks[i].url == url { let _ = a.past.marks.remove(i) ?? return } else { i += 1 } }
+}
+
+/// Notes that tab `t` shows its page now.
+fn App.visited(mut a: App, t: u64) {
+    if !a.tabs[t].alone { let url = a.tabs[t].url.clone(); a.still_used(url) }
+    if !a.past.history || a.tabs[t].alone || !platelet.keep.on_web(a.tabs[t].url) { return }
+    let n = a.past.visits.len()
+    // A reload is not another visit.
+    if n > 0 && a.past.visits[n - 1].url == a.tabs[t].url { a.past.visits[n - 1].at = a.now; a.retitle(t); return }
+    platelet.keep.note(mut a.past.visits, a.tabs[t].url, a.tabs[t].title, a.now)
+    a.past.fresh_visits = true
+}
+
+/// A page's title often arrives after its address.
+fn App.retitle(mut a: App, t: u64) {
+    if a.tabs[t].alone { return }
+    let i = a.past.visits.len()
+    let least = if i > 20 { i - 20 } else { 0 }
+    while i > least { i -= 1; if a.past.visits[i].url == a.tabs[t].url { a.past.visits[i].title = a.tabs[t].title.clone(); a.past.fresh_visits = true; return } }
+}
+
+/// Remembers a tab that is about to close.
+fn App.closed(mut a: App, ix: u64) {
+    if a.tabs[ix].alone || a.tabs[ix].url == platelet.url.HOME { return }
+    a.past.closed.push(platelet.keep.Open { url: a.tabs[ix].url.clone(), title: a.tabs[ix].title.clone(), full: a.tabs[ix].full, pinned: a.tabs[ix].pinned })
+    if a.past.closed.len() > 25 { let _ = a.past.closed.remove(0) ?? return }
+}
+
+/// The open tabs, as they are written. Private ones are left out.
+pub fn App.session(a: App) -> str {
+    let list: Vec<platelet.keep.Open> = []
+    let front: u64 = 0
+    for i in 0..a.tabs.len() {
+        if a.tabs[i].alone || a.tabs[i].url.starts_with("platelet-ext://") { continue }
+        if i <= a.active { front = list.len() }
+        list.push(platelet.keep.Open { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone(), full: a.tabs[i].full, pinned: a.tabs[i].pinned, group: a.tabs[i].group })
+    }
+    platelet.keep.write_tabs(front, list, a.groups)
+}
+
+/// Seconds until a page nobody looks at leaves memory. It wakes where it was. One still loading
+/// gets longer.
+const NAP: u64 = 30
+const SLOW_NAP: u64 = 180
+
+/// Lets pages go that have not been looked at. Sound, calls, pins and open questions keep one awake.
+pub fn App.doze(mut a: App) {
+    a.tabs[a.active].seen = a.now
+    a.give_up()
+    if !a.sleep { return }
+    for i in 0..a.tabs.len() {
+        if !a.tabs[i].live || (i == a.active && !a.reading) || a.tabs[i].loud || a.tabs[i].id == a.pip || a.tabs[i].media || a.tabs[i].pinned || a.tabs[i].alone || a.listens(i) || a.pair_of(a.tabs[a.active].id) == .Some(i) { continue }
+        if a.tabs[i].seen == 0 { a.tabs[i].seen = a.now }
+        if a.now < a.tabs[i].seen + if a.tabs[i].percent < 100 { SLOW_NAP } else { NAP } { continue }
+        let asks = false
+        for q in a.questions { if q.tab == a.tabs[i].id { asks = true } }
+        if asks { continue }
+        // The engine says whether it went. Until then it is not asked again.
+        a.tabs[i].seen = a.now
+        a.tell("nap ${a.tabs[i].id}")
+    }
+}
+
+/// Writes what has changed, at most every few seconds.
+pub fn App.remember(mut a: App) {
+    if a.past.folder.is_empty() || a.first { return }
+    a.past.waiting = a.now < a.past.told_at + 2
+    if a.past.waiting { return }
+    a.past.told_at = a.now
+    if a.past.tabs {
+        let text = a.session()
+        if text != a.past.told { a.past.told = text.clone(); a.write("tabs", move text) }
+    }
+    if a.past.fresh_visits { a.past.fresh_visits = false; let text = platelet.keep.write_visits(a.past.visits); a.write("history", move text) }
+}
+
+/// Opens the tabs of the last run. Only the one in front loads.
+pub fn App.restore_tabs(mut a: App, text: str) -> bool {
+    let s = platelet.keep.read_tabs(text)
+    if s.tabs.is_empty() || (s.tabs.len() == 1 && s.tabs[0].url == platelet.url.HOME) { return false }
+    a.tabs = []
+    for t in s.tabs {
+        a.tabs.push(Tab { id: a.next_id, url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group })
+        a.next_id += 1
+    }
+    a.groups = s.groups.clone()
+    a.active = std.num.min<u64>(s.front, a.tabs.len() - 1)
+    a.group = a.tabs[a.active].group
+    for i in 0..a.tabs.len() { if a.tabs[i].full && !(a.media is .Missing) && platelet.engine.before(a.tabs[i].url, platelet.url.host(a.tabs[i].url), a.sites) is .Some(.Media) { a.tabs[i].media = true } }
+    a.reopen()
+    true
+}
+
+/// Opens the address the program was started with, beside the tabs of the last run.
+pub fn App.open_first(mut a: App, url: str, beside: bool) {
+    if beside { a.new_tab() }
+    a.visit(url)
+}
+
+/// Someone at the door who waits for the text of tab `tab`, until `until`.
+pub struct Reader { pub fd: i32, pub tab: u64, pub until: u64 }
+pub struct Told { pub fd: i32, pub text: str }
+
+/// Hands `text` to all who wait for tab `id`.
+fn App.read_out(mut a: App, id: u64, text: str) {
+    let i: u64 = 0
+    while i < a.readers.len() {
+        if a.readers[i].tab != id { i += 1; continue }
+        a.told.push(Told { fd: a.readers[i].fd, text: text.clone() })
+        let _ = a.readers.remove(i) ?? return
+    }
+}
+
+/// Sends those away who have waited too long.
+fn App.give_up(mut a: App) {
+    for i in 0..a.readers.len() {
+        if i < a.readers.len() && a.now > a.readers[i].until { let id = a.readers[i].tab; a.read_out(id, "no The page did not answer.") }
+    }
+}
+
+/// Whether AI tools may know of tab `ix`: not of private ones, nor of Platelet's own pages,
+/// where the passwords are.
+fn App.open_to_agents(a: App, ix: u64) -> bool { !a.tabs[ix].alone && platelet.keep.on_web(a.tabs[ix].url) }
+
+/// Answers an AI tool at the door. None when the page has to be asked first.
+pub fn App.agent(mut a: App, fd: i32, line: str) -> Option<str> {
+    if !a.agents { return .Some("no Platelet does not let AI tools in. Its settings have a switch for that.") }
+    let gap = line.find(" ") ?? line.len()
+    let verb: str = line[0..gap].clone()
+    let rest: str = if gap < line.len() { line[gap + 1..line.len()].trim().clone() } else { "" }
+    if verb == "list" {
+        let out = "ok "
+        for i in 0..a.tabs.len() { if a.open_to_agents(i) { out.push("${a.tabs[i].id}\t${if i == a.active { "in front" } else if a.tabs[i].live { "loaded" } else { "asleep" }}\t${flat(a.tabs[i].title)}\t${a.tabs[i].url}\n") } }
+        return .Some(out)
+    }
+    if verb == "open" {
+        if !platelet.keep.on_web(rest) { return .Some("no Only http and https addresses can be opened.") }
+        a.open_first(rest, true)
+        return .Some("ok Opened as tab ${a.tabs[a.active].id}.")
+    }
+    // `act TAB HOW TARGET TEXT`, the last three between tabs and escaped.
+    let what = ""
+    if verb == "act" { let cut = rest.find(" ") ?? return .Some("no Nothing was named."); what = rest[cut + 1..rest.len()].clone(); rest = rest[0..cut].clone(); if rest == "-" { rest = "" } }
+    let ix = if rest.is_empty() || rest == "null" { a.active } else { a.tab_at(std.num.parse_u64(rest) ?? 0) ?? return .Some("no There is no such tab.") }
+    if !a.open_to_agents(ix) { return .Some("no There is no such tab.") }
+    if verb == "show" { a.pick(ix); return .Some("ok Tab ${a.tabs[a.active].id} is in front.") }
+    if verb != "read" && verb != "act" { return .Some("no Platelet cannot do that.") }
+    if verb == "act" {
+        if !a.act { return .Some("no AI tools may only read here. Platelet's settings have a switch that lets them press and fill in things.") }
+        if ix == a.active && a.status is .Ready { return .Some("no This page is in the light engine, where nothing can be pressed. Open what its links lead to instead.") }
+    }
+    if ix == a.active && a.status is .Loading { return .Some("no The page is still loading. Try again in a moment.") }
+    if ix == a.active && a.status is .Ready { return .Some("ok ${a.page.text}") }
+    if a.tabs[ix].media { return .Some("no Pages in the engine for calls cannot be read.") }
+    if !a.tabs[ix].live { return .Some("no The tab is asleep. Show it first.") }
+    a.readers.push(Reader { fd, tab: a.tabs[ix].id, until: a.now + 10 })
+    if verb == "act" { a.tell("act ${a.tabs[ix].id} $what") } else { a.tell("read ${a.tabs[ix].id}") }
+    .None
+}
+
+// Finding, downloads, and the rest
+
+fn App.suggest(mut a: App) {
+    a.hint_at = 0
+    let private = a.tabs[a.active].alone
+    a.hints = if private || a.omni.value.starts_with("@") { [] } else { platelet.keep.hints(a.omni.value, a.past.marks, a.past.visits, 6) }
+    // Open tabs come first, wherever they are: with many groups that is the quickest way to one.
+    let want = platelet.keep.words(a.omni.value)
+    if want.is_empty() || private { return }
+    let n: u64 = 0
+    for i in 0..a.tabs.len() {
+        if i == a.active || a.tabs[i].alone || n == 3 || !platelet.keep.on_web(a.tabs[i].url) || !platelet.keep.fits(want, platelet.keep.bare(a.tabs[i].url), a.tabs[i].title) { continue }
+        a.hints.insert(n, platelet.keep.Hint { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone(), marked: false, tab: a.tabs[i].id }) catch { _ => return }
+        n += 1
+    }
+}
+
+fn App.seek(mut a: App) {
+    a.find.count = .None
+    if a.status is .Web { a.tell("find ${a.tabs[a.active].id} ${a.find.field.value}") } else { a.find_light(0) }
+}
+
+/// Finds in a page of the light engine: goes to the next line with the words, `by` lines on.
+fn App.find_light(mut a: App, by: i64) {
+    let want = std.text.ascii_lower_str(a.find.field.value.clone())
+    if want.is_empty() || !(a.status is .Ready) { return }
+    let hits: Vec<u64> = []
+    let count: u64 = 0
+    for i in 0..a.layout.lines.len() {
+        let l = a.layout.lines[i]
+        if l.end <= l.first || l.end > a.layout.segs.len() { continue }
+        let text = std.text.ascii_lower_str(a.page.text[a.layout.segs[l.first].a..a.layout.segs[l.end - 1].b].clone())
+        let from: u64 = 0
+        let here = false
+        while from < text.len() { let at = text[from..text.len()].find(want) ?? break; count += 1; here = true; from += at + want.len() }
+        if here { hits.push(i) }
+    }
+    a.find.count = .Some(count)
+    if hits.is_empty() { return }
+    let now = a.list.shown().first
+    let to = hits[0]
+    if by < 0 { to = hits[hits.len() - 1]; for h in hits { if h < now { to = h } } }
+    else { let done = false; for h in hits { if !done && (h > now || (by == 0 && h == now)) { to = h; done = true } } }
+    let units: i64 = 0
+    for i in 0..to { units += ui.engine.height_units(a.layout.lines[i].h) }
+    let _ = a.list.scroll_to(units)
+}
+
+fn App.close_find(mut a: App) {
+    a.find = Finder {}
+    if a.status is .Web { a.tell("find ${a.tabs[a.active].id} ") }
+}
+
+fn App.leave_full(mut a: App) {
+    if a.page_full { a.tell("unfull ${a.tabs[a.active].id}") }
+    a.page_full = false
+    a.window_full = false
+    a.push_size()
+}
+
+fn App.fetched(mut a: App, seq: u64, what: str, rest: str) {
+    if what == "start" { a.fetches.insert(0, Fetch { seq, path: rest.clone() }) catch { _ => {} }; a.toast = "Saving to $rest"; return }
+    for i in 0..a.fetches.len() {
+        if a.fetches[i].seq != seq { continue }
+        match what {
+            "got" => { let p = rest.split(" "); a.fetches[i].got = std.num.parse_u64(p[0]) ?? 0; if p.len() > 1 { a.fetches[i].total = std.num.parse_u64(p[1]) ?? 0 } }
+            "done" => { a.fetches[i].state = .Done; a.fetches[i].got = std.num.parse_u64(rest) ?? a.fetches[i].got; a.toast = "Saved ${platelet.keep.name_of(a.fetches[i].path)}" }
+            "fail" => { a.fetches[i].state = .Failed { why: rest.clone() }; a.toast = "Not saved. $rest" }
+            _ => {}
+        }
+        return
+    }
+    // A download that failed before it had a name.
+    if what == "fail" { a.toast = "Not saved. $rest" }
+}
+
+/// Goes on with the messages of `App.update`.
+fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Answer { yes } => a.answer(if yes { "yes" } else { "no" }, false)
+        .AnswerAlways { yes } => a.answer(if yes { "yes" } else { "no" }, true)
+        .Hush => a.answer("hush", false)
+        .PasskeyYes => a.passkey_yes()
+        .PasskeyNo => a.passkey_no()
+        .PasskeyUnlock => a.passkey_unlock()
+        .PasskeyPick { ix } => { if ix < if a.passkey.way.is_empty() { a.passkey.found.len() } else { a.passkey.names.len() } { a.passkey.pick = ix } }
+        .PasskeyWay { way } => a.passkey_way(way)
+        .PasskeyRule => { a.copy = .Some(a.passkey_rule()); a.toast = "Copied." }
+        .PasskeyKey { text } => { if a.passkey.typed.len() < 512 { a.passkey.typed.push(text) } }
+        .PasskeyErase => { if !a.passkey.typed.is_empty() { let end = a.passkey.typed.floor_char_boundary(a.passkey.typed.len() - 1); a.passkey.typed = a.passkey.typed[0..end].clone() } }
+        .SecretKey { text } => { if a.secret.len() < 512 { a.secret.push(text) } }
+        .SecretErase => { if !a.secret.is_empty() { let end = a.secret.floor_char_boundary(a.secret.len() - 1); a.secret = a.secret[0..end].clone() } }
+        .ToMedia => {
+            let host = platelet.url.host(a.tabs[a.active].url)
+            a.answer("no", false)
+            a.learn(host, .Media, true)
+            if a.media is .Missing { a.offer = .Open; return }
+            a.load(0)
+        }
+        .ToGraphics => a.use_graphics()
+        .GetMedia => { if a.media_folder.is_empty() || a.offer is .Busy { return }; a.offer = .Busy; a.chore(.GetMedia { to: a.media_folder.clone() }) }
+        .SkipMedia => { if !(a.offer is .Busy) { a.offer = .Refused } }
+        .Outside { yes } => { let url = std.mem.replace(mut a.outside, ""); if yes && platelet.keep.elsewhere(url) { a.chore(.Outside { what: move url }) } }
+        .LeaveFull => a.leave_full()
+        .FullWindow => { if a.page_full { a.leave_full() } else { a.window_full = !a.window_full } }
+        .TabMenu { ix, x, y } => { if ix < a.tabs.len() { a.tab_menu = .Some(TabMenu { ix, x, y }) } }
+        .MenusAway => {}
+        .Pin { ix } => {
+            if ix >= a.tabs.len() { return }
+            let front = a.tabs[a.active].id
+            let t = a.tabs.remove(ix) ?? return
+            t.pinned = !t.pinned
+            // Pinned tabs stand first, in the order they were pinned.
+            let at: u64 = 0
+            while at < a.tabs.len() && a.tabs[at].pinned { at += 1 }
+            a.tabs.insert(at, move t) catch { _ => {} }
+            a.active = a.tab_at(front) ?? 0
+        }
+        .Mute { ix } => { if ix >= a.tabs.len() { return }; a.tabs[ix].muted = !a.tabs[ix].muted; if a.tabs[ix].live { a.tell("mute ${a.tabs[ix].id} ${bit(a.tabs[ix].muted)}") } }
+        .Twin { ix } => {
+            if ix >= a.tabs.len() { return }
+            let t = a.tabs[ix]
+            a.add_beside(ix, Tab { id: a.next_id, group: t.group, url: t.url.clone(), title: t.title.clone(), back: t.back.clone(), full: t.full, media: t.media, alone: t.alone }, true)
+        }
+        .CloseOthers { ix } => {
+            if ix >= a.tabs.len() { return }
+            let id = a.tabs[ix].id
+            a.pick(ix)
+            let i: u64 = 0
+            while i < a.tabs.len() { if a.tabs[i].id != id && a.here(i) && !a.tabs[i].pinned { if !a.close_tab(i) { return } } else { i += 1 } }
+        }
+        .MoveTab { ix, by } => {
+            if ix >= a.tabs.len() || by == 0 { return }
+            let front = a.tabs[a.active].id
+            let to = std.num.min<i64>(std.num.max<i64>(ix.to_i64() + by, 0), a.tabs.len().to_i64() - 1)
+            let t = a.tabs.remove(ix) ?? return
+            a.tabs.insert(to.to_u64(), move t) catch { _ => {} }
+            a.active = a.tab_at(front) ?? 0
+        }
+        .NewPrivate => {
+            a.leave_tab()
+            a.tabs.push(Tab { id: a.next_id, group: a.group, title: "Private tab", alone: true })
+            a.next_id += 1
+            a.active = a.tabs.len() - 1
+            a.load(0)
+            a.editing = true
+            cmds.focus(omni_id())
+        }
+        .Undo => {
+            let was = a.past.closed.pop() ?? return
+            a.add_beside(a.active, Tab { id: a.next_id, group: a.group, url: was.url.clone(), title: was.title.clone(), full: was.full, pinned: was.pinned }, true)
+        }
+        .PickNumber { n } => {
+            let left = n
+            let last = a.active
+            for i in 0..a.tabs.len() { if a.here(i) { last = i; left -= 1; if left == 0 && n < 9 { a.pick(i); return }; if left == 0 { left = a.tabs.len() } } }
+            if n == 9 { a.pick(last) }
+        }
+        .PreviousTab => a.pick(a.next_here(-1))
+        .FindOpen => { if a.status is .Web || a.status is .Ready { a.find.open = true; a.find.field.select_all(); cmds.focus(find_id()) } }
+        .FindNext => { if a.status is .Web { a.tell("find-next ${a.tabs[a.active].id}") } else { a.find_light(1) } }
+        .FindPrevious => { if a.status is .Web { a.tell("find-prev ${a.tabs[a.active].id}") } else { a.find_light(-1) } }
+        .FindClose => a.close_find()
+        .Mark => {
+            let url = a.tabs[a.active].url.clone()
+            if !platelet.keep.on_web(url) { return }
+            if a.marked(url) { a.unmark(url); a.past.gone.push(url) } else { a.past.marks.push(platelet.keep.Mark { url, title: a.tabs[a.active].title.clone() }) }
+            a.save_marks()
+        }
+        .DropMark { url } => { a.unmark(url); a.past.gone.push(url.clone()); a.save_marks() }
+        .DropVisit { url } => {
+            let i: u64 = 0
+            while i < a.past.visits.len() { if a.past.visits[i].url == url { let _ = a.past.visits.remove(i) ?? return } else { i += 1 } }
+            a.past.fresh_visits = true
+        }
+        .Import => {
+            // Reached from the last step of the setup, which is done with then.
+            if a.first { a.first = false; a.step = 0; a.save() }
+            a.visit("platelet://move")
+        }
+        .Move { act } => a.move_act(act)
+        .Sync { act } => a.sync_act(act)
+        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.fresh_visits = true; a.toast = "History cleared." }
+        .ClearData => a.clear_sites()
+        .ForgetData => a.forget_here()
+        .StopFetch { seq } => a.tell("dl-stop $seq")
+        .OpenFile { path } => a.chore(.Outside { what: path.clone() })
+        .ClearFetches => { let i: u64 = 0; while i < a.fetches.len() { if a.fetches[i].state is .Going { i += 1 } else { let _ = a.fetches.remove(i) ?? return } } }
+        .Print => { if a.status is .Web { a.tell("print ${a.tabs[a.active].id}") } else { a.toast = "Switch this page to Full to print it." } }
+        .Inspect => { if a.status is .Web { a.tell("inspect ${a.tabs[a.active].id}") } }
+        .KeepPart { part } => {
+            match part {
+                .Tabs => { a.past.tabs = !a.past.tabs; a.past.told = ""; if !a.past.tabs { a.write("tabs", "") } }
+                .History => a.past.history = !a.past.history
+                .Follow => { a.past.follow = !a.past.follow; if a.past.follow { a.import(true) } }
+            }
+            a.save()
+        }
+        .Groups { mover } => { a.sorting = true; a.mover = mover; a.form.group.set("") }
+        .GroupsAway => { a.sorting = false; a.mover = 0 }
+        .ToGroup { id } => {
+            a.sorting = false
+            let mover = std.mem.replace(mut a.mover, 0)
+            if mover == 0 { a.to_group(id); return }
+            a.move_to_group(mover, id)
+        }
+        .NewGroup => {
+            let name = flat(a.form.group.value.trim())
+            if name.is_empty() { return }
+            let id: u64 = 1
+            for g in a.groups { if g.id >= id { id = g.id + 1 } }
+            a.groups.push(platelet.keep.Group { id, name })
+            a.form.group.set("")
+            a.sorting = false
+            let mover = std.mem.replace(mut a.mover, 0)
+            if mover > 0 { a.move_to_group(mover, id) } else { a.to_group(id) }
+        }
+        .NameGroup => {
+            let name = flat(a.form.group.value.trim())
+            if name.is_empty() { return }
+            for i in 0..a.groups.len() { if a.groups[i].id == a.group { a.groups[i].name = name.clone() } }
+            a.form.group.set("")
+        }
+        .DropGroup { id } => {
+            // Its tabs stay: they go to the group that is always there.
+            for i in 0..a.tabs.len() { if a.tabs[i].group == id { a.tabs[i].group = 0 } }
+            let i: u64 = 0
+            while i < a.groups.len() { if a.groups[i].id == id { let _ = a.groups.remove(i) ?? return } else { i += 1 } }
+            if a.group == id { a.group = 0 }
+        }
+        .PickId { id } => { if a.tab_at(id) is .Some(ix) { a.pick(ix) } }
+        .KeepLittle => a.grow = true
+        .Do { text } => a.obey(text, mut cmds)
+        .Press { key } => a.press(key, mut cmds)
+        .DeckAway => a.close_deck()
+        .DeckMove { down } => { let n = a.deck.items.len(); if n > 0 { a.deck.at = (a.deck.at + if down { 1 } else { n - 1 }) % n } }
+        .DeckGo => { if a.deck.at < a.deck.items.len() { let act = a.deck.items[a.deck.at].act.clone(); a.obey(act, mut cmds) } else { a.close_deck() } }
+        .LittleLinks => { a.little_links = !a.little_links; a.save() }
+        .Knock => a.knock = true
+        .Agents => { a.agents = !a.agents; a.save() }
+        .Sleep => { a.sleep = !a.sleep; a.save() }
+        .HttpsOnly => a.set_first()
+        .DropAllowed { ix } => {
+            let x = a.allowed.remove(ix) ?? return
+            if x.kind == "notifications" { a.push_forget(x.host) }
+            let line = "decided ${x.kind} ${x.host} -"
+            if a.helper is .On { a.out.push(line.clone()) }
+            if a.media is .On { a.media_out.push(line) }
+            a.save()
+        }
+        .OpenBehind { url } => a.open_from(a.tabs[a.active].id, url, false)
+        .FollowBehind { link, front } => { if a.link_to(link) is .Some(url) { if platelet.keep.elsewhere(url) { a.outside = url } else { a.open_from(a.tabs[a.active].id, url, front) } } }
+        .SpotAt { link, x, y } => a.ask_spot(link.clone(), x, y)
+        .SpotLink { link, x, y } => a.ask_spot(a.link_to(link) ?? "", x, y)
+        .Picks { line, x, y, start, ns } => a.pick = .Some(Pick { line, x, y, start, ns })
+        .PickEnd => a.picking = false
+        .CopyPicked => if a.has_picked() { a.copy = .Some(a.picked_text()); a.toast = "Copied." }
+        .CopyText { text } => { a.copy = .Some(text.clone()); a.toast = "Copied." }
+        .HintMove { down } => { let n = a.hints.len() + 1; a.hint_at = if down { (a.hint_at + 1) % n } else { (a.hint_at + n - 1) % n } }
+        .Default => a.chore(.Default)
+        _ => {}
+    }
+}

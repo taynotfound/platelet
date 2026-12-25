@@ -1,0 +1,45 @@
+namespace platelet.layout
+
+fn fake(s: str, size: f32, _face: u8) -> f32 { s.len().to_f32() * size / 2.0 }
+
+fn laid(src: str, width: f32) -> Layout { build(platelet.doc.parse(src), [], width, fake) }
+
+test "every line fits and all words survive" {
+    let src = "<p>the quick brown <b>fox jumps</b> over the lazy dog</p>"
+    let page = platelet.doc.parse(src)
+    let l = build(page, [], 100.0, fake)
+    let seen: u64 = 0
+    for line in l.lines {
+        let w: f32 = 0.0
+        for i in line.first..line.end { w += l.segs[i].w; let part: str = page.text[l.segs[i].a..l.segs[i].b].clone(); seen += part.replace(" ", "").len() }
+        assert w <= 100.0
+    }
+    assert seen == page.text.replace(" ", "").len()
+    assert l.lines.len() > 3
+}
+
+test "a long word is cut, including multibyte text" {
+    let l = laid("<p>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa éééééééééééééééééééééééééé</p>", 80.0)
+    assert l.lines.len() > 5
+}
+
+test "pre lines are kept apart" {
+    let l = laid("<pre>a\n\nb</pre>", 200.0)
+    assert l.lines.len() == 4
+}
+
+test "a point finds its letter, and picked text reads as written" {
+    let page = platelet.doc.parse("<p>one two three four</p><p>zweite Zeile</p><ul><li>a<li>b</ul>")
+    let l = build(page, [], 80.0, fake)
+    let first: u64 = 0
+    while l.lines[first].first == l.lines[first].end { first += 1 }
+    let start = letter_at(l, page.text, first, l.lines[first].x, 1.0, fake)
+    assert start == l.segs[l.lines[first].first].a
+    assert letter_at(l, page.text, first, 9999.0, 1.0, fake) == l.segs[l.lines[first].end - 1].b
+    let w = word_at(page.text, start + 5)
+    assert page.text[w.0..w.1] == "two"
+    let all = between(l, page.text, 0, page.text.len())
+    assert all.contains("one two three four\n\nzweite Zeile")
+    assert all.contains("a\nb")
+    assert letter_at(l, page.text, first, 0.0, 99999.0, fake) == l.segs[l.segs.len() - 1].b
+}

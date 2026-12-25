@@ -1,0 +1,106 @@
+/// Sites written in Blood: running one, and reading the page it describes.
+namespace platelet.site
+
+const OUT: u64 = 1024 * 1024
+const MAX_NODES: u64 = 3000
+
+@derive(Copy, Eq)
+pub enum Kind { Display, Heading, Text, Note, Code, Rule, Button, Link, Field, Card, End }
+
+/// `id` is a button's or field's name, or where a link leads.
+pub struct Node { pub kind: Kind, pub id: str = "", pub text: str = "" }
+
+pub struct Pair { pub key: str, pub value: str }
+
+pub struct Look {
+    pub title: str = ""
+    pub nodes: Vec<Node> = []
+    pub kept: Vec<Pair> = []
+    pub clear: Vec<str> = []
+    pub go: str = ""
+}
+
+pub struct Typed { pub id: str, pub field: ui.TextField }
+
+/// The Blood site open in a tab.
+pub struct Site {
+    pub host: str = ""
+    pub code: Vec<u8> = []
+    pub look: Look = Look {}
+    pub typed: Vec<Typed> = []
+    pub busy: bool = false
+    /// Pressed while the program was still running.
+    pub next: Vec<str> = []
+}
+
+/// What the program is told: the address, the button pressed if any, and what was kept or typed.
+pub fn Site.input(s: Site, path: str, press: str) -> str {
+    let out = "path ${platelet.web.escape(path)}\n"
+    if !press.is_empty() { out.push("press ${platelet.web.escape(press)}\n") }
+    for k in s.look.kept { out.push("state ${platelet.web.escape(k.key)}\t${platelet.web.escape(k.value)}\n") }
+    for t in s.typed { out.push("field ${platelet.web.escape(t.id)}\t${platelet.web.escape(t.field.value)}\n") }
+    out
+}
+
+/// Runs the program once in a fresh sandbox and returns its page as text.
+pub fn run(code: [u8], input: str) -> str fails { platelet.wasm.Trap } {
+    let m = platelet.wasm.load(code, platelet.wasm.Limits {})?
+    if m.has("__wasm_call_ctors") { let _ = m.call("__wasm_call_ctors", [])? }
+    let bytes = std.bytes.of_str(input)
+    let at = m.call("blood_alloc", [bytes.len() + OUT, 16])?
+    let from = (if at.len() == 1 { at[0] } else { 0 }) & 0xffff_ffff
+    if from == 0 || from + bytes.len() + OUT > m.memory.len() { fail platelet.wasm.Trap { why: "the program ran out of memory" } }
+    for i in 0..bytes.len() { m.memory[from + i] = bytes[i] }
+    let to = from + bytes.len()
+    let r = m.call("page_event", [from, bytes.len(), to, OUT])?
+    let n = (if r.len() == 1 { r[0] } else { OUT + 1 }) & 0xffff_ffff
+    if n > OUT { fail platelet.wasm.Trap { why: "the page is too large" } }
+    std.text.from_utf8(m.memory[to..to + n].to_vec()) ?? fail platelet.wasm.Trap { why: "the page is not text" }
+}
+
+/// Reads a page. Unknown words are skipped, so newer sites still show what this version knows.
+pub fn read(text: str) -> Look {
+    let look = Look {}
+    let deep: u64 = 0
+    let lines = text.split("\n")
+    for line in lines {
+        let gap = line.find(" ") ?? continue
+        let word: str = line[0..gap].clone()
+        let rest: str = line[gap + 1..line.len()].clone()
+        let tab = rest.find("\t") ?? rest.len()
+        let a = platelet.web.unescape(rest[0..tab])
+        let b = if tab < rest.len() { platelet.web.unescape(rest[tab + 1..rest.len()]) } else { "" }
+        let kind: Option<Kind> = match word {
+            "display" => .Some(.Display)
+            "heading" => .Some(.Heading)
+            "text" => .Some(.Text)
+            "note" => .Some(.Note)
+            "code" => .Some(.Code)
+            "rule" => .Some(.Rule)
+            "button" => .Some(.Button)
+            "link" => .Some(.Link)
+            "field" => .Some(.Field)
+            "card" => .Some(.Card)
+            "end" => .Some(.End)
+            _ => .None
+        }
+        if kind is .Some(k) {
+            if look.nodes.len() >= MAX_NODES { continue }
+            // One card cannot lie on another, and only an open one can end.
+            if k == .Card { if deep > 0 { continue }; deep = 1 }
+            if k == .End { if deep == 0 { continue }; deep = 0 }
+            let named = k == .Button || k == .Link || k == .Field
+            look.nodes.push(if named { Node { kind: k, id: a, text: b } } else { Node { kind: k, text: a } })
+            continue
+        }
+        match word {
+            "title" => { look.title = a }
+            "state" => look.kept.push(Pair { key: a, value: b })
+            "clear" => look.clear.push(a)
+            "go" => { look.go = a }
+            _ => {}
+        }
+    }
+    if deep > 0 { look.nodes.push(Node { kind: .End }) }
+    look
+}

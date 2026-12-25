@@ -1,0 +1,210 @@
+/// Breaks a page into lines once per width. Lines hold offsets, never copies of the text.
+namespace platelet.layout
+
+/// Text `a..b` of the page at `x`, or a list marker when `b` is 0.
+@derive(Copy)
+pub struct Seg { pub a: u64, pub b: u64, pub x: f32, pub w: f32, pub size: f32, pub face: u8, pub flags: u8, pub link: u32 }
+
+/// Where a line sits on a card drawn behind several of them.
+@derive(Copy, Eq)
+pub enum Card { None, Top, Middle, Bottom }
+
+@derive(Copy)
+pub struct Line { pub kind: platelet.doc.Kind, pub x: f32, pub h: f32, pub text_h: f32, pub quote: u8, pub marker: u32, pub first: u64, pub end: u64, pub card: Card = Card.None }
+
+/// Measured size of a decoded picture; zero until it arrives.
+@derive(Copy)
+pub struct PictureSize { pub w: f32, pub h: f32 }
+
+pub struct Layout {
+    pub lines: Vec<Line> = []
+    pub segs: Vec<Seg> = []
+    pub width: f32 = 0.0
+}
+
+@derive(Copy)
+struct Type { size: f32, line: f32, face: u8, before: f32 }
+
+/// The Material 3 type scale, by block kind.
+fn type_of(kind: platelet.doc.Kind) -> Type {
+    match kind {
+        .Heading { level } => {
+            if level == 1 { Type { size: 32.0, line: 46.0, face: ui.FACE_REGULAR, before: 24.0 } }
+            else if level == 2 { Type { size: 24.0, line: 35.0, face: ui.FACE_REGULAR, before: 24.0 } }
+            else if level == 3 { Type { size: 20.0, line: 30.0, face: ui.FACE_MEDIUM, before: 18.0 } }
+            else { Type { size: 16.0, line: 24.0, face: ui.FACE_MEDIUM, before: 14.0 } }
+        }
+        .Pre => Type { size: 13.0, line: 20.0, face: ui.FACE_MONO, before: 12.0 }
+        _ => Type { size: 16.0, line: 26.0, face: ui.FACE_REGULAR, before: 12.0 }
+    }
+}
+
+fn gap_line(h: f32, quote: u8) -> Line {
+    Line { kind: .Para, x: 0.0, h, text_h: h, quote, marker: 0, first: 0, end: 0 }
+}
+
+/// Lays `page` out at `width` points. `measure` gives the advance of some text at a size and face.
+pub fn build(page: platelet.doc.Page, sizes: [PictureSize], width: f32, measure: (str, f32, u8) -> f32) -> Layout {
+    let out = Layout { width }
+    for bi in 0..page.blocks.len() {
+        let b = page.blocks[bi]
+        let ty = type_of(b.kind)
+        let left = b.indent.to_f32() * 24.0 + b.quote.to_f32() * 20.0
+        let room = std.num.max<f32>(width - left, 80.0)
+        let apart = b.loose || b.kind is .Heading { .. } || b.kind is .Pre || b.kind is .Image { .. }
+        if bi > 0 { out.lines.push(gap_line(if apart { ty.before } else { 2.0 }, b.quote)) }
+        match b.kind {
+            .Rule => {
+                out.lines.push(Line { kind: b.kind, x: left, h: 1.0, text_h: 1.0, quote: b.quote, marker: 0, first: 0, end: 0 })
+                continue
+            }
+            .Image { ix } => {
+                let s = if ix.to_u64() < sizes.len { sizes[ix.to_u64()] } else { PictureSize { w: 0.0, h: 0.0 } }
+                let k = if s.w > room { room / s.w } else { 1.0 }
+                let h = if s.h > 0.0 { s.h * k } else { 24.0 }
+                out.lines.push(Line { kind: b.kind, x: left, h, text_h: h, quote: b.quote, marker: 0, first: 0, end: 0 })
+                continue
+            }
+            _ => {}
+        }
+        let first = out.segs.len()
+        let marker = b.marker
+        let x: f32 = 0.0
+        for si in b.first..b.end {
+            let sp = page.spans[si]
+            if sp.flags == platelet.doc.BREAK {
+                out.lines.push(Line { kind: b.kind, x: left, h: ty.line, text_h: ty.line, quote: b.quote, marker, first, end: out.segs.len() })
+                marker = 0
+                first = out.segs.len()
+                x = 0.0
+                continue
+            }
+            let code = (sp.flags & platelet.doc.CODE) != 0
+            let face = if code { ui.FACE_MONO } else if (sp.flags & platelet.doc.BOLD) != 0 { ui.FACE_SEMIBOLD } else { ty.face }
+            let size = if code && !(b.kind is .Pre) { ty.size - 2.0 } else { ty.size }
+            let at = sp.a
+            while at < sp.b {
+                // One word with the spaces before it. Clones up to 23 bytes stay inline, so measuring rarely allocates.
+                let e = at
+                while e < sp.b && page.text.byte(e) == ' ' { e += 1 }
+                while e < sp.b && page.text.byte(e) != ' ' { e += 1 }
+                let from = at
+                let w = measure(page.text[from..e].clone(), size, face)
+                if x > 0.0 && x + w > room {
+                    out.lines.push(Line { kind: b.kind, x: left, h: ty.line, text_h: ty.line, quote: b.quote, marker, first, end: out.segs.len() })
+                    marker = 0
+                    first = out.segs.len()
+                    x = 0.0
+                    while from < e && page.text.byte(from) == ' ' { from += 1 }
+                    w = measure(page.text[from..e].clone(), size, face)
+                }
+                // A word wider than the page is cut where it stops fitting.
+                while w > room && e > from + 1 {
+                    let cut = page.text.floor_char_boundary(from + std.num.max<u64>(1, ((e - from).to_f32() * room / w).to_u64()))
+                    if cut <= from || cut >= e { break }
+                    let cw = measure(page.text[from..cut].clone(), size, face)
+                    out.segs.push(Seg { a: from, b: cut, x, w: cw, size, face, flags: sp.flags, link: sp.link })
+                    out.lines.push(Line { kind: b.kind, x: left, h: ty.line, text_h: ty.line, quote: b.quote, marker, first, end: out.segs.len() })
+                    marker = 0
+                    first = out.segs.len()
+                    x = 0.0
+                    from = cut
+                    w = measure(page.text[from..e].clone(), size, face)
+                }
+                let n = out.segs.len()
+                let joined = false
+                if n > first {
+                    let last = out.segs[n - 1]
+                    if last.b == from && last.flags == sp.flags && last.link == sp.link {
+                        out.segs[n - 1].b = e
+                        out.segs[n - 1].w = last.w + w
+                        joined = true
+                    }
+                }
+                if !joined && e > from {
+                    out.segs.push(Seg { a: from, b: e, x, w, size, face, flags: sp.flags, link: sp.link })
+                }
+                x += w
+                at = e
+            }
+        }
+        if out.segs.len() > first {
+            out.lines.push(Line { kind: b.kind, x: left, h: ty.line, text_h: ty.line, quote: b.quote, marker, first, end: out.segs.len() })
+        }
+    }
+    out.lines.push(gap_line(48.0, 0))
+    move out
+}
+
+/// Which letter of `text` lies at a point: `y` counts from the top of line `from`, and may be far
+/// above or below it, `x` from the left edge of the column.
+pub fn letter_at(l: Layout, text: str, from: u64, x: f32, y: f32, measure: (str, f32, u8) -> f32) -> u64 {
+    if from >= l.lines.len() || l.segs.is_empty() { return 0 }
+    let i = from
+    let down = y
+    while down < 0.0 && i > 0 { i -= 1; down += l.lines[i].h }
+    while down >= l.lines[i].h && i + 1 < l.lines.len() { down -= l.lines[i].h; i += 1 }
+    // Between two paragraphs, the next one starts.
+    while l.lines[i].first == l.lines[i].end {
+        if i + 1 >= l.lines.len() { return l.segs[l.segs.len() - 1].b }
+        i += 1
+        if l.lines[i].first < l.lines[i].end { return l.segs[l.lines[i].first].a }
+    }
+    let line = l.lines[i]
+    let left = x - line.x
+    for j in line.first..line.end {
+        let g = l.segs[j]
+        if left >= g.w { left -= g.w; continue }
+        let at = g.a
+        let before: f32 = 0.0
+        while at < g.b {
+            let next = at + 1
+            while next < g.b && !text.is_char_boundary(next) { next += 1 }
+            let w = measure(text[g.a..next].clone(), g.size, g.face)
+            if left < (before + w) / 2.0 { return at }
+            before = w
+            at = next
+        }
+        return g.b
+    }
+    l.segs[line.end - 1].b
+}
+
+/// The word around a letter.
+pub fn word_at(text: str, at: u64) -> (u64, u64) {
+    let from = std.num.min<u64>(at, text.len())
+    let to = from
+    while from > 0 && !splits(text.byte(from - 1)) { from -= 1 }
+    while to < text.len() && !splits(text.byte(to)) { to += 1 }
+    (from, to)
+}
+
+/// Everything outside ASCII counts as a letter.
+fn splits(b: u8) -> bool { !(b >= 128 || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '\'') }
+
+/// The text from `from` to `to` as it is read: paragraphs stay apart, and lines that were only
+/// broken to fit do not.
+pub fn between(l: Layout, text: str, from: u64, to: u64) -> str {
+    let out = ""
+    let last: u64 = 0
+    let gap = false
+    for line in l.lines {
+        if line.first == line.end { gap = true; continue }
+        for j in line.first..line.end {
+            let g = l.segs[j]
+            if g.b <= from || g.a >= to { continue }
+            let a = std.num.max<u64>(g.a, from)
+            let b = std.num.min<u64>(g.b, to)
+            if !text.is_char_boundary(a) || !text.is_char_boundary(b) { return out }
+            if !out.is_empty() {
+                if j == line.first && (line.marker > 0 || line.kind is .Pre) { out.push("\n") }
+                else if gap { out.push("\n\n") }
+                else if last < a { out.push(text[last..a]) }
+            }
+            out.push(text[a..b])
+            last = b
+            gap = false
+        }
+    }
+    move out
+}

@@ -1,0 +1,29 @@
+namespace platelet.names
+
+test "a question is written as RFC 1035 says" {
+    assert(question("a.example", 1) == [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 97, 7, 101, 120, 97, 109, 112, 108, 101, 0, 0, 1, 0, 1])
+    assert(question("a..b", 1).is_empty())
+    assert(question("", 1).is_empty())
+}
+
+test "addresses come out of an answer, and broken ones do no harm" {
+    let head: Vec<u8> = [0, 0, 129, 128, 0, 1, 0, 1, 0, 0, 0, 0, 1, 97, 0, 0, 1, 0, 1]
+    let v4 = head.clone()
+    for b in [192u8, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34] { v4.push(b) }
+    assert(addresses(v4, 1) == ["93.184.216.34"])
+    assert(addresses(v4, 28).is_empty())
+    for n in 0..v4.len() { assert(addresses(v4[0..n], 1).is_empty()) }
+    let v6 = head.clone()
+    for b in [192u8, 12, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16, 32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] { v6.push(b) }
+    assert(addresses(v6, 28) == ["2001:db8:0:0:0:0:0:1"])
+}
+
+test "only servers with a number for a host" {
+    assert(server_of("cloudflare") == .Some("https://1.1.1.1/dns-query"))
+    assert(server_of("off") == .Some(""))
+    assert(server_of("https://9.9.9.9/dns-query") == .Some("https://9.9.9.9/dns-query"))
+    for bad in ["https://dns.example/dns-query", "http://1.1.1.1/dns-query", "1.1.1.1", "https://1.1.1.1"] { assert(server_of(bad) is .None) }
+    assert(at_home("printer"))
+    assert(at_home("nas.local"))
+    assert(!at_home("example.com"))
+}

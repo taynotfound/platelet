@@ -1,0 +1,21 @@
+/// Development tool: `wasm_check MODULE COUNT` calls the exports t0, t1, … of a module and prints
+/// each result, or `trap`, for `engine/tests/wasm_test.js` to compare with another WebAssembly
+/// engine.
+namespace platelet.wasm_check
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { return 2 }
+        let code = std.sys.Fs.read(args[0]) catch { _ => return 1 }
+        let count = std.num.parse_u64(args[1]) catch { _ => return 2 }
+        let m = platelet.wasm.load(code, platelet.wasm.Limits {}) catch { e => { std.sys.Stdio.eprintln("refused ${e.why}"); return 1 } }
+        let out = ""
+        for i in 0..count {
+            let r = m.call("t$i", []) catch { _ => [] }
+            if r.len() == 1 { out.push("${r[0]}\n") } else { out.push("trap\n") }
+        }
+        std.sys.Stdio.write_out(out) catch { _ => return 1 }
+    }
+    0
+}

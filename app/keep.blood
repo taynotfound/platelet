@@ -1,0 +1,296 @@
+/// What Platelet remembers between runs: open tabs, bookmarks and history, and bookmarks of other browsers.
+namespace platelet.keep
+
+/// A bookmark. `folder` is the way to it, as in "Work / Reading", or "".
+pub struct Mark { pub url: str, pub title: str, pub folder: str = "" }
+
+/// A page the reader has been to. `at` is the last time, in seconds since 1970.
+pub struct Visit { pub url: str, pub title: str, pub at: u64, pub count: u64 = 1 }
+
+/// A tab as it is kept.
+pub struct Open { pub url: str, pub title: str, pub full: bool, pub pinned: bool, pub group: u64 = 0 }
+
+pub struct Group { pub id: u64, pub name: str }
+
+/// History never grows past this.
+pub const MOST: u64 = 4000
+
+fn flat(s: str) -> str { s.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+
+/// Pages worth remembering.
+pub fn on_web(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") || platelet.url.blood(url) }
+
+pub fn write_marks(list: Vec<Mark>) -> str {
+    let out = ""
+    for m in list { out.push("${flat(m.url)}\t${flat(m.title)}"); if !m.folder.is_empty() { out.push("\t"); out.push(flat(m.folder)) }; out.push("\n") }
+    out
+}
+
+pub fn read_marks(text: str) -> Vec<Mark> {
+    let list: Vec<Mark> = []
+    for l in text.split("\n") {
+        let p = l.split("\t")
+        if p.len() < 2 { continue }
+        list.push(Mark { url: p[0].clone(), title: p[1].clone(), folder: if p.len() > 2 { p[2].clone() } else { "" } })
+    }
+    list
+}
+
+pub fn write_visits(list: Vec<Visit>) -> str {
+    let out = ""
+    for v in list { out.push("${v.at}\t${v.count}\t${flat(v.url)}\t${flat(v.title)}\n") }
+    out
+}
+
+pub fn read_visits(text: str) -> Vec<Visit> {
+    let list: Vec<Visit> = []
+    for l in text.split("\n") {
+        let p = l.split("\t")
+        if p.len() != 4 || !on_web(p[2]) { continue }
+        list.push(Visit { at: std.num.parse_u64(p[0]) ?? 0, count: std.num.parse_u64(p[1]) ?? 1, url: p[2].clone(), title: p[3].clone() })
+    }
+    list
+}
+
+/// Puts a visit at the end of `list`, which stays in the order of the last visits.
+pub fn note(mut list: Vec<Visit>, url: str, title: str, now: u64) {
+    let count: u64 = 0
+    let at = list.len()
+    while at > 0 {
+        at -= 1
+        if list[at].url == url { count = list[at].count; let _ = list.remove(at) ?? return; break }
+    }
+    if list.len() >= MOST { let _ = list.remove(0) ?? return }
+    list.push(Visit { url: url.clone(), title: title.clone(), at: now, count: count + 1 })
+}
+
+pub fn write_tabs(front: u64, list: Vec<Open>, groups: Vec<Group>) -> str {
+    let out = "front $front\n"
+    for g in groups { out.push("group ${g.id}\t${flat(g.name)}\n") }
+    for t in list { out.push("tab ${if t.full { "1" } else { "0" }}${if t.pinned { "1" } else { "0" }}\t${flat(t.url)}\t${flat(t.title)}\t${t.group}\n") }
+    out
+}
+
+pub struct Session { pub groups: Vec<Group> = [], pub front: u64 = 0, pub tabs: Vec<Open> = [] }
+
+pub fn read_tabs(text: str) -> Session {
+    let s = Session {}
+    for l in text.split("\n") {
+        if l.starts_with("front ") { s.front = std.num.parse_u64(l[6..l.len()]) ?? 0; continue }
+        if l.starts_with("group ") { let gap = l.find("\t") ?? continue; s.groups.push(Group { id: std.num.parse_u64(l[6..gap]) ?? continue, name: l[gap + 1..l.len()].clone() }); continue }
+        if !l.starts_with("tab ") { continue }
+        let p = l.split("\t")
+        if p.len() < 3 || p[0].len() != 6 || p[1].is_empty() { continue }
+        s.tabs.push(Open { url: p[1].clone(), title: p[2].clone(), full: p[0].byte(4) == '1', pinned: p[0].byte(5) == '1', group: if p.len() > 3 { std.num.parse_u64(p[3]) ?? 0 } else { 0 } })
+    }
+    s
+}
+
+/// Whether every word of `want`, which is in small letters, is in the address or the title.
+pub fn fits(want: Vec<str>, url: str, title: str) -> bool {
+    let all = std.text.ascii_lower_str("$url $title")
+    for w in want { if !all.contains(w) { return false } }
+    true
+}
+
+pub fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in std.text.ascii_lower_str(text.trim().clone()).split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
+}
+
+/// An address without what every address starts with.
+pub fn bare(url: str) -> str {
+    let s = url.clone()
+    for p in ["https://", "http://", "www."] { if s.starts_with(p) { s = s[p.len()..s.len()].clone() } }
+    if s.ends_with("/") && s.len() > 1 { s = s[0..s.len() - 1].clone() }
+    s
+}
+
+/// A line offered under the address bar.
+/// `tab` is the number of an open tab, or 0.
+pub struct Hint { pub url: str, pub title: str, pub marked: bool, pub tab: u64 = 0 }
+
+/// Takes visits of other browsers in, leaving out those before `since`. True when that changed anything.
+pub fn blend(mut list: Vec<Visit>, more: Vec<Visit>, since: u64) -> bool {
+    let known: std.Map<str, u64> = std.Map.new()
+    for i in 0..list.len() { let _ = known.insert(list[i].url.clone(), i) }
+    let changed = false
+    for m in more {
+        if m.at < since { continue }
+        let i = known.get(m.url) ?? list.len()
+        if i < list.len() {
+            if m.at > list[i].at { list[i].at = m.at; list[i].count = std.num.max<u64>(list[i].count, m.count); changed = true }
+        } else {
+            let _ = known.insert(m.url.clone(), list.len())
+            list.push(Visit { url: m.url.clone(), title: m.title.clone(), at: m.at, count: m.count })
+            changed = true
+        }
+    }
+    if changed {
+        list.sort_by_key { v => v.at }
+        if list.len() > MOST { list = list[list.len() - MOST..list.len()].to_vec() }
+    }
+    changed
+}
+
+/// The best few bookmarks and visits for what is being typed.
+pub fn hints(typed: str, marks: Vec<Mark>, visits: Vec<Visit>, most: u64) -> Vec<Hint> {
+    let want = words(typed)
+    let out: Vec<Hint> = []
+    let scores: Vec<u64> = []
+    if want.is_empty() { return out }
+    let start = bare(want[0])
+    let total = marks.len() + visits.len()
+    for k in 0..total {
+        let marked = k < marks.len()
+        // Newest visits first, so that they win a tie.
+        let v = if marked { 0 } else { total - 1 - k }
+        let url: str = if marked { marks[k].url.clone() } else { visits[v].url.clone() }
+        let title: str = if marked { marks[k].title.clone() } else { visits[v].title.clone() }
+        if !fits(want, url, title) { continue }
+        let known = false
+        for h in out { if h.url == url { known = true } }
+        if known { continue }
+        let score: u64 = if marked { 6 } else { std.num.min<u64>(visits[v].count, 20) }
+        if bare(url).starts_with(start) { score += 30 }
+        let at = scores.len()
+        while at > 0 && scores[at - 1] < score { at -= 1 }
+        if at >= most { continue }
+        scores.insert(at, score) catch { _ => {} }
+        out.insert(at, Hint { url, title, marked }) catch { _ => {} }
+        if out.len() > most { let _ = out.pop() ?? break; let _ = scores.pop() ?? break }
+    }
+    out
+}
+
+/// "Today", "Yesterday" or the date of a visit.
+pub fn day(at: u64, now: u64) -> str {
+    let a = at / 86400
+    let b = now / 86400
+    if a == b { return "Today" }
+    if a + 1 == b { return "Yesterday" }
+    std.time.format_date(std.time.civil_from_days(a.to_i64()))
+}
+
+/// A size people can read.
+pub fn size(n: u64) -> str {
+    if n >= 1_000_000_000 { return "${n / 1_000_000_000}.${n / 100_000_000 % 10} GB" }
+    if n >= 1_000_000 { return "${n / 1_000_000}.${n / 100_000 % 10} MB" }
+    "${(n + 999) / 1000} kB"
+}
+
+/// Whether an address is one for another program, such as a mail link. Those that name files or
+/// carry a program in themselves never leave the browser.
+pub fn elsewhere(url: str) -> bool {
+    let end = url.find(":") ?? return false
+    if end < 2 || end > 30 { return false }
+    for i in 0..end {
+        let c = url.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && (c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.'))) { return false }
+    }
+    let scheme = std.text.ascii_lower_str(url[0..end].clone())
+    for x in ["http", "https", "about", "data", "blob", "file", "javascript", "blood", "platelet", "platelet-ext", "view-source", "ws", "wss", "vbscript", "chrome", "devtools"] { if scheme == x { return false } }
+    // `localhost:8080` and `example.com:81` are addresses, not schemes.
+    let rest = url[end + 1..url.len()]
+    !(scheme.contains(".") || scheme == "localhost" || (rest.len() > 0 && rest.byte(0) >= '0' && rest.byte(0) <= '9' && scheme != "tel" && scheme != "sms"))
+}
+
+/// The last part of a path.
+pub fn name_of(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+/// Sites most people know, for a browser that has seen nothing yet. The best known come first.
+const KNOWN: [str; 60] = [
+    "google.com", "youtube.com", "github.com", "wikipedia.org", "reddit.com", "netflix.com", "amazon.com", "mail.google.com"
+    "maps.google.com", "translate.google.com", "drive.google.com", "docs.google.com", "calendar.google.com", "meet.google.com"
+    "news.ycombinator.com", "stackoverflow.com", "twitch.tv", "discord.com", "x.com", "instagram.com", "facebook.com", "web.whatsapp.com"
+    "linkedin.com", "tiktok.com", "bsky.app", "mastodon.social", "claude.ai", "chatgpt.com", "duckduckgo.com", "bing.com", "startpage.com"
+    "kagi.com", "archlinux.org", "wiki.archlinux.org", "aur.archlinux.org", "gitlab.com", "codeberg.org", "crates.io", "docs.rs", "npmjs.com"
+    "pypi.org", "developer.mozilla.org", "blood-lang.org", "open.spotify.com", "soundcloud.com", "bandcamp.com", "steampowered.com"
+    "store.steampowered.com", "protondb.com", "imdb.com", "ebay.com", "paypal.com", "dropbox.com", "notion.so", "figma.com", "bbc.com"
+    "theguardian.com", "nytimes.com", "archive.org", "openstreetmap.org"
+]
+
+/// What is still missing of the address being typed: first the site, and after its slash one part of the
+/// path at a time. Empty when nothing begins like that.
+pub fn finish(typed: str, marks: Vec<Mark>, visits: Vec<Visit>) -> str {
+    if typed.contains(" ") || typed.starts_with("@") { return "" }
+    let low = std.text.ascii_lower_str(typed.clone())
+    for p in ["https://", "http://", "www."] { if low.starts_with(p) { low = low[p.len()..low.len()].clone() } }
+    if low.is_empty() { return "" }
+    let deep = low.contains("/")
+    let best = ""
+    let most: u64 = 0
+    let total = marks.len() + visits.len()
+    let scores: std.Map<str, u64> = std.Map.new()
+    for k in 0..total {
+        let marked = k < marks.len()
+        let url: str = if marked { marks[k].url.clone() } else { visits[k - marks.len()].url.clone() }
+        if !on_web(url) { continue }
+        let b = bare(url)
+        let host = b.find("/") ?? b.len()
+        if !std.text.ascii_lower_str(b[0..host].clone()).starts_with(if deep { "" } else { low }) { continue }
+        if !b.starts_with(low) && deep { continue }
+        // The part being typed ends at the next slash. What follows a question mark is nobody's address.
+        let end = if deep { low.len() + (b[low.len()..b.len()].find("/") ?? b.len() - low.len()) } else { host }
+        let part: str = b[0..end].clone()
+        if part.len() <= low.len() || part.contains("?") || part.contains("#") { continue }
+        let score = (scores.get(part) ?? 0) + if marked { 3 } else { visits[k - marks.len()].count }
+        let _ = scores.insert(part.clone(), score)
+        if score > most || (score == most && part.len() < best.len()) { most = score; best = part }
+    }
+    if best.is_empty() && !deep && low.len() > 1 { for k in KNOWN { if best.is_empty() && k.starts_with(low) { best = k.clone() } } }
+    if best.len() <= low.len() { return "" }
+    best[low.len()..best.len()].clone()
+}
+
+// Moving to another computer, and staying in step with it
+
+/// A file of the reader's, by its name among their settings.
+pub struct Kept { pub name: str, pub text: str }
+
+const BUNDLE: str = "platelet-settings 1"
+
+pub fn bundle(files: Vec<Kept>) -> str {
+    let out = "$BUNDLE\n"
+    for f in files { out.push("file ${f.name}\t${platelet.web.escape(f.text)}\n") }
+    out
+}
+
+/// Settings that open a door, or that only mean something on the computer they were made on. A site
+/// could leave a false file among the downloads, so these are never taken from one.
+const STAY: [str; 21] = ["sync-kinds", "sync-user", "dns", "push", "webgpu", "backdrop", "agents", "act", "proxy", "steer", "sync", "allow", "addon", "doubt", "vault-server", "vault-email", "rules", "setup", "tint-found", "list", "tiles-from"]
+
+/// Whether a setting stays on the computer it was made on.
+pub fn stays(word: str) -> bool { for w in STAY { if w == word { return true } }; false }
+
+/// Reads what `bundle` wrote, and only files that belong there.
+pub fn unbundle(text: str) -> Vec<Kept> {
+    let out: Vec<Kept> = []
+    if !text.starts_with("$BUNDLE\n") { return out }
+    for l in text.split("\n") {
+        if !l.starts_with("file ") { continue }
+        let gap = l.find("\t") ?? continue
+        let name: str = l[5..gap].clone()
+        let plain = platelet.web.unescape(l[gap + 1..l.len()])
+        let site = name.starts_with("sites/") && name.ends_with(".css") && !name[6..name.len()].contains("/") && !name.contains("..")
+        if !(site || name == "settings" || name == "keys" || name == "filters.txt" || name == "bookmarks") { continue }
+        if name == "settings" {
+            let safe = ""
+            for s in plain.split("\n") {
+                let word: str = s[0..s.find(" ") ?? s.len()].clone()
+                if !s.is_empty() && !stays(word) { safe.push(s); safe.push("\n") }
+            }
+            plain = move safe
+        }
+        out.push(Kept { name, text: plain })
+    }
+    out
+}
+
+/// A tab open on another of the reader's computers.
+pub struct Far { pub place: str, pub url: str, pub title: str }

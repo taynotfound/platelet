@@ -1,0 +1,64 @@
+/// Tests for looks and search engines.
+namespace platelet.look_tests
+
+test "a look survives being written and read" {
+    let l = platelet.look.Look { strip: .Right, narrow: true, shape: .Square, tight: true, home_button: false, theme: "nord", seed: 0x123456 }
+    let back = platelet.look.Look {}
+    assert back.read(l.write()) > 8
+    assert back.write() == l.write()
+}
+
+test "nonsense and unknown themes leave a usable look" {
+    let l = platelet.look.Look {}
+    assert l.read("hello world = = strip") == 0
+    let _ = l.read("theme=nothere strip=sideways seed=xyz")
+    assert l.theme == "" && l.strip == .Top && l.seed == 0x7C5CFF
+}
+
+test "every skin and theme is well formed" {
+    for i in 0..platelet.look.SKINS.len() / 4 {
+        let l = platelet.look.Look {}
+        assert l.read(platelet.look.SKINS[i * 4 + 3]) > 3
+    }
+    for i in 0..platelet.look.count() {
+        let t = platelet.look.theme_at(i)
+        for dark in [true, false] {
+            let s = platelet.theme.themed(t.seed, if dark { t.dark } else { t.light }, dark)
+            assert platelet.theme.contrast(s.surface, s.on_surface) > 7.0
+            assert platelet.theme.contrast(s.surface_container_highest, s.on_surface_variant) > 4.5
+            assert platelet.theme.contrast(s.primary, s.on_primary) > 4.5
+            assert platelet.theme.contrast(s.primary_container, s.on_primary_container) > 4.5
+        }
+    }
+}
+
+test "colours are read as people write them" {
+    assert platelet.look.colour("#7c5cff") == .Some(0x7C5CFF)
+    assert platelet.look.colour(" ABC ") == .Some(0xAABBCC)
+    assert platelet.look.colour("#12345") == .None
+    assert platelet.look.colour("zzzzzz") == .None
+    assert platelet.look.hex(0x0A0B0C) == "0a0b0c"
+}
+
+test "words go to the chosen engine and addresses stay" {
+    let s = platelet.search.Search { main: "g" }
+    assert s.lead("blood cells") == "https://www.google.com/search?q=blood+cells"
+    assert s.lead("example.com") == "https://example.com"
+    assert s.lead("@w red & white") == "https://en.wikipedia.org/w/index.php?search=red+%26+white"
+    assert s.lead("@w") == "https://en.wikipedia.org/"
+    assert s.lead("@nobody hi") == "https://www.google.com/search?q=%40nobody+hi"
+}
+
+test "own engines are checked, used and removed" {
+    let s = platelet.search.Search {}
+    assert s.add("Cells", "https://cells.example/find?q=%s", "") == ""
+    assert s.lead("@cells red") == "https://cells.example/find?q=red"
+    s.main = "cells"
+    assert s.lead("red") == "https://cells.example/find?q=red"
+    assert !s.add("Again", "https://cells.example/?q=%s", "cells").is_empty()
+    assert !s.add("", "https://a.example/", "").is_empty()
+    assert !s.add("", "javascript:alert(%s)", "").is_empty()
+    assert !s.add("", "https://%s.example/", "x").is_empty()
+    s.drop("cells")
+    assert s.main == "ddg"
+}

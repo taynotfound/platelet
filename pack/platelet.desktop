@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Platelet
+Comment=A small Material 3 web browser
+Exec=platelet %u
+Icon=platelet
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+Terminal=false

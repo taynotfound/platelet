@@ -1,0 +1,146 @@
+/// Addresses: what the omnibox text means, and how links resolve against a page.
+namespace platelet.url
+
+/// Platelet's own pages live under this. Links on web pages can never lead there: `resolve` only
+/// answers with http and https.
+pub const OWN: str = "platelet://"
+/// Sites written in Blood. `blood://host/path` is the program at `https://host/site.wasm`.
+pub const BLOOD: str = "blood://"
+pub const HOME: str = "platelet://home"
+const SEARCH: str = "https://html.duckduckgo.com/html/?q="
+
+pub fn encode(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(s.len() * 2)
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~'
+        if plain { out.push_byte(c) } else if c == ' ' { out.push_byte('+') } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((c >> 4).to_u64()))
+            out.push_byte(hex.byte((c & 15).to_u64()))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Whether `host` is this computer or one on the home network.
+pub fn local(host: str) -> bool {
+    if host == "localhost" || host.ends_with(".local") { return true }
+    for i in 0..host.len() { if host.byte(i) != '.' && (host.byte(i) < '0' || host.byte(i) > '9') { return false } }
+    host.starts_with("127.") || host.starts_with("10.") || host.starts_with("192.168.")
+}
+
+/// Turns typed text into an address: a URL stays, a host gains `https://` (`http://` on the home
+/// network, where certificates are rare), the rest is a search.
+pub fn from_input(raw: str) -> str { address(raw) ?? "$SEARCH${encode(raw.trim())}" }
+
+/// The address typed text means, or `.None` when it is words to search for.
+pub fn address(raw: str) -> Option<str> {
+    let s = raw.trim().clone()
+    if s.is_empty() || s == HOME { return .Some(HOME.clone()) }
+    if s.starts_with("platelet:") {
+        let from: u64 = if s.starts_with(OWN) { OWN.len() } else { 9 }
+        return .Some("$OWN${s[from..s.len()]}")
+    }
+    if s.starts_with("http://") || s.starts_with("https://") { return .Some(s) }
+    if s.starts_with(BLOOD) { return .Some(if s[BLOOD.len()..s.len()].contains("/") { s } else { "$s/" }) }
+    let host_end = s.find("/") ?? s.len()
+    let host = s[0..host_end].clone()
+    let name: str = host[0..host.find(":") ?? host.len()].clone()
+    let dotted = host.contains(".") && !host.starts_with(".") && !host.ends_with(".")
+    if !s.contains(" ") && (dotted || name == "localhost") {
+        if local(name) { return .Some("http://$s") }
+        return .Some("https://$s")
+    }
+    .None
+}
+
+/// The value of query parameter `name` in `url`, percent-decoded.
+fn param(url: str, name: str) -> Option<str> {
+    let q = url.find("?") ?? return .None
+    let query: str = url[q + 1..url.len()].clone()
+    let parts = query.split("&")
+    for part in parts {
+        if part.starts_with(name) && part.len() > name.len() && part.byte(name.len()) == '=' {
+            let out = ""
+            std.enc.push_percent_decode_lossy(mut out, part[name.len() + 1..part.len()])
+            return .Some(move out)
+        }
+    }
+    .None
+}
+
+/// The absolute address of `href` on page `base`, or `.None` for anything but http(s).
+pub fn resolve(base: str, href: str) -> Option<str> {
+    if blood(href) { return .Some(from_input(href)) }
+    if blood(base) {
+        let to = resolve(as_web(base), href) ?? return .None
+        // A link without a scheme stays among the Blood sites.
+        if href.contains("://") || href.starts_with("//") { return .Some(to) }
+        let rest = to.find("://") ?? return .None
+        return .Some("$BLOOD${to[rest + 3..to.len()]}")
+    }
+    let from = http.parse_url(base) ?? return .None
+    // Spaces inside links are common mistakes on real pages.
+    let clean = href.trim().replace(" ", "%20")
+    let to = http.resolve_location(from, clean) ?? return .None
+    let full = http.url_text(to)
+    // DuckDuckGo wraps results in a tracking redirect that carries the real address.
+    if full.contains("duckduckgo.com/l/?") {
+        if param(full, "uddg") is .Some(real) {
+            if real.starts_with("https://") || real.starts_with("http://") { return .Some(real.clone()) }
+        }
+    }
+    .Some(move full)
+}
+
+/// The host of `url`, for tab titles.
+pub fn host(url: str) -> str {
+    if own(url) is .Some(page) { return page }
+    let u = http.parse_url(if blood(url) { as_web(url) } else { url.clone() }) ?? return url.clone()
+    u.host.clone()
+}
+
+/// The folder a file path lies in.
+pub fn folder(path: str) -> str {
+    let i = path.len()
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == '/' { return path[0..i].clone() }
+    }
+    ".".clone()
+}
+
+/// The name of the built-in page at `url`, or `.None` for the web.
+pub fn own(url: str) -> Option<str> {
+    if !url.starts_with(OWN) { return .None }
+    let name: str = url[OWN.len()..url.len()].trim().clone()
+    if name.ends_with("/") { return .Some(name[0..name.len() - 1].clone()) }
+    .Some(name)
+}
+
+pub fn blood(url: str) -> bool { url.starts_with(BLOOD) }
+
+/// A `blood://` address as the web address its host answers to.
+fn as_web(url: str) -> str {
+    let rest: str = url[BLOOD.len()..url.len()].clone()
+    let stop = rest.find("/") ?? rest.len()
+    let name: str = rest[0..rest[0..stop].find(":") ?? stop].clone()
+    if local(name) { "http://$rest" } else { "https://$rest" }
+}
+
+/// Where the program of the Blood site at `url` is fetched.
+pub fn program(url: str) -> str {
+    let web = as_web(url)
+    let from = (web.find("://") ?? 0) + 3
+    let rest: str = web[from..web.len()].clone()
+    "${web[0..from]}${rest[0..rest.find("/") ?? rest.len()]}/site.wasm"
+}
+
+/// The path of the Blood site address `url`.
+pub fn path(url: str) -> str {
+    let rest: str = url[BLOOD.len()..url.len()].clone()
+    let from = rest.find("/") ?? return "/"
+    rest[from..rest.len()].clone()
+}

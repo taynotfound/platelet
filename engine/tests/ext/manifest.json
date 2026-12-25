@@ -1,0 +1,11 @@
+{
+  "manifest_version": 2, "name": "__MSG_name__", "version": "1.2", "default_locale": "en",
+  "permissions": ["storage", "tabs", "http://127.0.0.1/*", "https://example.com/*"],
+  "background": { "scripts": ["background.js"] },
+  "browser_action": { "default_popup": "popup.html" },
+  "web_accessible_resources": ["inside.js"],
+  "content_scripts": [
+    { "matches": ["http://127.0.0.1/*"], "js": ["content.js"], "css": ["style.css"], "run_at": "document_end" },
+    { "matches": ["http://127.0.0.1/*"], "exclude_matches": ["http://127.0.0.1/*"], "js": ["never.js"] }
+  ]
+}

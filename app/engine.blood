@@ -1,0 +1,193 @@
+/// Decides which engine shows a page: Platelet's own light one, or the full web engine.
+namespace platelet.engine
+
+@derive(Copy, Eq)
+pub enum Engine {
+    Light
+    Full
+    /// For calls and protected video, which the full one cannot do. Fetched when first wanted.
+    Media
+}
+
+/// What a page's source says about how much it leans on scripts.
+@derive(Copy)
+pub struct Signals {
+    pub status: u32 = 200
+    pub scripts: u32 = 0
+    /// Bytes of script written into the page itself.
+    pub inline: u64 = 0
+    pub password: bool = false
+    /// A video, canvas, audio player or embedded frame.
+    pub media: bool = false
+    /// A form field a person would type in.
+    pub fields: u32 = 0
+    /// `<noscript>` text that asks for JavaScript.
+    pub asks: bool = false
+    /// An element scripts fill in, such as `<div id="root">`.
+    pub mount: bool = false
+    /// Bytes of readable text.
+    pub text: u64 = 0
+}
+
+/// A choice for one site. `mine` marks the user's own, which are saved and always win.
+pub struct Site { pub host: str, pub engine: Engine, pub mine: bool }
+
+/// Sites that are applications through and through, so fetching them first is a waste.
+/// Sites for calls, and those whose films or songs are protected.
+const CALLS: [str; 34] = [
+    "netflix.com", "disneyplus.com", "primevideo.com", "hbomax.com", "max.com", "hulu.com", "paramountplus.com", "peacocktv.com", "crunchyroll.com"
+    "tv.apple.com", "music.apple.com", "dazn.com", "wow.sky.de", "wowtv.de", "sky.de", "joyn.de", "plus.rtl.de", "canalplus.com", "nowtv.com", "mubi.com"
+    "spotify.com", "tidal.com", "deezer.com", "music.amazon.com", "meet.google.com", "teams.microsoft.com", "teams.live.com", "discord.com", "zoom.us"
+    "webex.com", "meet.jit.si", "whereby.com", "web.whatsapp.com", "messenger.com"
+]
+
+/// Whether a site is known to need the engine for calls and protected video.
+pub fn calls(host: str) -> bool {
+    for c in CALLS { if same_site(host, c) { return true } }
+    false
+}
+
+/// The same list as the full engine takes it.
+pub fn call_sites() -> str {
+    let all = ""
+    for c in CALLS { all.push(c); all.push(" ") }
+    all.trim().clone()
+}
+
+const APPS: [str; 26] = [
+    "youtube.com", "youtu.be", "google.com", "gmail.com", "discord.com", "x.com", "twitter.com", "instagram.com", "facebook.com"
+    "reddit.com", "twitch.tv", "netflix.com", "spotify.com", "tiktok.com", "whatsapp.com", "telegram.org", "github.com", "gitlab.com"
+    "figma.com", "notion.so", "claude.ai", "chatgpt.com", "office.com", "microsoft.com", "bitwarden.com", "amazon.com"
+]
+
+fn same_site(host: str, site: str) -> bool {
+    host == site || (host.len() > site.len() && host.ends_with(site) && host.byte(host.len() - site.len() - 1) == '.')
+}
+
+/// Whether an address looks like it carries a one-time code. Fetching such a page twice breaks it.
+pub fn one_time(url: str) -> bool {
+    let q = url.find("?") ?? return false
+    let run: u64 = 0
+    let digits = false
+    for i in q + 1..url.len() {
+        let c = url.byte(i)
+        if c == '&' || c == '=' || c == '+' || c == '%' || c == '#' { run = 0; digits = false; continue }
+        if c >= '0' && c <= '9' { digits = true }
+        run += 1
+        if run >= 20 && digits { return true }
+    }
+    false
+}
+
+/// The engine for `url` as far as it can be known without fetching it.
+pub fn before(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
+    // Ahead of any choice for the site: the light engine refuses private addresses.
+    if url.starts_with("platelet-ext://") { return .Some(.Full) }
+    if platelet.url.local(host) {
+        for s in sites { if s.mine && s.host == host && s.engine == .Media { return .Some(.Media) } }
+        return .Some(.Full)
+    }
+    // Their pages carry a banner that leads to Platelet's own store.
+    if host == "addons.mozilla.org" || host == "chromewebstore.google.com" || url.starts_with("https://chrome.google.com/webstore") { return .Some(.Full) }
+    // Extensions that run scripts or styles take these, and the light engine has none.
+    let path = url[0..url.find("?") ?? url.find("#") ?? url.len()]
+    if path.ends_with(".user.js") || path.ends_with(".user.css") { return .Some(.Full) }
+    let learned: Option<Engine> = .None
+    for s in sites {
+        if s.host == host {
+            if s.mine { return .Some(s.engine) }
+            learned = .Some(s.engine)
+        }
+    }
+    if learned is .Some(e) { return .Some(e) }
+    if calls(host) { return .Some(.Media) }
+    for a in APPS { if same_site(host, a) { return .Some(.Full) } }
+    // The light engine's client keeps out of private networks.
+    if one_time(url) { return .Some(.Full) }
+    .None
+}
+
+/// The engine a fetched page needs. Leans to the full one: a page that works beats a small one.
+pub fn judge(s: Signals) -> Engine {
+    if s.status >= 400 && s.status != 404 && s.status != 410 { return .Full }
+    if s.password || s.media { return .Full }
+    let active = s.scripts > 0 || s.inline > 0
+    if !active { return .Light }
+    if s.text < 400 { return .Full }
+    if (s.asks || s.mount) && s.text < 3000 { return .Full }
+    if s.scripts >= 8 || s.inline > 60_000 || s.fields >= 4 { return .Full }
+    .Light
+}
+
+fn tag_at(b: str, at: u64, name: str) -> bool {
+    if at + name.len() >= b.len() { return false }
+    for i in 0..name.len() {
+        let c = b.byte(at + i)
+        let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if low != name.byte(i) { return false }
+    }
+    let after = b.byte(at + name.len())
+    after == ' ' || after == '>' || after == '/' || after == '\n' || after == '\t' || after == '\r'
+}
+
+/// Reads the signals out of page source `html`, whose readable text is `text` bytes long.
+pub fn scan(html: str, text: u64, status: u32) -> Signals {
+    let s = Signals { status, text }
+    let i: u64 = 0
+    while i < html.len() {
+        if html.byte(i) != '<' { i += 1; continue }
+        let at = i + 1
+        let end = html.find_from(">", at) ?? html.len()
+        i = at
+        if tag_at(html, at, "script") {
+            let tag: str = html[at..end].clone()
+            let close = html.find_from("</script", end) ?? html.len()
+            let kind = platelet.doc.attr(tag, "type") ?? ""
+            if platelet.doc.attr(tag, "src") is .Some(_) { s.scripts += 1 }
+            else if !kind.contains("json") && close > end { s.inline += close - end }
+            i = close
+        } else if tag_at(html, at, "input") {
+            let tag: str = html[at..end].clone()
+            let kind = platelet.doc.attr(tag, "type") ?? "text"
+            if kind == "password" { s.password = true }
+            if kind == "text" || kind == "email" || kind == "search" || kind == "tel" || kind == "number" { s.fields += 1 }
+            i = end
+        } else if tag_at(html, at, "textarea") || tag_at(html, at, "select") { s.fields += 1 }
+        else if tag_at(html, at, "video") || tag_at(html, at, "canvas") || tag_at(html, at, "audio") || tag_at(html, at, "iframe") { s.media = true }
+        else if tag_at(html, at, "noscript") {
+            let close = html.find_from("</noscript", at) ?? html.len()
+            let inside: str = html[at..close].clone()
+            if inside.contains("avaScript") || inside.contains("avascript") { s.asks = true }
+            i = close
+        } else if tag_at(html, at, "div") || tag_at(html, at, "main") {
+            let tag: str = html[at..end].clone()
+            let id = platelet.doc.attr(tag, "id") ?? ""
+            if id == "root" || id == "app" || id == "__next" || id == "__nuxt" || id == "react-root" || id == "svelte" { s.mount = true }
+        }
+    }
+    s
+}
+
+/// Query parameters that only follow people around.
+fn tracker(name: str) -> bool {
+    name.starts_with("utm_") || name == "fbclid" || name == "gclid" || name == "dclid" || name == "msclkid" || name == "mc_eid" || name == "igshid" || name == "yclid" || name == "twclid" || name == "ttclid"
+}
+
+/// `url` without tracking parameters.
+pub fn clean(url: str) -> str {
+    let q = url.find("?") ?? return url.clone()
+    let stop = url.find_from("#", q) ?? url.len()
+    let query: str = url[q + 1..stop].clone()
+    let parts = query.split("&")
+    let out: str = url[0..q].clone()
+    let first = true
+    for p in parts {
+        let name: str = p[0..(p.find("=") ?? p.len())].clone()
+        if tracker(name) { continue }
+        out.push(if first { "?" } else { "&" })
+        out.push(p)
+        first = false
+    }
+    out.push(url[stop..url.len()])
+    out
+}

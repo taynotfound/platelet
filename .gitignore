@@ -1,0 +1,37 @@
+# Built programs
+/platelet
+platelet-webkit
+platelet-vault
+platelet-cage
+*.so
+*.o
+*.obj
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+dark-all.js
+# Caches, packages and the things fetched to build them
+.blood/
+/out/
+/dist/
+/build/
+*.AppImage
+*.AppDir/
+/sdk/
+/blood-sdk/
+/webkit/
+appimagetool*
+runtime-x86_64
+*.zip
+*.deb
+# Python and benchmark runs
+__pycache__/
+/bench/out/
+/bench/pages/
+# Of the texts, only these are for the repository
+*.md
+!/README.md
+!/ROADMAP.md
+!/AI-DECLARATION.md

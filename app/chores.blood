@@ -1,0 +1,877 @@
+/// Slow work beside page loads: the engine process, ad lists, Bitwarden and saved settings.
+namespace platelet.chores
+
+pub struct Login { pub name: str, pub user: str, pub pass: str }
+
+pub enum Vault {
+    SignedOut
+    /// Bitwarden wants a code from `place` before it lets this device in.
+    Code { kind: i32, place: str }
+    Open
+}
+
+/// What it takes to sign in. `code` and `kind` answer an earlier `Vault.Code`.
+pub struct Account { pub server: str, pub email: str, pub password: str, pub code: str, pub kind: i32 }
+
+/// Work for the Bitwarden process.
+pub enum Ask {
+    Unlock { account: Account }
+    Find { host: str }
+    /// Is this sign-in in the vault already?
+    Offer { login: Login }
+    /// Puts it there. `name` is the site.
+    Keep { login: Login }
+    /// A line about passkeys, as `engine/passkeys.h` takes it. `seq` is the page's request.
+    Passkey { seq: u64, line: str }
+    /// A line about passwords moving in or out, as `engine/secrets.h` takes it.
+    Carry { line: str }
+    Lock
+    /// The proxy to use from now on, a file with its address after an `@`, or "" for what the settings say.
+    Way { to: str }
+}
+
+pub enum Chore {
+    /// `own` are the reader's own lists, and `file` holds rules typed by hand.
+    Lists { to: str, own: Vec<str>, file: str }
+    /// From here on, everything is fetched by the engine's program, which knows the proxy. "" ends that.
+    Way { folder: str, door: str }
+    /// Fetches a list of hosts and puts it in order.
+    BadHosts { from: str, to: str }
+    /// Removes a folder with all that is in it.
+    DropFolder { path: str }
+    /// The picture behind the start page, no bigger than a window needs.
+    Backdrop { path: str, max_w: u32 }
+    /// The text of a page as it was sent.
+    Source { url: str }
+    /// Starts another Platelet with a profile of its own.
+    Profile { program: str, name: str }
+    /// Writes everything that makes this Platelet the reader's own into one file.
+    Pack { to: str, config: str, data: str }
+    Unpack { from: str }
+    /// Settles with the reader's other computers what each of them has. `dir` holds the key and our own file.
+    Trade { dir: str, me: str, here: platelet.sync.State, now: u64 }
+    /// Tries a place, a name, a password and a passphrase, the four of `lines`, and keeps the key.
+    Join { dir: str, me: str, lines: Vec<str> }
+    /// Takes our file away from the others.
+    Part { dir: str, me: str }
+    Save { path: str, text: str }
+    Private { path: str, text: str }
+    /// Writes files for the reader into `folder`, over nothing that is there. `what` names them in the answer.
+    Give { folder: str, what: str, files: Vec<(str, str)> }
+    /// Look an extension up in Firefox's catalogue.
+    FindAddon { slug: str }
+    GetAddon { addon: Addon, to: str }
+    DropAddon { path: str }
+    /// Fetches the engine for calls into folder `to`.
+    GetMedia { to: str }
+    /// Hands a link or a file to the program the desktop has for it.
+    Outside { what: str }
+    /// Which other browsers are there.
+    Around { home: str, config: str, cache: str }
+    /// Reads the things named by the letters in `what` from the profile at `path`, or from all with "*".
+    /// Without letters, `path` is a file.
+    Bring { home: str, config: str, cache: str, path: str, what: str, quiet: bool }
+    /// Makes Platelet the desktop's browser.
+    Default
+    /// Puts a site into the desktop's menu as an app of its own, or takes it out.
+    AppEntry { program: str, profile: str, data: str, title: str, url: str, icon: bool, off: bool }
+    /// Shows `url` in a little window, which is a Platelet of its own.
+    Window { program: str, url: str }
+    /// Opens the style of a site in the desktop's text editor.
+    Style { path: str }
+    /// Asks a search engine what words might follow.
+    Guess { url: str, typed: str }
+    /// Ask the desktop for its colour. The rest is as in `tint.find`.
+    Tint { want: platelet.tint.Source, config: str, home: str, desktop: str, dark: bool, known: platelet.tint.Found }
+}
+
+/// An extension in Firefox's catalogue. `wants` is what it asks to be allowed.
+pub struct Addon { pub slug: str, pub name: str, pub version: str, pub url: str, pub hash: str, pub wants: Vec<str> }
+
+pub enum Done {
+    /// The engine process ended.
+    EngineGone
+    MediaGone
+    PushGone
+    MediaReady
+    MediaFailed { why: str }
+    Around { found: platelet.borrow.Found }
+    Carried { lines: Vec<str> }
+    /// Files were written, or not if `paths` is empty.
+    Given { what: str, paths: Vec<str> }
+    Brought { haul: platelet.borrow.Haul, quiet: bool }
+    /// Something to tell the reader.
+    Said { text: str }
+    Backdrop { path: str, w: u32, h: u32, rgba: Vec<u8> }
+    Source { url: str, text: str }
+    Unpacked { files: Vec<platelet.keep.Kept> }
+    /// `need` says that the passphrase has to be typed again.
+    Traded { got: platelet.sync.Out, why: str, need: bool }
+    Joined { place: str, why: str }
+    Guessed { typed: str, words: Vec<str> }
+    /// `lost` is a list of the reader's that did not answer.
+    Lists { path: str, count: u64, lost: str }
+    ListsFailed { why: str }
+    /// How many hosts there are now, or 0 if the list did not come.
+    BadHosts { count: u64 }
+    Vault { state: Vault, why: str }
+    Logins { host: str, found: Vec<Login> }
+    /// "new", "known" or "changed".
+    Offered { login: Login, word: str }
+    Kept { host: str, why: str }
+    Passkey { seq: u64, lines: Vec<str> }
+    AddonFound { addon: Addon }
+    Tint { found: platelet.tint.Found }
+    AddonReady { addon: Addon }
+    AddonFailed { why: str }
+    Nothing
+}
+
+const LISTS: [str; 2] = ["https://easylist.to/easylist/easylist.txt", "https://easylist.to/easylist/easyprivacy.txt"]
+
+/// Runs the engine until it ends. `dir` is the private folder that holds its socket and frames.
+pub fn engine(program: str, dir: str) needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command(program)
+    cmd.args.push(dir.clone())
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    try { let _ = std.sys.Process.run_status(cmd)? } catch { _ => {} }
+    std.sys.Fs.remove_tree(dir) catch { _ => {} }
+}
+
+/// How to reach the web: by ourselves, or with a proxy through the engine's program, by way of `folder`.
+pub struct Way {
+    pub helper: str
+    pub folder: str = ""
+    /// A file with the address of the relay, while an extension handles the connection.
+    pub door: str = ""
+}
+
+/// Whether a chore reaches out to the web.
+pub fn outward(c: Chore) -> bool { c is .Lists { .. } || c is .Source { .. } || c is .Guess { .. } || c is .FindAddon { .. } || c is .GetAddon { .. } || c is .GetMedia { .. } || c is .Trade { .. } || c is .Join { .. } || c is .Part { .. } || c is .BadHosts { .. } }
+
+struct Pulled { ok: bool, why: str = "", body: Vec<u8> = [] }
+
+fn pull(url: str, limit: u64, way: Way) -> Pulled needs { http.Client, std.sys.Fs, std.sys.Process } {
+    if !way.folder.is_empty() {
+        let to = "${way.folder}/pulled"
+        let args: Vec<str> = ["get", url.clone(), to.clone()]
+        if !way.door.is_empty() { args.push(way.door.clone()) }
+        if !go(way.helper, move args) { return Pulled { ok: false, why: "Nothing came back through the proxy." } }
+        let raw = std.sys.Fs.read_regular_bounded(to, limit) catch { _ => return Pulled { ok: false, why: "The answer could not be read." } }
+        std.sys.Fs.remove(to) catch { _ => {} }
+        return Pulled { ok: true, body: raw.view_of().to_vec() }
+    }
+    let req = platelet.net.request(url, limit) catch { _ => return Pulled { ok: false, why: "The request could not be built." } }
+    let resp = http.execute_with_redirects(req, http.RedirectConfig {}) catch { e => return Pulled { ok: false, why: http.ClientError.describe(e) } }
+    Pulled { ok: resp.is_ok(), body: resp.bytes().to_vec() }
+}
+
+fn lists(to: str, own: Vec<str>, file: str, way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+    // The reader's own come first: what is over the engine's limit falls off at the end.
+    let all = std.sys.Fs.read_text(file) catch { _ => "" }
+    all.push("\n")
+    let lost = ""
+    for url in own {
+        let got = pull(url, 16 * 1024 * 1024, way)
+        if got.ok { all.push(platelet.doc.decode(got.body)); all.push("\n") } else { lost = url.clone() }
+    }
+    for url in LISTS {
+        let got = pull(url, 16 * 1024 * 1024, way)
+        if !got.ok { return .ListsFailed { why: if got.why.is_empty() { "The list server did not answer with a list." } else { got.why.clone() } } }
+        all.push(platelet.doc.decode(got.body))
+        all.push("\n")
+    }
+    // A login page or an error would convert to almost nothing.
+    let rules = platelet.adblock.convert(all)
+    if rules.count < 1000 { return .ListsFailed { why: "The filter lists look broken." } }
+    let platelet.adblock.Rules { json, count } = move rules
+    std.sys.Fs.write(to, json.into_vec()) catch { _ => return .ListsFailed { why: "The lists could not be saved." } }
+    // The plain hosts among them, for the light engine and for names that hide a tracker behind another.
+    write_private("${platelet.url.folder(to)}/ad-hosts", platelet.hosts.from_filters(all))
+    .Lists { path: to.clone(), count, lost }
+}
+
+fn bad_hosts(from: str, to: str, way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+    let got = pull(from, 32 * 1024 * 1024, way)
+    if !got.ok { return .BadHosts { count: 0 } }
+    let list = platelet.hosts.from_lines(platelet.doc.decode(got.body))
+    let count: u64 = 0
+    for i in 0..list.len() { if list.byte(i) == '\n' { count += 1 } }
+    // An error page has no hosts in it, or a few by chance.
+    if count < 1000 { return .BadHosts { count: 0 } }
+    write_private(to, list)
+    .BadHosts { count }
+}
+
+/// The catalogue name in a pasted address, or typed as it is. `.None` when it cannot be one.
+pub fn addon_slug(text: str) -> Option<str> {
+    let s = text.trim().clone()
+    if s.contains("chromewebstore.google.com/") || s.contains("chrome.google.com/webstore/") { return chrome_id(s) }
+    if s.contains("/") {
+        let at = s.find("addons.mozilla.org/") ?? return .None
+        let rest: str = s[at..s.len()].clone()
+        let from = (rest.find("/addon/") ?? return .None) + 7
+        let tail: str = rest[from..rest.len()].clone()
+        s = tail[0..tail.find("/") ?? tail.len()].clone()
+    }
+    if s.is_empty() || s.len() > 100 { return .None }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return .None }
+    }
+    .Some(s)
+}
+
+/// Extensions of Chrome go by 32 letters from a to p.
+pub fn from_chrome(slug: str) -> bool {
+    if slug.len() != 32 { return false }
+    for i in 0..32u64 { if slug.byte(i) < 'a' || slug.byte(i) > 'p' { return false } }
+    true
+}
+
+fn chrome_id(url: str) -> Option<str> {
+    let end = url.find("?") ?? url.find("#") ?? url.len()
+    let path: str = url[0..end].clone()
+    let parts = path.split("/")
+    for p in parts { if from_chrome(p) { return .Some(p.clone()) } }
+    .None
+}
+
+/// The value of attribute `name` in the first `<updatecheck>` of Chrome's answer.
+fn attribute(xml: str, name: str) -> str {
+    let tag = xml.find("<updatecheck") ?? return ""
+    let rest: str = xml[tag..xml.len()].clone()
+    let mark = " $name=\""
+    let at = (rest.find(mark) ?? return "") + mark.len()
+    let tail: str = rest[at..rest.len()].clone()
+    let stop = tail.find("\"") ?? return ""
+    let value: str = tail[0..stop].clone()
+    value.replace("&amp;", "&").clone()
+}
+
+fn n16(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+fn n32(b: [u8], at: u64) -> u64 { n16(b, at) | (n16(b, at + 2) << 16) }
+
+/// One file of a zip, as text. A Chrome package has a signature in front, which shifts all offsets.
+pub fn packed(zip: [u8], name: str) -> Option<str> {
+    let n = zip.len()
+    if n < 22 { return .None }
+    let end = n - 22
+    let low = if n > 65557 { n - 65557 } else { 0 }
+    while n32(zip, end) != 0x06054b50 { if end == low { return .None } else { end -= 1 } }
+    let size = n32(zip, end + 12)
+    let start = n32(zip, end + 16)
+    if start + size > end { return .None }
+    let shift = end - size - start
+    let at = shift + start
+    for i in 0..n16(zip, end + 10) {
+        if at + 46 > end || n32(zip, at) != 0x02014b50 { return .None }
+        let long = n16(zip, at + 28)
+        if at + 46 + long > end { return .None }
+        if platelet.doc.decode(zip[at + 46..at + 46 + long]) == name {
+            let from = n32(zip, at + 42) + shift
+            let small = n32(zip, at + 20)
+            if from + 30 > n || n32(zip, from) != 0x04034b50 { return .None }
+            let data = from + 30 + n16(zip, from + 26) + n16(zip, from + 28)
+            if data + small > n { return .None }
+            if n16(zip, at + 10) == 0 { return .Some(platelet.doc.decode(zip[data..data + small])) }
+            let big = std.compress.deflate.inflate_raw(zip[data..data + small], 4 * 1024 * 1024) catch { _ => return .None }
+            return .Some(platelet.doc.decode(big))
+        }
+        at += 46 + long + n16(zip, at + 30) + n16(zip, at + 32)
+    }
+    .None
+}
+
+/// What the manifest inside a Chrome package says. `words` are its names in its own language.
+pub fn read_manifest(slug: str, manifest: str, words: str) -> Addon fails { std.json.Bad, std.NotFound } {
+    let v = std.json.Value.parse(manifest)?
+    let name = v.get("name")?.as_str() ?? slug
+    if name.starts_with("__MSG_") && name.ends_with("__") {
+        let key: str = name[6..name.len() - 2].clone()
+        name = slug.clone()
+        let all = std.json.Value.parse(words)?
+        // Names of messages may be written in any case; these are the ones in use.
+        for k in [key.clone(), std.text.ascii_lower_str(key), std.text.ascii_upper_str(key)] {
+            let entry = all.get(k) catch { _ => continue }
+            name = entry.get("message")?.as_str() ?? slug
+            break
+        }
+    }
+    let wants: Vec<str> = []
+    for key in ["permissions", "host_permissions"] {
+        let list = v.get(key) catch { _ => continue }
+        for i in 0..list.len() { if list.at(i)?.as_str() is .Some(p) { if !wants.contains(p) && p != "webRequestBlocking" { wants.push(p.clone()) } } }
+    }
+    // Its scripts run on these pages, whether or not it names them among its wishes.
+    let scripts = v.get("content_scripts") catch { _ => std.json.Value.parse("[]")? }
+    for i in 0..scripts.len() {
+        let on = scripts.at(i)?.get("matches") catch { _ => continue }
+        for k in 0..on.len() { if on.at(k)?.as_str() is .Some(p) { if !wants.contains(p) { wants.push(p.clone()) } } }
+    }
+    Addon { slug: slug.clone(), name, version: v.get("version")?.as_str() ?? "", url: "", hash: "", wants: move wants }
+}
+
+const GOOGLE: str = "https://clients2.googleusercontent.com/"
+
+/// Chrome's store only tells what an extension wants inside the package, so that comes along here
+/// and is fetched again when the reader has said yes.
+fn find_chrome(slug: str, way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+    let ask = "https://clients2.google.com/service/update2/crx?response=updatecheck&prod=chromiumcrx&prodversion=131.0.0.0&acceptformat=crx3&x=id%3D$slug%26uc"
+    let resp = pull(ask, 1024 * 1024, way)
+    if !resp.why.is_empty() { return .AddonFailed { why: resp.why.clone() } }
+    let xml = platelet.doc.decode(resp.body)
+    let url = attribute(xml, "codebase")
+    if !resp.ok || !url.starts_with(GOOGLE) { return .AddonFailed { why: "Chrome's store has no free extension with the id $slug." } }
+    let hash = "sha256:${attribute(xml, "hash_sha256")}"
+    let got = pull(url, 40 * 1024 * 1024, way)
+    if !got.ok || "sha256:${hex(std.crypto.sha256(got.body))}" != hash { return .AddonFailed { why: "The extension could not be downloaded whole." } }
+    let manifest = packed(got.body, "manifest.json") ?? return .AddonFailed { why: "This is not an extension." }
+    let v = std.json.Value.parse(manifest) catch { _ => return .AddonFailed { why: "Platelet cannot read what this extension says about itself." } }
+    let place = "en"
+    try { place = v.get("default_locale")?.as_str() ?? "en" } catch { _ => {} }
+    let odd = false
+    for key in ["app", "theme"] { try { let _ = v.get(key)?; odd = true } catch { _ => {} } }
+    if odd { return .AddonFailed { why: "That is a theme or an app for Chrome, not an extension." } }
+    let words = packed(got.body, "_locales/$place/messages.json") ?? "{}"
+    let addon = read_manifest(slug, manifest, words) catch { _ => return .AddonFailed { why: "Platelet cannot read what this extension says about itself." } }
+    addon.url = url
+    addon.hash = hash
+    let no = hopeless(addon.slug, addon.wants)
+    if !no.is_empty() { return .AddonFailed { why: "${addon.name} does not work in Platelet. $no" } }
+    .AddonFound { addon: move addon }
+}
+
+/// The name an extension goes by here: small letters, digits and dashes, as in host names.
+pub fn tame(slug: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(slug.len())
+    for i in 0..slug.len() {
+        let c = slug.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else if c == '_' { '-' } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+fn read_addon(slug: str, text: str) -> Addon fails { std.json.Bad, std.NotFound } {
+    let v = std.json.Value.parse(text)?
+    let current = v.get("current_version")?
+    let file = current.get("file")?
+    let names = v.get("name")?
+    let name = slug.clone()
+    if names.as_str() is .Some(n) { name = n.clone() } else {
+        let place = v.get("default_locale")?.as_str() ?? "en-US"
+        let own = names.get(place) catch { _ => names.get("en-US")? }
+        name = own.as_str() ?? slug
+    }
+    let wants: Vec<str> = []
+    for key in ["permissions", "host_permissions"] {
+        let list = file.get(key) catch { _ => continue }
+        for i in 0..list.len() { if list.at(i)?.as_str() is .Some(p) { wants.push(p.clone()) } }
+    }
+    Addon { slug: tame(slug), name, version: current.get("version")?.as_str() ?? "", url: file.get("url")?.as_str() ?? "", hash: file.get("hash")?.as_str() ?? "", wants: move wants }
+}
+
+/// These ask to stop requests too, but only for a side feature: their main work was tested and runs.
+/// engine/ext.c holds the same list.
+const MOSTLY_FINE: [str; 2] = ["violentmonkey", "styl-us"]
+
+/// Whether it may send the reader's traffic through proxies. Those that go by containers cannot do it here.
+/// engine/ext.c asks the same.
+pub fn steers(wants: Vec<str>) -> bool { wants.contains("proxy") && !wants.contains("contextualIdentities") }
+
+/// Why Platelet cannot run the extension, or "".
+pub fn hopeless(slug: str, wants: Vec<str>) -> str {
+    let fine = steers(wants)
+    for name in MOSTLY_FINE { if name == slug { fine = true } }
+    for w in wants {
+        if w == "webRequestBlocking" && !fine { return "It has to stop requests as they happen, which this engine cannot do. Platelet blocks ads and trackers by itself." }
+        if w == "nativeMessaging" { return "It needs a program outside the browser." }
+    }
+    ""
+}
+
+/// What tests found, by name: "" for those that did their job, and otherwise what goes wrong.
+const TESTED: [str; 44] = [
+    "ddkjiahejlhfcafbddmgiahcphecmpfh", "It blocks with rules that Platelet does not take. It will not block anything. Platelet blocks ads by itself.",
+    "darkreader", "", "return-youtube-dislikes", "", "violentmonkey", "", "styl-us", "", "traduzir-paginas-web", "",
+    "sponsorblock", "", "enhancer-for-youtube", "", "betterttv", "",
+    "onetab", "", "cookie-editor", "", "easyscreenshot", "", "simple-translate", "",
+    "colorzilla", "Its colour picker does nothing in Platelet. It will probably not work.",
+    "video-downloadhelper", "It finds videos by watching what pages load, which Platelet cannot do. It will not work.",
+    "tree-style-tab", "It needs a sidebar, which Platelet does not have. It will not work.",
+    "react-devtools", "It needs developer tools, which Platelet does not have. It will not work.",
+    "adaptive-tab-bar-colour", "It changes the colours of the browser, which Platelet does not allow. It will not work.",
+    "nordpass-password-management", "Its main script fails in Platelet. It will probably not work.",
+    "ebates", "Its main script fails in Platelet. It will probably not work.",
+    "grammarly-1", "Its main script reports errors in Platelet. It may not work.",
+    "video-downloader-profession", "Its page reports errors in Platelet. It may not work.",
+]
+
+/// Whether TESTED has the extension.
+pub fn tested(slug: str) -> bool {
+    for i in 0..TESTED.len() / 2 { if TESTED[i * 2] == slug { return true } }
+    false
+}
+
+/// What the reader should know before installing: parts Platelet lacks. "" when nothing is known.
+pub fn doubt(slug: str, wants: Vec<str>) -> str {
+    for i in 0..TESTED.len() / 2 { if TESTED[i * 2] == slug { return TESTED[i * 2 + 1].clone() } }
+    for w in wants {
+        if w == "proxy" && !steers(wants) { return "It sends traffic through proxies by container, which Platelet does not have. That will not work." }
+        if w == "devtools" || w == "debugger" { return "It needs developer tools, which Platelet does not have. It may not work." }
+        if w == "theme" { return "It changes the look of the browser, which Platelet does not allow. That part will not work." }
+        if (w == "webRequest" && !steers(wants)) || w.starts_with("declarativeNetRequest") { return "It works on what pages load, which Platelet does not let it see. Parts of it may not work." }
+    }
+    ""
+}
+
+/// The words a search engine suggests: `["typed", ["one", "two"]]`.
+fn guess(url: str, way: Way) -> Vec<str> needs { http.Client, std.sys.Fs, std.sys.Process } {
+    let out: Vec<str> = []
+    let resp = pull(url, 256 * 1024, way)
+    if !resp.ok { return out }
+    try {
+        let v = std.json.Value.parse(platelet.doc.decode(resp.body))?
+        let list = v.at(1)?
+        for i in 0..6u64 { if list.at(i)?.as_str() is .Some(w) { out.push(w.clone()) } }
+    } catch { _ => {} }
+    out
+}
+
+fn find_addon(slug: str, way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+    if from_chrome(slug) { return find_chrome(slug, way) }
+    let url = "https://addons.mozilla.org/api/v5/addons/addon/$slug/"
+    let resp = pull(url, 4 * 1024 * 1024, way)
+    if !resp.why.is_empty() { return .AddonFailed { why: resp.why.clone() } }
+    if !resp.ok { return .AddonFailed { why: "Firefox's catalogue has no extension called $slug." } }
+    let addon = read_addon(slug, platelet.doc.decode(resp.body)) catch { _ => return .AddonFailed { why: "Firefox's catalogue gave an answer Platelet cannot read." } }
+    let no = hopeless(addon.slug, addon.wants)
+    if !no.is_empty() { return .AddonFailed { why: "${addon.name} does not work in Platelet. $no" } }
+    .AddonFound { addon: move addon }
+}
+
+fn hex(b: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(b.len() * 2)
+    for c in b { out.push_byte(digits.byte((c >> 4).to_u64())); out.push_byte(digits.byte((c & 15).to_u64())) }
+    out.to_str() ?? ""
+}
+
+/// Downloads the package and keeps it only if it is the one the catalogue described.
+fn get_addon(addon: Addon, to: str, way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+    if !addon.url.starts_with("https://addons.mozilla.org/") && !addon.url.starts_with(GOOGLE) { return .AddonFailed { why: "The extension is not kept by Mozilla or Google." } }
+    let resp = pull(addon.url, 40 * 1024 * 1024, way)
+    if !resp.why.is_empty() { return .AddonFailed { why: resp.why.clone() } }
+    if !resp.ok { return .AddonFailed { why: "The extension could not be downloaded." } }
+    if "sha256:${hex(std.crypto.sha256(resp.body))}" != addon.hash { return .AddonFailed { why: "The download is damaged or was changed. Nothing was installed." } }
+    std.sys.Fs.make_dir_all(to) catch { _ => {} }
+    std.sys.Fs.write("$to/${addon.slug}.xpi", resp.body) catch { _ => return .AddonFailed { why: "The extension could not be saved." } }
+    .AddonReady { addon: addon.clone() }
+}
+
+fn parts(line: str) -> Vec<str> { line.split("\t") }
+
+/// Reads one line of the Bitwarden process's answer, or `.None` once it has ended.
+fn answer(mut p: std.sys.IoChild, mut unread: std.bytes.Bytes) -> Option<str> {
+    while true {
+        for i in 0..unread.len() {
+            if unread.byte(i) == '\n' {
+                let line = platelet.doc.decode(unread.view_of()[0..i])
+                let rest = std.bytes.Bytes.new()
+                rest.push_bytes(unread.view_of()[i + 1..unread.len()])
+                unread.zeroize()
+                unread = move rest
+                return .Some(line)
+            }
+        }
+        let n = p.read_stdout_some(mut unread) catch { _ => 0 }
+        if n == 0 { return .None }
+    }
+    .None
+}
+
+/// Reads one answer to a sign-in.
+pub fn signed_in(line: str) -> Done {
+    let cut = line.find(" ") ?? line.len()
+    let kind: str = line[0..cut].clone()
+    let from = if cut < line.len() { cut + 1 } else { cut }
+    let rest: str = line[from..line.len()].clone()
+    if kind == "open" { return .Vault { state: .Open, why: "" } }
+    if kind == "code" {
+        let gap = rest.find(" ") ?? rest.len()
+        return .Vault { state: .Code { kind: std.num.parse_i32(rest[0..gap]) ?? 0, place: rest[gap..rest.len()].trim().clone() }, why: "" }
+    }
+    .Vault { state: .SignedOut, why: platelet.web.unescape(rest) }
+}
+
+/// Reads one `login` line.
+pub fn login_of(line: str) -> Option<Login> {
+    if !line.starts_with("login ") { return .None }
+    let p = parts(line[6..line.len()].clone())
+    if p.len() != 3 { return .None }
+    .Some(Login { name: platelet.web.unescape(p[0]), user: platelet.web.unescape(p[1]), pass: platelet.web.unescape(p[2]) })
+}
+
+fn sealed(l: Login) -> str { "${platelet.web.escape(l.name)}\t${platelet.web.escape(l.user)}\t${platelet.web.escape(l.pass)}" }
+
+/// Runs the Bitwarden process for one unlock, until the vault is locked again. The master
+/// password goes through a pipe, so it shows in no process list.
+fn session(program: str, mut way: str, move first: Account, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Done>) -> bool needs { std.sys.Process, std.tasks.Tasks } {
+    let cmd = std.sys.command(program)
+    cmd.args.push("vault")
+    cmd.stderr = .Null
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let p = std.sys.spawn_io(cmd, options) catch {
+        _ => return done.try_send(.Vault { state: .SignedOut, why: "The Bitwarden part of Platelet is missing." }) is .Ok(_)
+    }
+    let unread = std.bytes.Bytes.with_capacity(4096)
+    p.write_all(std.bytes.of_str("way $way\n")) catch { _ => {} }
+    let ask = Ask.Unlock { account: move first }
+    let going = true
+    while going {
+        match ask {
+            .Unlock { account } => {
+                let a = account
+                let line = "login ${platelet.web.escape(a.server)}\t${platelet.web.escape(a.email)}\t${platelet.web.escape(a.password)}\t${platelet.web.escape(a.code)}\t${a.kind}\n"
+                p.write_all(std.bytes.of_str(line)) catch { _ => {} }
+                let got = answer(mut p, mut unread)
+                if got is .Some(l) { going = done.try_send(signed_in(l)) is .Ok(_) }
+                else { let _ = done.try_send(.Vault { state: .SignedOut, why: "Bitwarden stopped working." }); break }
+            }
+            .Find { host } => {
+                let line = "find $host\n"
+                p.write_all(std.bytes.of_str(line)) catch { _ => {} }
+                let found: Vec<Login> = []
+                while answer(mut p, mut unread) is .Some(l) {
+                    if l == "end" { break }
+                    if login_of(l) is .Some(one) { found.push(Login { name: one.name.clone(), user: one.user.clone(), pass: one.pass.clone() }) }
+                }
+                going = done.try_send(.Logins { host: host.clone(), found: move found }) is .Ok(_)
+            }
+            .Offer { login } => {
+                p.write_all(std.bytes.of_str("offer ${sealed(login)}\n")) catch { _ => {} }
+                let l = answer(mut p, mut unread) ?? "known"
+                going = done.try_send(.Offered { login: Login { name: login.name.clone(), user: login.user.clone(), pass: login.pass.clone() }, word: l }) is .Ok(_)
+            }
+            .Keep { login } => {
+                p.write_all(std.bytes.of_str("keep ${sealed(login)}\n")) catch { _ => {} }
+                let l = answer(mut p, mut unread) ?? "error Bitwarden stopped working."
+                going = done.try_send(.Kept { host: login.name.clone(), why: if l == "kept" { "" } else if l.starts_with("error ") { platelet.web.unescape(l[6..l.len()]) } else { "Bitwarden did not take it." } }) is .Ok(_)
+            }
+            .Passkey { seq, line } => {
+                p.write_all(std.bytes.of_str("$line\n")) catch { _ => {} }
+                let lines: Vec<str> = []
+                while answer(mut p, mut unread) is .Some(l) {
+                    if l == "end" { break }
+                    lines.push(l.clone())
+                }
+                going = done.try_send(.Passkey { seq, lines: move lines }) is .Ok(_)
+            }
+            .Way { to } => {
+                way = to.clone()
+                p.write_all(std.bytes.of_str("way $way\n")) catch { _ => {} }
+                going = done.try_send(.Nothing) is .Ok(_)
+            }
+            .Carry { line } => {
+                p.write_all(std.bytes.of_str("$line\n")) catch { _ => {} }
+                let lines: Vec<str> = []
+                while answer(mut p, mut unread) is .Some(l) {
+                    if l == "end" { break }
+                    lines.push(l.clone())
+                }
+                going = done.try_send(.Carried { lines: move lines }) is .Ok(_)
+            }
+            .Lock => { going = done.try_send(.Vault { state: .SignedOut, why: "" }) is .Ok(_); break }
+        }
+        if going { ask = asks.recv() catch { _ => { going = false; Ask.Lock } } }
+    }
+    p.abort()
+    going
+}
+
+/// Serves the Bitwarden panel. The process exists only while a vault is open.
+pub fn vault(program: str, asks: std.sync.Channel<Ask>, done: std.sync.Channel<Done>) needs { std.sys.Process, std.tasks.Tasks } {
+    let way = ""
+    while true {
+        let ask = asks.recv() catch { _ => return }
+        match ask {
+            .Way { to } => { way = to.clone(); if done.try_send(.Nothing) is .Err(_) { return } }
+            .Unlock { account } => {
+                let first = Account { server: account.server.clone(), email: account.email.clone(), password: account.password.clone(), code: account.code.clone(), kind: account.kind }
+                if !session(program, mut way, move first, asks, done) { return }
+            }
+            .Find { host } => { if done.try_send(.Logins { host: host.clone(), found: [] }) is .Err(_) { return } }
+            .Offer { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
+            .Keep { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
+            .Passkey { seq, .. } => { if done.try_send(.Passkey { seq, lines: ["error The vault is locked.".clone()] }) is .Err(_) { return } }
+            .Carry { .. } => { if done.try_send(.Carried { lines: ["error Open your vault first.".clone()] }) is .Err(_) { return } }
+            .Lock => { if done.try_send(.Vault { state: .SignedOut, why: "" }) is .Err(_) { return } }
+        }
+    }
+}
+
+/// The engine for calls: castLabs' build of Electron, which can fetch Google's Widevine.
+const MEDIA: str = "https://github.com/castlabs/electron-releases/releases/download/v45.5.0%2Bwvcus/electron-v45.5.0%2Bwvcus-linux-x64.zip"
+const MEDIA_SUM: str = "e935b347a661ad4f12714fae91bdc63d3be650bc2742d20485114f13a600914f"
+
+/// Runs a program to its end and says whether it was content.
+fn go(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in move args { cmd.args.push(move a) }
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let ok = false
+    try { let out = std.sys.Process.run_status(cmd)?; ok = out.status is .Code { code } && code == 0 } catch { _ => {} }
+    ok
+}
+
+/// Runs a program in the terminal's place and gives its answer back.
+pub fn replace_with(program: str, move args: Vec<str>) -> u8 needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in move args { cmd.args.push(move a) }
+    let end: u8 = 1
+    try { let out = std.sys.Process.run_status(cmd)?; if out.status is .Code { code } { end = code } } catch { _ => {} }
+    end
+}
+
+fn get_media(helper: str, to: str, way: Way) -> Done needs { std.sys.Fs, std.sys.Process } {
+    let fresh = "$to.new"
+    std.sys.Fs.remove_tree(fresh) catch { _ => {} }
+    std.sys.Fs.make_dir_all(platelet.url.folder(to)) catch { _ => return .MediaFailed { why: "The folder for it could not be made." } }
+    let args: Vec<str> = ["fetch", MEDIA.clone(), MEDIA_SUM.clone(), fresh.clone()]
+    if !way.door.is_empty() { args.push(way.door.clone()) }
+    if !go(helper, move args) {
+        std.sys.Fs.remove_tree(fresh) catch { _ => {} }
+        return .MediaFailed { why: "It could not be fetched. Check the connection and the free space." }
+    }
+    std.sys.Fs.remove_tree(to) catch { _ => {} }
+    std.sys.Fs.rename(fresh, to) catch { _ => return .MediaFailed { why: "It could not be put in place." } }
+    .MediaReady
+}
+
+/// Lets the engine's program look at other browsers. It writes into a file that is gone again at once.
+/// Whatever it found, there is a line break at the end; "" says that it could not do its work.
+fn moved(helper: str, cache: str, move args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let out = "$cache/moving"
+    args.insert(0, "move".clone()) catch { _ => return "" }
+    args.push(out.clone())
+    let ok = go(helper, args)
+    let text = ""
+    if ok { let raw = std.sys.Fs.read_regular_bounded(out, 64 * 1024 * 1024) catch { _ => std.bytes.Bytes.new() }; text = platelet.doc.decode(raw); text.push("\n") }
+    std.sys.Fs.remove(out) catch { _ => {} }
+    text
+}
+
+/// Writes a new file, with a number in its name if there is one already.
+fn give(folder: str, name: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    let dot = name.find(".") ?? name.len()
+    for i in 1..1000u64 {
+        let to = "$folder/${name[0..dot]}${if i > 1 { "-$i" } else { "" }}${name[dot..name.len()]}"
+        if std.sys.Fs.exists(to) catch { _ => true } { continue }
+        std.sys.Fs.write(to, std.bytes.of_str(text)) catch { _ => return .None }
+        return .Some(to)
+    }
+    .None
+}
+
+/// What the files of a site's app are called: letters, digits, dots and dashes only.
+pub fn app_file(host: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(host.len() + 16)
+    for i in 0..host.len() {
+        let b = host.byte(i)
+        let plain = (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46
+        out.push_byte(if plain { b } else { 95 })
+    }
+    "platelet-app-${out.to_str() ?? "site"}"
+}
+
+/// One argument of an `Exec` line. Quoting has two layers there, and `%` starts a code.
+pub fn exec_word(word: str) -> str {
+    let w = word.replace("\\", "\\\\\\\\").replace("\"", "\\\\\"").replace("`", "\\\\`").replace("$$", "\\\\$$").replace("%", "%%")
+    "\"${one_line(w)}\""
+}
+
+/// The menu entry for a site. The title comes from the page, so it may hold anything.
+pub fn entry_text(program: str, profile: str, title: str, url: str, icon: str) -> str {
+    let name = one_line(title).replace("\\", "\\\\")
+    if name.trim().is_empty() { name = platelet.url.host(url) }
+    let own = if profile.is_empty() { "" } else { "--profile ${exec_word(profile)} " }
+    "[Desktop Entry]\nType=Application\nName=$name\nComment=${platelet.url.host(url)} in Platelet\nExec=${exec_word(program)} $own--app ${exec_word(url)}\nIcon=$icon\nCategories=Network;\nTerminal=false\n"
+}
+
+fn one_line(text: str) -> str { text.replace("\n", " ").replace("\r", " ").replace("\t", " ") }
+
+fn app_entry(program: str, profile: str, data: str, title: str, url: str, has_icon: bool, off: bool) -> Done needs { std.sys.Fs } {
+    let file = app_file(platelet.url.host(url))
+    let entry = "$data/applications/$file.desktop"
+    let icon = "$data/icons/$file.png"
+    if off {
+        std.sys.Fs.remove(entry) catch { _ => return .Said { text: "This site is not an app." } }
+        std.sys.Fs.remove(icon) catch { _ => {} }
+        return .Said { text: "Taken out of the menu." }
+    }
+    for f in ["applications", "icons"] { std.sys.Fs.make_dir_all("$data/$f") catch { _ => {} } }
+    std.sys.Fs.write(entry, std.bytes.of_str(entry_text(program, profile, title, url, if has_icon { icon.clone() } else { "platelet" }))) catch { _ => return .Said { text: "The menu entry could not be written." } }
+    .Said { text: "${platelet.url.host(url)} is in your menu now, as an app." }
+}
+
+/// Makes a menu entry for this copy and asks the desktop to use it for links.
+fn become_default(helper: str) -> Done needs { std.sys.Process } {
+    if go("${platelet.url.folder(helper)}/default.sh", []) { .Said { text: "Links from other programs now open in Platelet." } } else { .Said { text: "The desktop did not take the change." } }
+}
+
+fn backdrop(path: str, max_w: u32) -> Done needs { std.sys.Fs } {
+    let none = Done.Backdrop { path: path.clone(), w: 0, h: 0, rgba: [] }
+    let raw = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024) catch { _ => return none }
+    if platelet.net.picture_of(raw.view_of(), 0, max_w) is .Picture { w, h, rgba, .. } { return .Backdrop { path: path.clone(), w, h, rgba: rgba.clone() } }
+    none
+}
+
+fn pack(to: str, config: str, data: str) -> Done needs { std.sys.Fs } {
+    let files: Vec<platelet.keep.Kept> = []
+    for name in ["settings", "keys", "filters.txt"] { let text = std.sys.Fs.read_text("$config/$name") catch { _ => continue }; files.push(platelet.keep.Kept { name: name.clone(), text }) }
+    let text = std.sys.Fs.read_text("$data/bookmarks") catch { _ => "" }
+    files.push(platelet.keep.Kept { name: "bookmarks", text })
+    let sites = std.sys.Fs.list("$data/sites") catch { _ => [] }
+    for f in sites { let text = std.sys.Fs.read_text("$data/sites/${f.name}") catch { _ => continue }; files.push(platelet.keep.Kept { name: "sites/${f.name}", text }) }
+    std.sys.Fs.make_dir_all(platelet.url.folder(to)) catch { _ => {} }
+    std.sys.Fs.write(to, std.bytes.of_str(platelet.keep.bundle(files))) catch { _ => return .Said { text: "The settings could not be written to $to" } }
+    .Said { text: "Settings and bookmarks are in $to" }
+}
+
+/// Runs the sealing program with lines for it to read, so that no secret shows in a list of processes.
+fn told(program: str, args: Vec<str>, lines: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for x in args { cmd.args.push(x.clone()) }
+    cmd.stderr = .Null
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let p = std.sys.spawn_io(cmd, options) catch { _ => return false }
+    let all = ""
+    for l in lines { all.push(l.replace("\n", " ")); all.push("\n") }
+    p.write_all(std.bytes.of_str(all)) catch { _ => {} }
+    let out = p.wait() catch { _ => return false }
+    out is .Code { code } && code == 0
+}
+
+/// What the sealing program had to say.
+fn sync_said(dir: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text("$dir/said") catch { _ => "" }).trim().clone() }
+
+/// Fetches what the other computers wrote, settles it with what is here, and writes that for them.
+/// What the helper is called with to share. It goes the way everything else goes.
+fn sync_args(what: str, dir: str, me: str, way: Way) -> Vec<str> {
+    let args: Vec<str> = ["sync", what.clone(), dir.clone(), me.clone()]
+    if !way.door.is_empty() { args.push(way.door.clone()) }
+    args
+}
+
+fn trade(helper: str, dir: str, me: str, here: platelet.sync.State, now: u64, way: Way) -> Done needs { std.sys.Fs, std.sys.Process } {
+    if !go(helper, sync_args("pull", dir, me, way)) {
+        let why = sync_said(dir)
+        return .Traded { got: platelet.sync.Out {}, why: if why == "again" || why.is_empty() { "" } else { why.clone() }, need: why == "again" }
+    }
+    let need = sync_said(dir) == "again"
+    let others: Vec<str> = []
+    let files = std.sys.Fs.list("$dir/in") catch { _ => [] }
+    for f in files { let raw = std.sys.Fs.read_regular_bounded("$dir/in/${f.name}", 32 * 1024 * 1024) catch { _ => continue }; others.push(platelet.doc.decode(raw)) }
+    let old = ""
+    { let raw = std.sys.Fs.read_regular_bounded("$dir/mine", 32 * 1024 * 1024) catch { _ => std.bytes.Bytes.new() }; old = platelet.doc.decode(raw) }
+    let got = platelet.sync.merge(old, here, others, now)
+    let why = ""
+    // A mark that there is something to send stays until it has been sent.
+    let due = std.sys.Fs.exists("$dir/due") catch { _ => false }
+    if got.text != old || due {
+        std.sys.Fs.write("$dir/due", std.bytes.of_str("1")) catch { _ => {} }
+        std.sys.Fs.write("$dir/mine.new", std.bytes.of_str(got.text)) catch { _ => return .Traded { got: platelet.sync.Out {}, why: "There is no room to write on this computer.", need: false } }
+        std.sys.Fs.rename("$dir/mine.new", "$dir/mine") catch { _ => {} }
+        if go(helper, sync_args("push", dir, me, way)) { std.sys.Fs.remove("$dir/due") catch { _ => {} } } else { why = sync_said(dir) }
+    }
+    .Traded { got: move got, why, need }
+}
+
+/// Lets nobody but its owner into a folder. History, tabs and notes lie in ours.
+pub fn close_folder(path: str) needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return }
+    std.sys.set_file_mode(fd, 0o700) catch { _ => {} }
+    std.sys.Fs.close(move fd) catch { _ => {} }
+}
+
+/// Writes a file only its owner may read: a new one beside it, closed to others before anything is
+/// in it, which then takes its place.
+pub fn write_private(path: str, text: str) needs { std.sys.Fs } {
+    let tmp = "$path.new"
+    std.sys.Fs.remove(tmp) catch { _ => {} }
+    let fd = std.sys.Fs.open(tmp, .CreateNew) catch { _ => return }
+    let closed = true
+    std.sys.set_file_mode(fd, 0o600) catch { _ => closed = false }
+    std.sys.Fs.close(move fd) catch { _ => {} }
+    if !closed { return }
+    std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { _ => return }
+    std.sys.Fs.rename(tmp, path) catch { _ => {} }
+}
+
+/// Does one piece of work. `helper` starts the full engine's program.
+pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+    match c {
+        .Lists { to, own, file } => lists(to, own, file, way)
+        .BadHosts { from, to } => bad_hosts(from, to, way)
+        .DropFolder { path } => { let ok = true; std.sys.Fs.remove_tree(path) catch { _ => ok = !(std.sys.Fs.exists(path) catch { _ => false }) }; if ok { Done.Nothing } else { .Said { text: "Not everything could be cleared." } } }
+        .Backdrop { path, max_w } => backdrop(path, max_w)
+        .Way { folder, door } => { way.folder = folder.clone(); way.door = door.clone(); Done.Nothing }
+        .Source { url } => { let got = pull(url, 4 * 1024 * 1024, way); if got.ok { Done.Source { url: url.clone(), text: platelet.doc.decode(got.body) } } else { .Said { text: "The page's source did not come." } } }
+        // Started on its own feet, or everything else would wait here until its window closes.
+        .Profile { program, name } => { if go("setsid", ["-f".clone(), program.clone(), "--profile".clone(), name.clone()]) { Done.Nothing } else { .Said { text: "No new window could be opened." } } }
+        .Pack { to, config, data } => pack(to, config, data)
+        .Unpack { from } => {
+            let text = std.sys.Fs.read_text(from) catch { _ => return .Said { text: "There is no $from" } }
+            let files = platelet.keep.unbundle(text)
+            if files.is_empty() { .Said { text: "$from holds no settings of Platelet." } } else { .Unpacked { files: move files } }
+        }
+        .Trade { dir, me, here, now } => trade(helper, dir, me, here, now, way)
+        .Join { dir, me, lines } => {
+            let ok = told(helper, sync_args("join", dir, me, way), lines)
+            let why = sync_said(dir)
+            .Joined { place: lines[0].clone(), why: if ok { "" } else if why.is_empty() { "That did not work." } else { why } }
+        }
+        .Part { dir, me } => { let _ = go(helper, sync_args("leave", dir, me, way)); Done.Nothing }
+        .Tint { want, config, home, desktop, dark, known } => .Tint { found: platelet.tint.find(want, config, home, desktop, dark, known) }
+        .GetMedia { to } => get_media(helper, to, way)
+        .Outside { what } => { if go("xdg-open", [what.clone()]) { Done.Nothing } else { .Said { text: "No program on this computer opens that." } } }
+        .Around { home, config, cache } => .Around { found: platelet.borrow.read_found(moved(helper, cache, ["find", home.clone(), config.clone()])) }
+        .Bring { home, config, cache, path, what, quiet } => {
+            let text = if what.is_empty() { moved(helper, cache, ["file", home.clone(), path.clone()]) } else { moved(helper, cache, ["bring", home.clone(), config.clone(), path.clone(), what.clone()]) }
+            .Brought { haul: platelet.borrow.read_haul(text), quiet }
+        }
+        .Default => become_default(helper)
+        .AppEntry { program, profile, data, title, url, icon, off } => app_entry(program, profile, data, title, url, icon, off)
+        .Window { program, url } => { if go("setsid", ["-f".clone(), program.clone(), "--little".clone(), url.clone()]) { Done.Nothing } else { .Said { text: "No new window could be opened." } } }
+        .Style { path } => {
+            std.sys.Fs.make_dir_all(platelet.url.folder(path)) catch { _ => {} }
+            let there = std.sys.Fs.read_text(path) catch { _ => "" }
+            if there.is_empty() { std.sys.Fs.write(path, std.bytes.of_str("/* Your own style for this site. It wins over the site's when marked !important. */\n")) catch { _ => {} } }
+            if go("xdg-open", [path.clone()]) { Done.Nothing } else { .Said { text: "The style is at $path" } }
+        }
+        .Guess { url, typed } => .Guessed { typed: typed.clone(), words: guess(url, way) }
+        .FindAddon { slug } => find_addon(slug, way)
+        .GetAddon { addon, to } => get_addon(addon, to, way)
+        .DropAddon { path } => { std.sys.Fs.remove(path) catch { _ => {} }; Done.Nothing }
+        // For the owner's eyes only, and whole or not at all.
+        .Private { path, text } => {
+            write_private(path, text)
+            .Nothing
+        }
+        .Give { folder, what, files } => {
+            let paths: Vec<str> = []
+            for f in files { if give(folder, f.0, f.1) is .Some(at) { paths.push(at) } }
+            .Given { what: what.clone(), paths }
+        }
+        .Save { path, text } => {
+            let tmp = "$path.new"
+            std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { _ => return .Nothing }
+            std.sys.Fs.rename(tmp, path) catch { _ => {} }
+            .Nothing
+        }
+    }
+}

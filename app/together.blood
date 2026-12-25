@@ -1,0 +1,218 @@
+/// Keeping the reader's computers in step: what goes out, and what is done with what comes in.
+namespace platelet.state
+
+/// Where the files are and how that goes.
+pub struct Together {
+    /// A letter for each kind of thing that is shared, as in `sync.State`.
+    pub kinds: str = "mtgva"
+    pub user: ui.TextField = ui.TextField {}
+    /// Typed and never drawn: the server's password and the passphrase.
+    pub pass: str = ""
+    pub phrase: str = ""
+    pub busy: bool = false
+    pub why: str = ""
+    /// The passphrase has to be typed before anything more is shared.
+    pub need: bool = false
+    /// When it last worked, in seconds since 1970.
+    pub done: u64 = 0
+    /// Extensions on the other computers that are missing here.
+    pub addons: Vec<platelet.borrow.Addon> = []
+}
+
+pub enum SyncAct {
+    User { change: ui.FieldChange }
+    /// Something typed into field 0, the server's password, or 1, the passphrase.
+    Key { slot: u64, text: str }
+    Erase { slot: u64 }
+    Join
+    Leave
+    Kind { letter: str }
+    Now
+}
+
+/// The kinds of things, by letter.
+pub const SHARES: [str; 18] = [
+    "m", "Bookmarks", "With their folders", "t", "Open tabs", "To look at from the other computers", "g", "Tab groups", "Groups with a name have the same tabs everywhere"
+    "v", "History", "And what you take out of it", "a", "Extensions", "Those of one computer are offered on the others", "s", "Settings", "Look, search engines, zoom and the like"
+]
+
+fn App.sync_dir(a: App) -> str { "${a.past.folder}/sync" }
+
+/// Puts a place into the form and shows the page. Nothing is shared before the reader says so there.
+pub fn App.set_shared(mut a: App, text: str) {
+    let to = text.trim().clone()
+    if !to.is_empty() { a.form.shared.set(to) }
+    a.visit("platelet://sync")
+}
+
+fn App.sync_act(mut a: App, act: SyncAct) {
+    match act {
+        .User { change } => { let _ = a.sync.user.apply_change(change) }
+        .Key { slot, text } => { if slot == 0 { if a.sync.pass.len() < 512 { a.sync.pass.push(text) } } else if a.sync.phrase.len() < 512 { a.sync.phrase.push(text) } }
+        .Erase { slot } => {
+            let was = if slot == 0 { a.sync.pass.clone() } else { a.sync.phrase.clone() }
+            if was.is_empty() { return }
+            let end = was.floor_char_boundary(was.len() - 1)
+            if slot == 0 { a.sync.pass = was[0..end].clone() } else { a.sync.phrase = was[0..end].clone() }
+        }
+        .Join => {
+            if a.sync.busy || a.past.folder.is_empty() || a.own_id.is_empty() { return }
+            if a.helper is .Missing { a.sync.why = "Platelet's engine is needed for this, and it is not installed."; return }
+            let to = a.form.shared.value.trim().clone()
+            if to.starts_with("~/") { to = "${a.tint.home}${to[1..to.len()]}" }
+            if !to.starts_with("/") && !to.starts_with("https://") && !to.starts_with("http://") { a.sync.why = "Give the whole path of a folder, such as ~/Sync/platelet, or an address that starts with https://"; return }
+            if a.sync.phrase.is_empty() { a.sync.why = "Type a passphrase."; return }
+            a.form.shared.set(to)
+            a.sync.busy = true
+            a.sync.why = ""
+            let lines: Vec<str> = [to, a.sync.user.value.trim().clone(), std.mem.replace(mut a.sync.pass, ""), std.mem.replace(mut a.sync.phrase, "")]
+            a.chore(.Join { dir: a.sync_dir(), me: a.own_id.clone(), lines })
+        }
+        .Leave => {
+            a.shared = ""
+            a.far = []
+            a.sync.addons = []
+            a.sync.need = false
+            a.sync.why = "This computer keeps to itself."
+            a.save()
+            a.chore(.Part { dir: a.sync_dir(), me: a.own_id.clone() })
+        }
+        .Kind { letter } => {
+            if a.sync.kinds.contains(letter) { a.sync.kinds = a.sync.kinds.replace(letter, "") } else { a.sync.kinds.push(letter) }
+            a.save()
+            a.shared_at = 0
+            a.trade()
+        }
+        .Now => { a.shared_at = 0; a.trade() }
+    }
+}
+
+/// The answer to a passphrase.
+fn App.joined(mut a: App, place: str, why: str) {
+    a.sync.busy = false
+    a.sync.why = why.clone()
+    if !why.is_empty() { return }
+    a.shared = place.clone()
+    a.sync.need = false
+    a.shared_at = 0
+    a.save()
+    a.trade()
+}
+
+/// What this computer has, of the kinds that are shared.
+fn App.sync_state(a: App) -> platelet.sync.State {
+    let s = platelet.sync.State { name: if a.profile.is_empty() { a.computer.clone() } else { "${a.computer}, ${a.profile}" }, kinds: a.sync.kinds.clone(), cleared: a.past.since }
+    // What is not kept from one run to the next would look thrown away at each start.
+    if !a.past.history { s.kinds = s.kinds.replace("v", "") }
+    if !a.past.tabs { s.kinds = s.kinds.replace("g", "") }
+    if s.kinds.contains("m") {
+        let seen: std.Set<str> = std.Set.new()
+        for m in a.past.marks { if platelet.keep.on_web(m.url) && seen.insert(m.url.clone()) { s.items.push(platelet.sync.Item { kind: "m", key: m.url.clone(), value: platelet.sync.mark_value(m.title, m.folder) }) } }
+    }
+    if s.kinds.contains("g") {
+        for i in 0..a.tabs.len() {
+            let t = a.tabs[i]
+            if t.alone || t.group == 0 || !platelet.keep.on_web(t.url) { continue }
+            let name = ""
+            for g in a.groups { if g.id == t.group { name = g.name.clone() } }
+            if name.is_empty() { continue }
+            s.items.push(platelet.sync.Item { kind: "g", key: "$name\t${t.url}", value: t.title.clone(), firm: t.live || i == a.active })
+        }
+    }
+    if s.kinds.contains("s") { for x in move platelet.sync.settings(a.settings_text()) { s.items.push(move x) } }
+    if s.kinds.contains("v") { for v in a.past.visits { if platelet.keep.on_web(v.url) { s.visits.push(platelet.keep.Visit { url: v.url.clone(), title: v.title.clone(), at: v.at, count: v.count }) } } }
+    if s.kinds.contains("t") { for t in a.tabs { if !t.alone && platelet.keep.on_web(t.url) { s.tabs.push(platelet.keep.Mark { url: t.url.clone(), title: t.title.clone() }) } } }
+    if s.kinds.contains("a") { for x in a.addons.list { s.addons.push(platelet.borrow.Addon { slug: x.slug.clone(), name: x.name.clone() }) } }
+    s
+}
+
+/// Trades with the other computers, every few minutes at most.
+pub fn App.trade(mut a: App) {
+    if a.shared.is_empty() || a.sync.need || a.sync.busy || a.helper is .Missing || a.past.folder.is_empty() || a.own_id.is_empty() || (a.shared_at > 0 && a.now < a.shared_at + 300) { return }
+    a.shared_at = std.num.max<u64>(a.now, 1)
+    a.sync.busy = true
+    a.chore(.Trade { dir: a.sync_dir(), me: a.own_id.clone(), here: a.sync_state(), now: a.now })
+}
+
+/// Does what the others say. The next trade tells what is still missing, so nothing has to be done twice.
+fn App.traded(mut a: App, move got: platelet.sync.Out, why: str, need: bool) {
+    a.sync.busy = false
+    a.sync.need = need
+    a.sync.why = if need { "Type the passphrase of your other computers once more." } else { why.clone() }
+    if why.is_empty() && !need { a.sync.done = a.now }
+    if got.text.is_empty() { return }
+    let marks = false
+    let set = false
+    for c in got.changes {
+        match c.kind {
+            "m" => { a.sync_mark(c); marks = true }
+            "g" => a.sync_tab(c)
+            "s" => { set = true }
+            _ => {}
+        }
+    }
+    if marks { a.save_marks() }
+    if set && a.sync.kinds.contains("s") {
+        let toast = a.toast.clone()
+        a.unpack([platelet.keep.Kept { name: "settings", text: platelet.sync.changed(a.settings_text(), got.changes) }])
+        a.toast = toast
+    }
+    if a.past.history && a.sync.kinds.contains("v") { a.sync_visits(got) }
+    a.far = std.mem.replace(mut got.far, [])
+    a.sync.addons = std.mem.replace(mut got.addons, [])
+}
+
+fn App.sync_mark(mut a: App, c: platelet.sync.Change) {
+    if !c.on { if a.marked(c.key) { a.unmark(c.key); a.past.gone.push(c.key.clone()) }; return }
+    if !platelet.keep.on_web(c.key) { return }
+    let i: u64 = 0
+    while i < a.past.gone.len() { if a.past.gone[i] == c.key { let _ = a.past.gone.remove(i) ?? break } else { i += 1 } }
+    let p = platelet.sync.mark_parts(c.value)
+    for k in 0..a.past.marks.len() { if a.past.marks[k].url == c.key { a.past.marks[k].title = p.0.clone(); a.past.marks[k].folder = p.1.clone(); return } }
+    a.past.marks.push(platelet.keep.Mark { url: c.key.clone(), title: p.0.clone(), folder: p.1.clone() })
+}
+
+/// A tab that came into a named group elsewhere, or left it. It comes asleep, and one that is awake here stays.
+fn App.sync_tab(mut a: App, c: platelet.sync.Change) {
+    let gap = c.key.find("\t") ?? return
+    let name: str = c.key[0..gap].clone()
+    let url: str = c.key[gap + 1..c.key.len()].clone()
+    if name.is_empty() || !platelet.keep.on_web(url) { return }
+    let id: u64 = 0
+    let next: u64 = 1
+    for g in a.groups { if g.id >= next { next = g.id + 1 }; if g.id > 0 && g.name == name { id = g.id } }
+    if c.on {
+        for t in a.tabs { if id > 0 && t.group == id && t.url == url { return } }
+        if a.tabs.len() >= 20000 { return }
+        if id == 0 { id = next; a.groups.push(platelet.keep.Group { id, name }) }
+        a.tabs.push(Tab { id: a.next_id, url: url.clone(), title: if c.value.is_empty() { platelet.keep.bare(url) } else { c.value.clone() }, group: id })
+        a.next_id += 1
+        a.tabs_moved = true
+        return
+    }
+    if id == 0 { return }
+    let i = a.tabs.len()
+    while i > 0 {
+        i -= 1
+        if a.tabs[i].group != id || a.tabs[i].url != url || a.tabs[i].live || i == a.active || a.tabs[i].alone { continue }
+        a.closed(i)
+        let _ = a.tabs.remove(i) ?? return
+        if i < a.active { a.active -= 1 }
+        a.tabs_moved = true
+    }
+    let left = false
+    for t in a.tabs { if t.group == id { left = true } }
+    if left || a.group == id { return }
+    for k in 0..a.groups.len() { if a.groups[k].id == id { let _ = a.groups.remove(k) ?? return; return } }
+}
+
+fn App.sync_visits(mut a: App, got: platelet.sync.Out) {
+    let gone: std.Map<str, u64> = std.Map.new()
+    for g in got.gone { let _ = gone.insert(g.url.clone(), g.at) }
+    if got.cleared > a.past.since { a.past.since = got.cleared; a.save() }
+    let n = a.past.visits.len()
+    let left: Vec<platelet.keep.Visit> = []
+    for v in move std.mem.replace(mut a.past.visits, []) { if v.at > got.cleared && v.at > (gone.get(v.url) catch { _ => 0 }) { left.push(move v) } }
+    a.past.visits = move left
+    if platelet.keep.blend(mut a.past.visits, got.visits, a.past.since) || a.past.visits.len() != n { a.past.fresh_visits = true }
+}

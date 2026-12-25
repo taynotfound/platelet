@@ -1,0 +1,128 @@
+/// The work done off the UI thread: fetch, decode, parse, shrink.
+namespace platelet.net
+
+const PAGE_LIMIT: u64 = 8 * 1024 * 1024
+const PICTURE_LIMIT: u64 = 6 * 1024 * 1024
+const PICTURE_PIXELS: u64 = 24_000_000
+
+pub enum Want {
+    Page
+    Picture { ix: u32, max_w: u32 }
+    /// Run a Blood site. With no `code` yet, it is fetched first.
+    Site { code: Vec<u8>, input: str }
+}
+
+/// `seq` names the page load this belongs to, so late replies can be dropped.
+/// `signal` tells the site not to sell what it learns (https://globalprivacycontrol.org).
+pub struct Job { pub seq: u64, pub url: str, pub want: Want, pub signal: bool = false
+    /// Files with lists of hosts: those that steal passwords, and trackers. `page` is the host of the page.
+    pub bad: str = "", pub trackers: str = "", pub page: str = "" }
+
+pub enum Got {
+    Page { page: platelet.doc.Page, url: str, signals: platelet.engine.Signals }
+    Picture { ix: u32, w: u32, h: u32, rgba: Vec<u8> }
+    Site { code: Vec<u8>, look: platelet.site.Look }
+    Failed { why: str }
+    NoPicture
+    /// The address is on the list of bad sites.
+    Bad { url: str }
+}
+
+pub struct Reply { pub seq: u64, pub got: Got }
+
+/// The same words as those of the full engine. A name of our own would point out the few who use this browser, and
+/// a site would see two programs where one reader is.
+pub const AGENT: str = "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15"
+
+pub fn request(url: str, limit: u64) -> http.ClientRequest fails { http.InvalidHeader } {
+    http.ClientRequest.get(url)
+        .with_header("User-Agent", AGENT)?
+        .with_header("Accept", "text/html,application/xhtml+xml,image/png,image/jpeg,image/webp,text/plain;q=0.8,*/*;q=0.5")?
+        .with_timeout(http.ClientTimeout { total_ms: 20_000 })
+        .with_max_response_bytes(limit)
+}
+
+fn page_of(r: http.ClientResponse, asked: str) -> Got {
+    let kind = r.header("content-type") ?? "text/html"
+    let url = if r.url.is_empty() { asked.clone() } else { r.url.clone() }
+    if kind.contains("html") {
+        let source = platelet.doc.decode(r.bytes())
+        let page = platelet.doc.parse(source)
+        page.board = platelet.news.read(source, url)
+        let signals = platelet.engine.scan(source, page.text.len(), r.status.to_u32())
+        return .Page { page: move page, url, signals }
+    }
+    if kind.starts_with("text/") || kind.contains("json") || kind.contains("xml") {
+        return .Page { page: platelet.doc.plain(platelet.doc.decode(r.bytes())), url, signals: platelet.engine.Signals {} }
+    }
+    if kind.starts_with("image/") {
+        let page = platelet.doc.Page { title: url.clone() }
+        page.pictures.push(platelet.doc.Picture { src: url.clone(), alt: "" })
+        page.blocks.push(platelet.doc.Block { kind: .Image { ix: 0 }, first: 0, end: 0 })
+        return .Page { page: move page, url, signals: platelet.engine.Signals {} }
+    }
+    .Failed { why: "Platelet cannot show files of type $kind." }
+}
+
+/// Decodes a picture and shrinks it to at most `max_w` pixels wide.
+pub fn picture_of(bytes: [u8], ix: u32, max_w: u32) -> Got {
+    let full = image.decode(bytes, image.Caps { max_pixels: PICTURE_PIXELS }) catch { _ => return .NoPicture }
+    if full.w == 0 || full.h == 0 { return .NoPicture }
+    if full.w <= max_w && full.h <= 4096 {
+        let image.Image { w, h, pixels, .. } = move full
+        return .Picture { ix, w, h, rgba: move pixels }
+    }
+    let k = std.num.min<f32>(max_w.to_f32() / full.w.to_f32(), 4096.0 / full.h.to_f32())
+    let w = std.num.max<u32>(1, (full.w.to_f32() * k).to_u32())
+    let h = std.num.max<u32>(1, (full.h.to_f32() * k).to_u32())
+    let small = image.resize(full, w, h) catch { _ => return .NoPicture }
+    let image.Image { pixels, .. } = move small
+    .Picture { ix, w, h, rgba: move pixels }
+}
+
+const PROGRAM_LIMIT: u64 = 4 * 1024 * 1024
+
+fn site(code: Vec<u8>, input: str) -> Got {
+    let text = platelet.site.run(code, input) catch { e => return Got.Failed { why: "This Blood site stopped: ${e.why}." } }
+    .Site { code: code.clone(), look: platelet.site.read(text) }
+}
+
+fn asked(url: str, limit: u64, signal: bool) -> http.ClientRequest fails { http.InvalidHeader } {
+    let req = request(url, limit)?
+    if signal { req.with_header("Sec-GPC", "1")? } else { req }
+}
+
+fn fetch_site(url: str, input: str, signal: bool) -> Got needs { http.Client } fails { http.ClientError } {
+    let req = asked(url, PROGRAM_LIMIT, signal) catch { _ => return Got.Failed { why: "The request could not be built." } }
+    let resp = http.execute_with_redirects(req, http.RedirectConfig {})?
+    if !resp.is_ok() { return .Failed { why: "There is no Blood site here ($url answered ${resp.status.to_u32()})." } }
+    site(resp.bytes().to_vec(), input)
+}
+
+/// Whether a picture comes from a tracker, and not from the site itself.
+fn tracker(job: Job) -> bool needs { std.sys.Fs } {
+    let host = platelet.url.host(job.url)
+    job.want is .Picture { .. } && platelet.hosts.site(host) != platelet.hosts.site(job.page) && platelet.hosts.listed(job.trackers, host)
+}
+
+fn answer(job: Job) -> Got needs { http.Client, std.sys.Fs } fails { http.ClientError } {
+    if job.want is .Site { code, input } {
+        if code.len() > 0 { return site(code, input) }
+        return fetch_site(job.url, input, job.signal)?
+    }
+    if tracker(job) { return Got.NoPicture }
+    if job.want is .Page && platelet.hosts.listed(job.bad, platelet.url.host(job.url)) { return .Bad { url: job.url.clone() } }
+    let limit = if job.want is .Page { PAGE_LIMIT } else { PICTURE_LIMIT }
+    let req = asked(job.url, limit, job.signal) catch { _ => return Got.Failed { why: "The request could not be built." } }
+    let resp = http.execute_with_redirects(req, http.RedirectConfig {})?
+    match job.want {
+        .Page => { let got = page_of(resp, job.url); if got is .Page { url, .. } && platelet.hosts.listed(job.bad, platelet.url.host(url)) { Got.Bad { url: url.clone() } } else { move got } }
+        .Site { .. } => Got.NoPicture
+        .Picture { ix, max_w } => if resp.is_ok() { picture_of(resp.bytes(), ix, max_w) } else { Got.NoPicture }
+    }
+}
+
+pub fn run(job: Job) -> Reply needs { http.Client, std.sys.Fs } {
+    let got = answer(job) catch { e => Got.Failed { why: http.ClientError.describe(e) } }
+    Reply { seq: job.seq, got: move got }
+}

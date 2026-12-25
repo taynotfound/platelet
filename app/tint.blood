@@ -1,0 +1,204 @@
+/// Finds the colour Platelet's scheme is made from: the wallpaper's, or the desktop's accent.
+/// Everything is read on this computer and nothing about it leaves.
+namespace platelet.tint
+
+@derive(Copy, Eq)
+pub enum Source { Wallpaper, Accent, Platelet }
+
+/// A colour and where it came from. `path` is the wallpaper, so that it is only decoded once.
+pub struct Found { pub rgb: u32, pub from: Source, pub path: str }
+
+/// The biggest wallpaper that is decoded. Larger ones cost too much memory for one colour.
+const PIXELS: u64 = 34_000_000
+
+/// The value of `key` in `[section]` of an ini file, or "".
+pub fn ini(text: str, section: str, key: str) -> str {
+    let inside = false
+    for l in text.split("\n") {
+        let line = l.trim()
+        if line.starts_with("[") { inside = line == "[$section]"; continue }
+        if inside && line.starts_with("$key=") { return line[key.len() + 1..line.len()].clone() }
+    }
+    ""
+}
+
+/// The picture set on Plasma's desktop, or "" when it still shows the theme's own.
+pub fn plasma_image(text: str) -> str {
+    let section = ""
+    let screen = ""
+    let first = ""
+    for l in text.split("\n") {
+        let line = l.trim()
+        if line.starts_with("[") { section = line.clone(); continue }
+        // The desktop of the first screen, not a panel and not a screen that is gone.
+        if line == "lastScreen=0" && screen.is_empty() { first = section.clone() }
+        if line == "plugin=org.kde.plasma.folder" || line == "plugin=org.kde.desktopcontainment" { if section == first { screen = section.clone() } }
+        if line.starts_with("Image=") && !screen.is_empty() && section == "$screen[Wallpaper][org.kde.image][General]" { return line[6..line.len()].clone() }
+    }
+    ""
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+fn digit(c: u8) -> u8 { if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 87 } else if c >= 'A' && c <= 'F' { c - 55 } else { 255 } }
+
+/// A path from an address: `%20` is a space again.
+fn plain(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '%' && i + 2 < text.len() && digit(text.byte(i + 1)) < 16 && digit(text.byte(i + 2)) < 16 {
+            out.push_byte(digit(text.byte(i + 1)) * 16 + digit(text.byte(i + 2)))
+            i += 3
+        } else { out.push_byte(c); i += 1 }
+    }
+    out.to_str() ?? ""
+}
+
+/// The picture file for what a desktop calls its wallpaper: a file, or a folder with several sizes.
+fn picture(name: str, home: str, dark: bool) -> str needs { std.sys.Fs } {
+    let path = if name.starts_with("file://") { plain(name[7..name.len()]) } else { name.clone() }
+    if path.is_empty() { return "" }
+    if !path.starts_with("/") {
+        let own = "$home/.local/share/wallpapers/$path"
+        path = if there(own) { own } else { "/usr/share/wallpapers/$path" }
+    }
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if !there("$path/contents") { return path }
+    let best = ""
+    let least: u64 = 0
+    for folder in if dark { ["images_dark", "images"] } else { ["images", "images_dark"] } {
+        let names = std.sys.Fs.list("$path/contents/$folder") catch { _ => continue }
+        for entry in names {
+            let f: str = entry.name.clone()
+            let x = f.find("x") ?? continue
+            let dot = f.find(".") ?? continue
+            if dot < x { continue }
+            let w = std.num.parse_u64(f[0..x]) ?? continue
+            let h = std.num.parse_u64(f[x + 1..dot]) ?? continue
+            // The smallest one is plenty for a colour.
+            if w * h < 60_000 || (least > 0 && w * h >= least) { continue }
+            least = w * h
+            best = "$path/contents/$folder/$f"
+        }
+        if least > 0 { return best }
+    }
+    ""
+}
+
+/// What a command prints, without the quotes GNOME's tools add.
+fn ask(program: str, args: [str]) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for x in args { cmd.args.push(x.clone()) }
+    let out = std.sys.Process.run(cmd) catch { _ => return "" }
+    out.stdout.trim().replace("'", "").clone()
+}
+
+fn wallpaper(config: str, home: str, desktop: str, dark: bool) -> str needs { std.sys.Fs, std.sys.Process } {
+    if desktop.contains("KDE") {
+        let name = plasma_image(read("$config/plasma-org.kde.plasma.desktop-appletsrc"))
+        if name.is_empty() {
+            let theme = ini(read("$config/kdeglobals"), "KDE", "LookAndFeelPackage")
+            if theme.is_empty() { theme = "org.kde.breeze.desktop" }
+            name = ini(read("/usr/share/plasma/look-and-feel/$theme/contents/defaults"), "Wallpaper", "Image")
+        }
+        return picture(name, home, dark)
+    }
+    let name = ask("gsettings", ["get", "org.gnome.desktop.background", if dark { "picture-uri-dark" } else { "picture-uri" }])
+    picture(name, home, dark)
+}
+
+/// Three whole numbers with commas, as Plasma writes colours.
+pub fn triple(text: str) -> Option<u32> {
+    let p = text.split(",")
+    if p.len() < 3 { return .None }
+    let rgb: u32 = 0
+    for i in 0..3u64 {
+        let n = std.num.parse_u64(p[i].trim()) ?? return .None
+        if n > 255 { return .None }
+        rgb = rgb * 256 + n.to_u32()
+    }
+    .Some(rgb)
+}
+
+/// The colour in the desktop portal's answer, `(<<(0.4, 0.3, 0.6)>>,)`.
+pub fn portal_colour(text: str) -> Option<u32> {
+    let from = text.find("(0") ?? text.find("(1") ?? return .None
+    let rest: str = text[from + 1..text.len()].clone()
+    let inner: str = rest[0..rest.find(")") ?? return .None].clone()
+    let p = inner.split(",")
+    if p.len() < 3 { return .None }
+    let rgb: u32 = 0
+    for i in 0..3u64 {
+        let n = std.num.parse_f64(p[i].trim()) ?? return .None
+        if !(n >= 0.0 && n <= 1.0) { return .None }
+        rgb = rgb * 256 + (n * 255.0 + 0.5).to_u32()
+    }
+    .Some(rgb)
+}
+
+fn accent(config: str, desktop: str) -> Option<u32> needs { std.sys.Fs, std.sys.Process } {
+    if desktop.contains("KDE") { if triple(ini(read("$config/kdeglobals"), "General", "AccentColor")) is .Some(c) { return .Some(c) } }
+    portal_colour(ask("gdbus", ["call", "--session", "--timeout", "2", "--dest", "org.freedesktop.portal.Desktop", "--object-path", "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.portal.Settings.Read", "org.freedesktop.appearance", "accent-color"]))
+}
+
+/// The colour that stands out in a picture: the strongest of 36 hues, weighed by how colourful
+/// and how common it is. `.None` for a picture that is all grey.
+pub fn standout(pixels: [u8], w: u64, h: u64) -> Option<u32> {
+    let weight: [f32; 36] = [0.0; 36]
+    let red: [f32; 36] = [0.0; 36]
+    let green: [f32; 36] = [0.0; 36]
+    let blue: [f32; 36] = [0.0; 36]
+    let step = std.num.max<u64>(w * h / 20_000, 1)
+    let total: f32 = 0.0
+    let i: u64 = 0
+    while i < w * h && i * 4 + 3 < pixels.len() {
+        let r = pixels[i * 4]
+        let g = pixels[i * 4 + 1]
+        let b = pixels[i * 4 + 2]
+        let c = platelet.theme.lch((r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32())
+        i += step
+        total += 1.0
+        // Nearly black, nearly white and grey say nothing about hue.
+        if c.c < 0.035 || c.l < 0.2 || c.l > 0.97 { continue }
+        let k = std.num.min<u64>((c.h * 36.0 / 6.28319).to_u64(), 35)
+        let much = c.c * c.c * 100.0
+        weight[k] += much
+        red[k] += r.to_f32() * much
+        green[k] += g.to_f32() * much
+        blue[k] += b.to_f32() * much
+    }
+    let best: u64 = 0
+    let top: f32 = 0.0
+    for k in 0..36u64 {
+        // Neighbouring hues look like one colour.
+        let around = weight[k] + (weight[(k + 1) % 36] + weight[(k + 35) % 36]) * 0.6
+        if around > top && weight[k] > 0.0 { top = around; best = k }
+    }
+    if total == 0.0 || top / total < 0.002 { return .None }
+    let n = weight[best]
+    .Some((((red[best] / n).to_u32()) << 16) | (((green[best] / n).to_u32()) << 8) | (blue[best] / n).to_u32())
+}
+
+fn colour_of(path: str) -> Option<u32> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { _ => return .None }
+    let full = image.decode(bytes, image.Caps { max_pixels: PIXELS }) catch { _ => return .None }
+    standout(full.pixels, full.w.to_u64(), full.h.to_u64())
+}
+
+/// Looks up the colour for `want`, falling back from the wallpaper to the accent to Platelet's red.
+/// `known` is the last answer, which spares decoding an unchanged wallpaper.
+pub fn find(want: Source, config: str, home: str, desktop: str, dark: bool, known: Found) -> Found needs { std.sys.Fs, std.sys.Process } {
+    if want == .Wallpaper {
+        let path = wallpaper(config, home, desktop, dark)
+        if !path.is_empty() {
+            if path == known.path && known.from == .Wallpaper { return known.clone() }
+            if colour_of(path) is .Some(rgb) { return Found { rgb, from: .Wallpaper, path } }
+        }
+    }
+    if want != .Platelet { if accent(config, desktop) is .Some(rgb) { return Found { rgb, from: .Accent, path: "" } } }
+    Found { rgb: 0, from: .Platelet, path: "" }
+}

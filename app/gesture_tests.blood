@@ -1,0 +1,39 @@
+namespace platelet.state
+
+fn drawn(path: [f32; 8]) -> str {
+    let xs: Vec<f32> = []
+    let ys: Vec<f32> = []
+    // Four corners, walked in small steps as a mouse would.
+    for i in 0..3u64 {
+        for j in 0..11u64 {
+            let t = j.to_f32() / 10.0
+            xs.push(path[i * 2] + (path[i * 2 + 2] - path[i * 2]) * t)
+            ys.push(path[i * 2 + 1] + (path[i * 2 + 3] - path[i * 2 + 1]) * t)
+        }
+    }
+    directions(xs, ys)
+}
+
+test "strokes become directions" {
+    assert drawn([200.0f32, 100.0, 140.0, 100.0, 100.0, 102.0, 60.0, 104.0]) == "l"
+    assert drawn([100.0f32, 100.0, 140.0, 101.0, 180.0, 99.0, 220.0, 100.0]) == "r"
+    assert drawn([100.0f32, 100.0, 102.0, 160.0, 100.0, 220.0, 220.0, 222.0]) == "dr"
+    assert drawn([100.0f32, 200.0, 100.0, 100.0, 100.0, 160.0, 100.0, 220.0]) == "ud"
+    // A shake of the hand is nothing, and neither is a slant.
+    assert drawn([100.0f32, 100.0, 106.0, 104.0, 98.0, 95.0, 103.0, 100.0]) == ""
+    assert drawn([100.0f32, 100.0, 140.0, 140.0, 180.0, 180.0, 220.0, 220.0]) == ""
+    assert directions([], []) == ""
+}
+
+test "the reader's own gestures come first" {
+    let none: Vec<Bind> = []
+    assert gesture_command("l", none) == "back"
+    assert gesture_command("dr", none) == "tab-close"
+    assert gesture_command("lrlr", none) == ""
+    let mine = read_binds("mouse:l tab-previous\nmouse:r none\nmouse:rl reader\n")
+    assert gesture_command("l", mine) == "tab-previous"
+    assert gesture_command("r", mine) == ""
+    assert gesture_command("rl", mine) == "reader"
+    assert gesture_word("tab-close") == "Close tab"
+    assert gesture_word("") == "Nothing"
+}

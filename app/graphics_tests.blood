@@ -1,0 +1,70 @@
+namespace platelet.graphics_tests
+
+fn at(url: str) -> platelet.state.App {
+    let a = platelet.state.App {}
+    a.tabs[0].url = url.clone()
+    a.tabs[0].full = true
+    a.tabs[0].live = true
+    a.status = .Web
+    a.helper = .On
+    a.media = .Off
+    a
+}
+
+test "a page that needs WebGPU is asked about once, and only for the site it is on" {
+    let a = at("https://maps.example/x")
+    a.accept_event(platelet.web.parse("webgpu 1 other.example"))
+    assert(a.questions.len() == 0)
+    a.accept_event(platelet.web.parse("webgpu 1 maps.example"))
+    assert(a.questions.len() == 1)
+    assert(a.questions[0].kind == "webgpu")
+    a.accept_event(platelet.web.parse("webgpu 1 maps.example"))
+    assert(a.questions.len() == 1)
+    a.questions = []
+    a.accept_event(platelet.web.parse("webgpu 1 maps.example"))
+    assert(a.questions.len() == 0)
+}
+
+test "a never holds, and private tabs are not asked" {
+    let a = at("https://maps.example/x")
+    a.allowed.push(platelet.state.Allowed { host: "maps.example", kind: "webgpu", on: false })
+    a.accept_event(platelet.web.parse("webgpu 1 maps.example"))
+    assert(a.questions.len() == 0)
+    let b = at("https://maps.example/x")
+    b.tabs[0].alone = true
+    b.accept_event(platelet.web.parse("webgpu 1 maps.example"))
+    assert(b.questions.len() == 0)
+}
+
+test "the graphics card is wanted only while a tab of such a site is open" {
+    let a = platelet.state.App {}
+    a.media = .Off
+    a.restore_settings("webgpu maps.example\nmedia maps.example\n")
+    assert(a.with_graphics("maps.example"))
+    assert(!a.with_graphics("example"))
+    assert(!a.wants_graphics())
+    a.visit("https://maps.example/x")
+    assert(a.tabs[0].media)
+    assert(a.wants_graphics())
+}
+
+test "an engine without the card ends first, unless a call is on" {
+    let a = platelet.state.App {}
+    a.media = .On
+    a.restore_settings("webgpu maps.example\nmedia maps.example\nmedia call.example\n")
+    a.visit("https://maps.example/x")
+    assert(a.media_out.contains("quit"))
+    assert(!a.tabs[0].live)
+    // As after a last picture from the engine that is ending.
+    a.status = .Web
+    a.media_gone()
+    assert(a.media is .Starting)
+    assert(a.tabs[0].live)
+    let b = platelet.state.App {}
+    b.media = .On
+    b.restore_settings("webgpu maps.example\nmedia maps.example\nmedia call.example\n")
+    b.visit("https://call.example/x")
+    b.open_first("https://maps.example/x", true)
+    assert(!b.media_out.contains("quit"))
+    assert(!b.toast.is_empty())
+}

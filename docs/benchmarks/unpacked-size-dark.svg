@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="150" viewBox="0 0 760 150" role="img" aria-label="Size once unpacked" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<defs><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#898781" stroke-width="2"/></pattern></defs>
+<text x="0" y="17" font-size="15" font-weight="600" fill="#ffffff">Size once unpacked</text>
+<text x="0" y="36" font-size="12" fill="#c3c2b7">MB, lower is better · no measurement yet</text>
+<text x="220" y="67" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet</text>
+<rect x="230" y="55" width="380" height="16" rx="4" fill="url(#h)" fill-opacity="0.45" stroke="#898781" stroke-dasharray="4 3"/>
+<text x="420.0" y="67" font-size="12" text-anchor="middle" fill="#ffffff">waiting for the first CI run</text>
+<text x="220" y="97" font-size="12.5" text-anchor="end" fill="#ffffff">Firefox</text>
+<rect x="230" y="85" width="380" height="16" rx="4" fill="url(#h)" fill-opacity="0.45" stroke="#898781" stroke-dasharray="4 3"/>
+<text x="420.0" y="97" font-size="12" text-anchor="middle" fill="#ffffff">waiting for the first CI run</text>
+<text x="220" y="127" font-size="12.5" text-anchor="end" fill="#ffffff">Chromium</text>
+<rect x="230" y="115" width="380" height="16" rx="4" fill="url(#h)" fill-opacity="0.45" stroke="#898781" stroke-dasharray="4 3"/>
+<text x="420.0" y="127" font-size="12" text-anchor="middle" fill="#ffffff">waiting for the first CI run</text>
+<path d="M230,52v84" stroke="#4a4a46" stroke-width="1"/>
+</svg>

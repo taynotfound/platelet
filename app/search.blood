@@ -1,0 +1,98 @@
+/// Search engines: the usual ones, and those the reader adds.
+namespace platelet.search
+
+/// `%s` in `url` stands for the words. `@key words` in the address bar uses this engine once.
+pub struct Engine { pub key: str, pub name: str, pub url: str }
+
+/// Key, name, address, and a word about each.
+pub const KNOWN: [str; 40] = [
+    "ddg", "DuckDuckGo", "https://html.duckduckgo.com/html/?q=%s", "Plain and quick, in the light engine"
+    "duck", "DuckDuckGo, full", "https://duckduckgo.com/?q=%s", "With pictures, maps and answers"
+    "g", "Google", "https://www.google.com/search?q=%s", "The biggest index"
+    "b", "Bing", "https://www.bing.com/search?q=%s", "By Microsoft"
+    "brave", "Brave Search", "https://search.brave.com/search?q=%s", "Its own index, no profile of you"
+    "sp", "Startpage", "https://www.startpage.com/do/search?q=%s", "Google's results without Google"
+    "eco", "Ecosia", "https://www.ecosia.org/search?q=%s", "Plants trees with its profits"
+    "q", "Qwant", "https://www.qwant.com/?q=%s", "European"
+    "w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search=%s", "The encyclopaedia"
+    "yt", "YouTube", "https://www.youtube.com/results?search_query=%s", "Videos"
+]
+
+pub struct Search {
+    /// The key of the engine for words without one.
+    pub main: str = "ddg"
+    pub own: Vec<Engine> = []
+}
+
+pub fn count() -> u64 { KNOWN.len() / 4 }
+pub fn known_at(i: u64) -> Engine { Engine { key: KNOWN[i * 4].clone(), name: KNOWN[i * 4 + 1].clone(), url: KNOWN[i * 4 + 2].clone() } }
+
+pub fn Search.named(s: Search, key: str) -> Option<Engine> {
+    for e in s.own { if e.key == key { return .Some(Engine { key: e.key.clone(), name: e.name.clone(), url: e.url.clone() }) } }
+    for i in 0..count() { if KNOWN[i * 4] == key { return .Some(known_at(i)) } }
+    .None
+}
+
+pub fn Search.current(s: Search) -> Engine { s.named(s.main) ?? known_at(0) }
+
+/// Where the main engine suggests words, for those that do.
+pub fn Search.suggest_url(s: Search, words: str) -> Option<str> {
+    let q = platelet.url.encode(words)
+    match s.main {
+        "ddg" | "duck" => .Some("https://duckduckgo.com/ac/?type=list&q=$q")
+        "g" => .Some("https://suggestqueries.google.com/complete/search?client=firefox&q=$q")
+        "b" => .Some("https://api.bing.com/osjson.aspx?query=$q")
+        "brave" => .Some("https://search.brave.com/api/suggest?q=$q")
+        "eco" => .Some("https://ac.ecosia.org/autocomplete?type=list&q=$q")
+        _ => .None
+    }
+}
+
+pub fn Engine.find(e: Engine, words: str) -> str { e.url.replace("%s", platelet.url.encode(words)) }
+
+/// The address that typed text leads to.
+pub fn Search.lead(s: Search, raw: str) -> str {
+    let text = raw.trim().clone()
+    if text.starts_with("@") {
+        let gap = text.find(" ") ?? text.len()
+        if s.named(std.text.ascii_lower_str(text[1..gap].clone())) is .Some(e) {
+            let words = text[gap..text.len()].trim().clone()
+            if !words.is_empty() { return e.find(words) }
+            // Without words, the engine's own front page.
+            let from = (e.url.find("://") ?? 0) + 3
+            let rest: str = e.url[from..e.url.len()].clone()
+            return "${e.url[0..from]}${rest[0..rest.find("/") ?? rest.len()]}/"
+        }
+    }
+    if platelet.url.address(text) is .Some(url) { return url }
+    s.current().find(text)
+}
+
+/// Makes an engine from what the reader typed, or says what is wrong with it.
+pub fn Search.add(mut s: Search, name: str, url: str, key: str) -> str {
+    let to = url.trim().clone()
+    if !to.starts_with("https://") && !to.starts_with("http://") { return "The address has to start with https://" }
+    if !to.contains("%s") { return "Put %s in the address where the search words go." }
+    if to.contains(" ") || to.contains("\t") || to.contains("\n") || to.len() > 1000 { return "That address cannot be used." }
+    let from = (to.find("://") ?? 0) + 3
+    let rest: str = to[from..to.len()].clone()
+    let host: str = rest[0..rest.find("/") ?? rest.find("?") ?? rest.len()].clone()
+    // The words may only fill in a path or a question, never choose the site.
+    if host.is_empty() || host.contains("%") { return "The address needs a site name before %s." }
+    let title = name.trim().replace("\t", " ").clone()
+    if title.is_empty() { title = host.clone() }
+    let short = std.text.ascii_lower_str(key.trim().replace("@", ""))
+    if short.is_empty() {
+        let plain: str = if host.starts_with("www.") { host[4..host.len()].clone() } else { host.clone() }
+        short = plain[0..plain.find(".") ?? plain.len()].clone()
+    }
+    if short.contains(" ") || short.len() > 24 { return "The short name has to be one short word." }
+    if s.named(short) is .Some(e) { return "@$short is already ${e.name}." }
+    s.own.push(Engine { key: short, name: title, url: to })
+    ""
+}
+
+pub fn Search.drop(mut s: Search, key: str) {
+    for i in 0..s.own.len() { if s.own[i].key == key { let _ = s.own.remove(i) ?? return; break } }
+    if s.named(s.main) is .None { s.main = "ddg" }
+}

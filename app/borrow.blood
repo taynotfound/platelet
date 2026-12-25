@@ -1,0 +1,116 @@
+/// What other browsers hold, as `platelet-webkit move` writes it down: one thing a line, with tabs between.
+namespace platelet.borrow
+
+/// A profile of another browser. `what` has a letter for each kind of thing it holds.
+pub struct Place { pub kind: str, pub path: str, pub browser: str, pub name: str, pub what: str }
+/// A file that something can be brought from: "marks", "groups" or "passwords".
+pub struct File { pub kind: str, pub path: str }
+/// A tab; `group` counts from one among the haul's groups, 0 being none of them.
+pub struct Leaf { pub group: u64, pub pinned: bool, pub url: str, pub title: str }
+pub struct Engine { pub name: str, pub url: str, pub key: str }
+/// An extension there. `slug` is its name in our list, or "" if it is not on it.
+pub struct Addon { pub name: str, pub slug: str }
+
+pub struct Haul {
+    pub marks: Vec<platelet.keep.Mark> = [], pub visits: Vec<platelet.keep.Visit> = [], pub groups: Vec<str> = [], pub leaves: Vec<Leaf> = []
+    pub engines: Vec<Engine> = [], pub addons: Vec<Addon> = [], pub zooms: Vec<(str, u64)> = []
+    /// Nothing could be read at all.
+    pub failed: bool = false
+}
+
+pub struct Found { pub places: Vec<Place> = [], pub files: Vec<File> = [], pub failed: bool = false }
+
+/// The kinds of things, by letter, in the order they are offered in.
+pub const KINDS: [str; 21] = [
+    "b", "Bookmarks", "With their folders", "h", "History", "Where you have been, and how often", "t", "Tabs and groups", "They come asleep, and load when you look at them", "d", "Tabs of your other devices", "Those Firefox Sync brought to Firefox here, a group for each"
+    "e", "Search engines", "Those you added, with their short names", "x", "Extensions", "Those Platelet knows are fetched, after you agree to each", "z", "Page zoom", "Sites you made larger or smaller"
+]
+
+/// More than anyone has; a broken file must not fill the memory.
+const MANY: u64 = 100000
+
+pub fn read_found(text: str) -> Found {
+    let out = Found { failed: text.is_empty() }
+    for l in text.split("\n") {
+        let p = l.split("\t")
+        if p.len() == 6 && p[0] == "place" && out.places.len() < 100 { out.places.push(Place { kind: p[1].clone(), path: p[2].clone(), browser: p[3].clone(), name: p[4].clone(), what: p[5].clone() }) }
+        if p.len() == 3 && p[0] == "file" && out.files.len() < 20 { out.files.push(File { kind: p[1].clone(), path: p[2].clone() }) }
+    }
+    out
+}
+
+pub fn read_haul(text: str) -> Haul {
+    let h = Haul { failed: text.is_empty() }
+    let n: u64 = 0
+    for l in text.split("\n") {
+        n += 1
+        if n > MANY * 2 { break }
+        let p = l.split("\t")
+        match p[0] {
+            "mark" => { if p.len() == 4 && platelet.keep.on_web(p[2]) && h.marks.len() < MANY { h.marks.push(platelet.keep.Mark { url: p[2].clone(), title: p[3].clone(), folder: p[1].clone() }) } }
+            "visit" => { if p.len() == 5 && platelet.keep.on_web(p[3]) { h.visits.push(platelet.keep.Visit { at: std.num.parse_u64(p[1]) ?? 0, count: std.num.parse_u64(p[2]) ?? 1, url: p[3].clone(), title: p[4].clone() }) } }
+            "group" => { if p.len() == 2 { h.groups.push(p[1].clone()) } }
+            "tab" => {
+                if p.len() != 5 || !platelet.keep.on_web(p[3]) || h.leaves.len() >= 20000 { continue }
+                let group = std.num.parse_u64(p[1]) ?? 0
+                h.leaves.push(Leaf { group: if group <= h.groups.len() { group } else { 0 }, pinned: p[2] == "1", url: p[3].clone(), title: p[4].clone() })
+            }
+            "engine" => { if p.len() == 4 && h.engines.len() < 200 { h.engines.push(Engine { name: p[1].clone(), url: p[2].clone(), key: p[3].clone() }) } }
+            "addon" => { if p.len() == 4 && h.addons.len() < 500 { h.addons.push(Addon { name: p[3].clone(), slug: slug_of(p[2], p[3]) }) } }
+            "zoom" => { if p.len() == 3 && !p[1].is_empty() && !p[1].contains(" ") && h.zooms.len() < 2000 { h.zooms.push((p[1].clone(), std.num.parse_u64(p[2]) ?? 100)) } }
+            _ => {}
+        }
+    }
+    h
+}
+
+/// What Firefox calls the extensions of our list by itself, with our name for each.
+const GUIDS: [str; 24] = [
+    "addon@darkreader.org", "darkreader", "{762f9885-5a13-4abd-9c77-433dcd38b8fd}", "return-youtube-dislikes", "{aecec67f-0d10-4fa7-b7c7-609a2db280cf}", "violentmonkey"
+    "{7a7a4a92-a2a0-41d1-9fd7-1e92480d612d}", "styl-us", "{036a55b4-5e72-4d05-a06c-cba2dfcc134a}", "traduzir-paginas-web", "sponsorBlocker@ajay.app", "sponsorblock"
+    "enhancerforyoutube@maximerf.addons.mozilla.org", "enhancer-for-youtube", "firefox@betterttv.net", "betterttv", "extension@one-tab.com", "onetab"
+    "{c3c10168-4186-445c-9c5b-63f12b8e2c87}", "cookie-editor", "easyscreenshot@mozillaonline.com", "easyscreenshot", "simple-translate@sienori", "simple-translate"
+]
+
+/// Our name for an extension of another browser, by its number or else by what it is called.
+pub fn slug_of(id: str, name: str) -> str {
+    for i in 0..GUIDS.len() / 2 { if GUIDS[i * 2] == id { return GUIDS[i * 2 + 1].clone() } }
+    let want = std.text.ascii_lower_str(name.trim())
+    for i in 0..platelet.store.LIST.len() / 4 {
+        let ours = std.text.ascii_lower_str(platelet.store.LIST[i * 4 + 1])
+        // Many add what they do: "SponsorBlock for YouTube - Skip Sponsorships".
+        if want == ours || want.starts_with("$ours -") || want.starts_with("$ours for ") || want.starts_with("$ours:") { return platelet.store.LIST[i * 4].clone() }
+    }
+    ""
+}
+
+/// The leaves that are not among the open tabs yet. `open` has "group\turl" for each of those; a page
+/// that is open twice there and once here comes once more.
+pub fn fresh(leaves: Vec<Leaf>, groups: Vec<str>, open: Vec<str>) -> Vec<u64> {
+    let have: std.Map<str, u64> = std.Map.new()
+    for o in open { let n = have.get(o) catch { _ => 0 }; let _ = have.insert(o.clone(), n + 1) }
+    let out: Vec<u64> = []
+    for i in 0..leaves.len() {
+        let l = leaves[i]
+        let key = "${if l.group > 0 { groups[l.group - 1].clone() } else { "" }}\t${l.url}"
+        let n = have.get(key) catch { _ => 0 }
+        if n > 0 { let _ = have.insert(key, n - 1) } else { out.push(i) }
+    }
+    out
+}
+
+/// The folders directly in `shelf` ("" being the top), in the order they were filled.
+pub fn folders(marks: Vec<platelet.keep.Mark>, shelf: str) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let at: std.Map<str, u64> = std.Map.new()
+    let lead = if shelf.is_empty() { "" } else { "$shelf / " }
+    for m in marks {
+        if m.folder.is_empty() || !m.folder.starts_with(lead) || m.folder == shelf { continue }
+        let rest: str = m.folder[lead.len()..m.folder.len()].clone()
+        let name: str = rest[0..rest.find(" / ") ?? rest.len()].clone()
+        if name.is_empty() { continue }
+        let i = at.get(name) catch { _ => out.len() }
+        if i < out.len() { out[i].1 += 1 } else { let _ = at.insert(name.clone(), i); out.push((name, 1)) }
+    }
+    out
+}

@@ -1,0 +1,17 @@
+namespace platelet.mcp
+
+test "the protocol's greetings are answered" {
+    assert step("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") is .Quiet
+    let hello = step("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}")
+    assert hello is .Say { line } && line.contains("\"id\":\"a\"") && line.contains("2025-03-26")
+    let list = step("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+    assert list is .Say { line } && std.json.Value.parse(line)?.get("result")?.get("tools")?.len() == 6
+}
+
+test "a tool call becomes a question, and its answer is quoted" {
+    let call = step("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"read_page\",\"arguments\":{\"tab\":3}}}")
+    assert call is .Ask { id, ask } && id == "7" && ask == "mcp read 3"
+    let v = std.json.Value.parse(told("7", "ok a \"b\"\nc"))?
+    assert v.get("result")?.get("content")?.at(0)?.get("text")?.as_str() == .Some("a \"b\"\nc")
+    assert told("7", "no way").contains("\"isError\":true")
+}

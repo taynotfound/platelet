@@ -1,0 +1,115 @@
+/// Going back and forward with two fingers on a touchpad, and scrolling by a middle click.
+namespace platelet.state
+
+/// How far the fingers go sideways, in points, before letting go turns the page.
+pub const SWIPE_FAR: f32 = 100.0
+
+pub struct Swipe {
+    pub on: bool = false
+    /// This movement of the fingers is not a swipe.
+    pub dead: bool = false
+    /// Whether the page has room left that way: 0 not yet known, 1 none, 2 it has.
+    pub room: u32 = 0
+    /// -1 to go back, 1 to go forward.
+    pub side: f32 = 0.0
+    pub across: f32 = 0.0
+    pub down: f32 = 0.0
+}
+
+/// One step of the fingers; no movement at all says they were lifted. Returns -1 to go back, 1 to go
+/// forward and 0 otherwise. A mouse wheel is not `precise` and never counts.
+pub fn Swipe.feed(mut s: Swipe, dx: f32, dy: f32, precise: bool) -> i32 {
+    if !precise { return 0 }
+    if dx == 0.0 && dy == 0.0 {
+        let go = if s.reach() >= 1.0 { if s.side < 0.0 { 0 - 1 } else { 1 } } else { 0 }
+        s = Swipe {}
+        return go
+    }
+    let wide = if dx < 0.0 { 0.0 - dx } else { dx }
+    let tall = if dy < 0.0 { 0.0 - dy } else { dy }
+    if !s.on {
+        s.on = true
+        s.dead = wide <= tall * 1.5
+        s.side = if dx < 0.0 { 0.0 - 1.0 } else { 1.0 }
+    }
+    s.across = s.across + dx
+    s.down = s.down + tall
+    // A scroll that only began sideways.
+    if s.down > SWIPE_FAR && s.down > s.across * s.side { s.dead = true }
+    0
+}
+
+/// How much of the way the swipe has come, 0 to 1; what the arrow at the edge shows.
+pub fn Swipe.reach(s: Swipe) -> f32 {
+    if !s.on || s.dead || s.room != 1 { return 0.0 }
+    let far = s.across * s.side / SWIPE_FAR
+    if far < 0.0 { 0.0 } else if far > 1.0 { 1.0 } else { far }
+}
+
+pub struct Auto {
+    pub on: bool = false
+    /// The click that ends it is still held.
+    pub ending: bool = false
+    pub held: bool = false
+    /// The mouse has gone far enough that letting go of the button ends it.
+    pub moved: bool = false
+    /// Where the mark is, and the pointer.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub px: f32 = 0.0
+    pub py: f32 = 0.0
+    /// The mark as an engine counts it, "x y"; "" for a page of our own.
+    pub web: str = ""
+    pub tab: u64 = 0
+}
+
+/// Points to scroll in one frame for the pointer being `d` points from the mark.
+pub fn auto_speed(d: f32) -> f32 {
+    let far = if d < 0.0 { 0.0 - d } else { d } - 12.0
+    if far <= 0.0 { return 0.0 }
+    let v = far * 0.08 + far * far * 0.0006
+    let v = if v > 80.0 { 80.0 } else { v }
+    if d < 0.0 { 0.0 - v } else { v }
+}
+
+pub fn App.swiped(mut a: App, dx: f32, dy: f32, precise: bool, web: str, mut cmds: ui.Cmds<Msg>) {
+    let ours = web.is_empty()
+    if !ours && (dx != 0.0 || dy != 0.0) { a.tell("wheel ${a.tabs[a.active].id} $web") }
+    if ours && a.status is .Ready && dy != 0.0 { let _ = a.list.scroll_by(dy) }
+    if !a.swipe_on { return }
+    let began = !a.swipe.on
+    let go = a.swipe.feed(dx, dy, precise)
+    if began && a.swipe.on && !a.swipe.dead {
+        // Our own pages have nothing to scroll sideways. The Calls engine wants to be asked.
+        if ours { a.swipe.room = 1 } else { a.tell("swipe-ask ${a.tabs[a.active].id}") }
+    }
+    if go < 0 { a.obey("back", mut cmds) }
+    if go > 0 { a.obey("forward", mut cmds) }
+}
+
+pub fn App.auto_from(mut a: App, x: f32, y: f32, web: str) {
+    a.auto = Auto { on: true, held: true, x, y, px: x, py: y, web: web.clone(), tab: a.tabs[a.active].id }
+}
+
+pub fn App.auto_to(mut a: App, x: f32, y: f32) {
+    if !a.auto.on { return }
+    a.auto.px = x
+    a.auto.py = y
+    if a.auto.held && (auto_speed(x - a.auto.x) != 0.0 || auto_speed(y - a.auto.y) != 0.0) { a.auto.moved = true }
+}
+
+/// The mouse button was let go: a plain middle click leaves the mark, a drag or the ending click do not.
+pub fn App.auto_up(mut a: App) {
+    if a.auto.ending || (a.auto.held && a.auto.moved) { a.auto = Auto {} } else { a.auto.held = false }
+}
+
+pub fn App.auto_tick(mut a: App) {
+    if !a.auto.on || a.auto.ending { return }
+    if a.auto.tab != a.tabs[a.active].id { a.auto = Auto {}; return }
+    let dx = auto_speed(a.auto.px - a.auto.x)
+    let dy = auto_speed(a.auto.py - a.auto.y)
+    if dx == 0.0 && dy == 0.0 { return }
+    if a.auto.web.is_empty() { let _ = a.list.scroll_by(dy) }
+    // Thousandths of a wheel notch, which is 24 points.
+    else { a.tell("wheel ${a.auto.tab} ${a.auto.web} ${(dx * 41.667).to_i32()} ${(dy * 41.667).to_i32()} 0") }
+}

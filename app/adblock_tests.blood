@@ -1,0 +1,32 @@
+namespace platelet.adblock
+
+fn text_of(list: str) -> str {
+    let r = convert(list)
+    r.json.to_str() ?? "not text"
+}
+
+test "a host filter blocks the host and its subdomains" {
+    let t = text_of("! comment\n||ads.example^$$third-party,script")
+    assert t.contains("\"url-filter\":\"^[a-z-]+://([^/]+\\\\.)?ads\\\\.example[^a-z0-9_.%-]\"")
+    assert t.contains("\"resource-type\":[\"script\"]")
+    assert t.contains("\"load-type\":[\"third-party\"]")
+    assert t.contains("\"type\":\"block\"")
+}
+
+test "exceptions come after the filters they undo" {
+    let t = text_of("@@||good.example^\n||good.example^")
+    let block = t.find("\"block\"") ?? 0
+    let allow = t.find("ignore-previous-rules") ?? 0
+    assert block > 0 && allow > block
+}
+
+test "element hiding keeps its sites and its exceptions" {
+    let t = text_of("a.example,b.example##.ad\n##.banner\nc.example#@#.banner\nd.example#?#div:-abp-has(.x)")
+    assert t.contains("\"if-domain\":[\"*a.example\",\"*b.example\"]")
+    assert t.contains("\"unless-domain\":[\"*c.example\"]")
+    assert !t.contains("abp")
+}
+
+test "what WebKit cannot express is left out" {
+    assert convert("/banner[0-9]+/\n||x.example^$$csp=script-src\n||y.example^$$domain=a.*").count == 1
+}

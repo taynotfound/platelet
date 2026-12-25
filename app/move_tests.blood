@@ -1,0 +1,104 @@
+namespace platelet.state
+
+fn haul() -> platelet.borrow.Haul {
+    platelet.borrow.read_haul("mark\tF\thttps://a.org/\tA\nmark\t\thttps://b.org/\tB\ngroup\tReisen\ngroup\tEmpty\ntab\t1\t0\thttps://t.org/\tT\ntab\t0\t1\thttps://p.org/\tP\nengine\tDocs\thttps://d.org/?q=%s\td\nzoom\tz.org\t150\naddon\tchrome\tabd\tOther\n")
+}
+
+test "a haul comes once, asleep, and what was removed stays away" {
+    let a = App {}
+    a.past.gone.push("https://b.org/")
+    let before = a.tabs.len()
+    a.take_haul(haul(), false)
+    assert a.past.marks.len() == 1 && a.past.marks[0].folder == "F"
+    assert a.tabs.len() == before + 2 && a.search.own.len() == 1 && a.zooms.len() == 1
+    // Pinned ones stand first, and the tab in front stays in front.
+    assert a.tabs[0].pinned && a.tabs[a.active].url == platelet.url.HOME
+    let travel = a.tabs[a.tabs.len() - 1]
+    assert travel.url == "https://t.org/" && !travel.live && travel.used == 0 && travel.group > 0
+    // A group without a new tab is not made.
+    let named: u64 = 0
+    for g in a.groups { if g.name == "Reisen" || g.name == "Empty" { named += 1 } }
+    assert named == 1
+    assert a.movein.came[a.movein.came.len() - 1].contains("Other")
+    a.take_haul(haul(), false)
+    assert a.past.marks.len() == 1 && a.tabs.len() == before + 2 && a.search.own.len() == 1 && a.zooms.len() == 1
+    assert a.movein.came[0].starts_with("No new bookmarks")
+}
+
+test "passwords are shown by site and name, and only the ticked ones go into the vault" {
+    let a = App {}
+    a.vault.state = .Open
+    a.movein.found = platelet.borrow.read_found("place\tf\t/h/x\tFirefox\tA\tbp")
+    a.movein.place = 1
+    a.move_act(.Passwords { path: "" })
+    assert a.asks.len() == 1 && a.asks[0] is .Carry { line } && line == "carry look\tplace\t/h/x\t"
+    a.accept_done(.Carried { lines: ["primary".clone()] })
+    assert a.movein.want == "primary"
+    a.move_act(.Key { text: "se\tcret" })
+    a.move_act(.Enter)
+    assert a.movein.typed.is_empty() && a.asks[1] is .Carry { line } && line == "carry look\tplace\t/h/x\tse\\tcret"
+    a.accept_done(.Carried { lines: ["row 0\tnew\tone.example\tann".clone(), "row 1\tknown\ttwo.example\tben".clone(), "row 2\tchanged\tc.example\tcy".clone()] })
+    assert a.movein.rows.len() == 3 && a.movein.rows[0].on && !a.movein.rows[1].on && !a.movein.rows[2].on
+    // What is there already cannot be ticked; what differs can.
+    a.move_act(.Row { ix: 1 })
+    a.move_act(.Row { ix: 2 })
+    a.move_act(.Keep)
+    assert a.asks[2] is .Carry { line } && line == "carry bring\t0,2"
+    a.accept_done(.Carried { lines: ["kept 2".clone()] })
+    assert a.movein.rows.is_empty() && a.movein.rows_why.starts_with("2 passwords")
+}
+
+test "leaving the page forgets passwords, and a late answer brings none back" {
+    let a = App {}
+    a.vault.state = .Open
+    a.move_act(.Passwords { path: "/h/p.csv" })
+    a.visit("platelet://about")
+    assert a.asks[1] is .Carry { line } && line == "carry drop"
+    a.accept_done(.Carried { lines: ["row 0\tnew\tone.example\tann".clone()] })
+    a.accept_done(.Carried { lines: [] })
+    assert a.movein.rows.is_empty() && a.movein.asked.is_empty() && a.movein.busy.is_empty()
+}
+
+test "passwords need an open vault, and no command reaches them" {
+    let a = App {}
+    a.move_act(.Passwords { path: "/h/p.csv" })
+    assert a.asks.is_empty() && a.movein.rows_why.contains("Unlock")
+    for i in 0..COMMANDS.len() / 3 { assert !COMMANDS[i * 3].contains("password") && !COMMANDS[i * 3].contains("sign-in") }
+}
+
+test "sign-ins come only for the sites that were ticked" {
+    let a = App { helper: .On }
+    a.tint.home = "/h"
+    a.movein.found = platelet.borrow.read_found("place\tf\t/h/x\tFirefox\tA\tbc")
+    a.movein.place = 1
+    a.move_act(.Sites)
+    assert a.out[a.out.len() - 1] == "signins-look /h/x"
+    a.accept_event(.Signins { text: "a.example\t3\tb.example\t1" })
+    assert a.movein.sites.len() == 2 && !a.movein.sites[0].on
+    let n = a.out.len()
+    a.move_act(.TakeSites)
+    assert a.out.len() == n
+    a.move_act(.Site { ix: 1 })
+    a.move_act(.TakeSites)
+    assert a.out[a.out.len() - 1] == "signins-take /h/x\tb.example"
+}
+
+test "what other computers changed is done here, and only asleep tabs are taken away" {
+    let a = App {}
+    a.past.folder = "/d"
+    a.groups.push(platelet.keep.Group { id: 4, name: "Trip" })
+    a.tabs.push(Tab { id: 90, url: "https://t.org/", title: "T", group: 4 })
+    a.tabs.push(Tab { id: 91, url: "https://live.org/", title: "L", group: 4, live: true })
+    a.past.marks.push(platelet.keep.Mark { url: "https://m.org/", title: "M" })
+    a.past.visits = [platelet.keep.Visit { url: "https://v.org/", title: "V", at: 50 }]
+    let n = a.tabs.len()
+    let got = platelet.sync.Out { text: "x", cleared: 60 }
+    got.changes.push(platelet.sync.Change { kind: "m", key: "https://m.org/", value: platelet.sync.mark_value("New", "In"), on: true })
+    got.changes.push(platelet.sync.Change { kind: "g", key: "Trip\thttps://t.org/", value: "", on: false })
+    got.changes.push(platelet.sync.Change { kind: "g", key: "Trip\thttps://live.org/", value: "", on: false })
+    got.changes.push(platelet.sync.Change { kind: "g", key: "New\thttps://n.org/", value: "N", on: true })
+    a.traded(move got, "", false)
+    assert a.past.marks.len() == 1 && a.past.marks[0].title == "New" && a.past.marks[0].folder == "In"
+    assert a.tabs.len() == n && a.tabs[n - 1].url == "https://n.org/" && !a.tabs[n - 1].live && a.tabs[n - 2].url == "https://live.org/"
+    assert a.past.visits.is_empty() && a.past.since == 60
+}

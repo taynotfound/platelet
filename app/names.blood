@@ -1,0 +1,114 @@
+/// Encrypted DNS (RFC 8484) for the light engine: names are looked up over HTTPS, so nobody on the way sees them.
+namespace platelet.names
+
+const TYPE_A: u8 = 1
+const TYPE_AAAA: u8 = 28
+
+/// Names that only the network at home knows.
+pub fn at_home(host: str) -> bool {
+    let h = host.lower()
+    if !h.contains(".") { return true }
+    for end in [".localhost", ".local", ".lan", ".home.arpa", ".internal"] { if h.ends_with(end) { return true } }
+    false
+}
+
+/// The question for one name, or nothing if that is no name.
+pub fn question(host: str, kind: u8) -> Vec<u8> {
+    let q: Vec<u8> = [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    if host.is_empty() || host.len() > 253 { return [] }
+    for part in host.split(".") {
+        if part.is_empty() || part.len() > 63 { return [] }
+        q.push(part.len().to_u8())
+        for i in 0..part.len() { q.push(part.byte(i)) }
+    }
+    for b in [0u8, 0, kind, 0, 1] { q.push(b) }
+    q
+}
+
+fn past_name(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len {
+        if b[i] == 0 { return i + 1 }
+        if b[i] >= 192 { return i + 2 }
+        i += b[i].to_u64() + 1
+    }
+    b.len + 1
+}
+
+fn two(b: [u8], i: u64) -> u64 { b[i].to_u64() * 256 + b[i + 1].to_u64() }
+
+fn hex(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let on = false
+    for d in [4096u64, 256, 16, 1] {
+        let k: u64 = n / d % 16
+        if k != 0 || on || d == 1 { on = true; out.push(digits[k..k + 1]) }
+    }
+    out
+}
+
+/// The addresses of one kind in an answer.
+pub fn addresses(b: [u8], kind: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    if b.len < 12 || b[3] % 16 != 0 { return out }
+    let i: u64 = 12
+    for _ in 0..two(b, 4) { i = past_name(b, i) + 4; if i > b.len { return out } }
+    for _ in 0..two(b, 6) {
+        i = past_name(b, i)
+        if i + 10 > b.len { return out }
+        let of = two(b, i)
+        let len = two(b, i + 8)
+        i += 10
+        if i + len > b.len { return out }
+        if of == kind.to_u64() && kind == TYPE_A && len == 4 { out.push("${b[i]}.${b[i + 1]}.${b[i + 2]}.${b[i + 3]}") }
+        if of == kind.to_u64() && kind == TYPE_AAAA && len == 16 {
+            let text = ""
+            for k in 0..8u64 { if k > 0 { text.push(":") }; text.push(hex(two(b, i + k * 2))) }
+            out.push(text)
+        }
+        i += len
+    }
+    out
+}
+
+fn ask(server: str, host: str, kind: u8) -> Vec<str> needs { http.Client } {
+    let q = question(host, kind)
+    if q.is_empty() { return [] }
+    let req = http.ClientRequest.post(server).with_bytes_body(move q).with_header("Content-Type", "application/dns-message") catch { _ => return [] }
+    req = req.with_header("Accept", "application/dns-message") catch { _ => return [] }
+    let r = http.Client.execute(req.with_timeout(http.ClientTimeout { total_ms: 8_000 }).with_max_response_bytes(65_536)) catch { _ => return [] }
+    if r.status.to_u32() != 200 { return [] }
+    addresses(r.bytes(), kind)
+}
+
+/// Looks names up over HTTPS when a server is set. When that fails the page does not load: asking in the
+/// open instead would give away what the reader wanted kept. `asked` holds the server's address, such as
+/// `https://1.1.1.1/dns-query`, or "" for the system's own way.
+pub layer Safe(asked: std.sync.Shared<std.sync.Mutex<str>>): http.HostLookup needs { http.HostLookup, http.Client } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let server = std.sync.Shared.with_mutex<str, str>(asked, |mut s: str| -> str { s.clone() })
+        if server.is_empty() || host.starts_with("[") || http.parse_ip(host) is .Some(_) || at_home(host) { return http.HostLookup.resolve(host)? }
+        let got = ask(server, host, TYPE_A)
+        if got.is_empty() { got = ask(server, host, TYPE_AAAA) }
+        if got.is_empty() { fail http.FetchError.NoAddress { host: host.clone() } }
+        got
+    }
+}
+
+/// The server's address for what the reader wrote, or none if it cannot be used.
+pub fn server_of(text: str) -> Option<str> {
+    match text.trim() {
+        "" => .Some("")
+        "off" => .Some("")
+        "cloudflare" => .Some("https://1.1.1.1/dns-query")
+        "google" => .Some("https://8.8.8.8/dns-query")
+        t => {
+            if !t.starts_with("https://") || t.contains("\"") || t.contains("'") || t.contains(" ") { return .None }
+            let rest: str = t[8..t.len()].clone()
+            let end = rest.find("/") ?? return .None
+            // A name would have to be looked up first, in the open.
+            if http.parse_ip(rest[0..end]) is .Some(_) { .Some(t.clone()) } else { .None }
+        }
+    }
+}

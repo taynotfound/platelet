@@ -1,0 +1,629 @@
+/// What the side panel does: holding its page in the full engine, handing text to it on the
+/// reader's own click, its width, and the notes.
+namespace platelet.state
+
+/// Height of the two rows above what the panel shows, and the width of the edge it is dragged by.
+pub const ASIDE_HEAD: f32 = 92.0
+pub const ASIDE_GRIP: f32 = 6.0
+/// Height of one line of a note.
+pub const NOTE_LINE: f32 = 22.0
+/// Seconds a closed panel keeps its page, so that opening it again soon costs nothing.
+const KEEP: u64 = 30
+/// Seconds a site gets to build its writing field before the text goes to the clipboard.
+const PATIENCE: u64 = 25
+
+/// Which note is in front.
+pub enum NoteView {
+    General
+    /// The one for the site of the tab in front.
+    Here
+    /// One picked from the list.
+    Site { site: str }
+    List
+}
+
+/// Page text that was asked for and has not arrived.
+pub struct Want { pub tab: u64, pub picked: bool, pub title: str, pub url: str, pub until: u64 }
+
+/// A spot in the note that was clicked, to be turned into a letter once it can be measured.
+@derive(Copy)
+pub struct NoteSpot { pub x: f32, pub row: u64, pub extend: bool }
+
+pub struct Aside {
+    pub open: bool = false
+    pub notes: bool = false
+    pub left: bool = false
+    /// The width the reader chose. A narrow window draws less than this.
+    pub width: f32 = 380.0
+    /// The page the reader chose, "" before they have.
+    pub url: str = ""
+    pub choosing: bool = false
+    pub address: ui.TextField = ui.TextField {}
+    pub local: ui.TextField = ui.TextField {}
+    pub why: str = ""
+    /// Where its page is now, as the engine says.
+    pub at: str = ""
+    pub percent: u32 = 0
+    pub live: bool = false
+    pub framed: bool = false
+    pub failed: str = ""
+    pub closed_at: u64 = 0
+    /// The size the engine was last given.
+    pub told: str = ""
+    /// The keyboard is in the panel's page.
+    pub keys: bool = false
+    /// The open menu belongs to the panel's page.
+    pub menu: bool = false
+    pub want: Option<Want> = Option<Want>.None
+    /// Quoted text that waits for the page, and until when.
+    pub hand: str = ""
+    pub hand_due: u64 = 0
+    pub handing: bool = false
+    /// Where the edge was taken hold of.
+    pub grip: Option<f32> = Option<f32>.None
+
+    pub view: NoteView = NoteView.General
+    pub book: Vec<platelet.aside.Note> = []
+    pub loaded: bool = false
+    pub pad: platelet.aside.Pad = platelet.aside.Pad {}
+    /// The site the pad's text belongs to.
+    pub site: str = ""
+    pub rows: Vec<(u64, u64)> = []
+    pub rows_for: f32 = 0.0
+    pub stale: bool = true
+    /// First line shown.
+    pub top: u64 = 0
+    pub click: Option<NoteSpot> = Option<NoteSpot>.None
+    pub dragging: bool = false
+    pub dirty: bool = false
+    pub written: u64 = 0
+    /// The file the notes are kept in. Empty in tests.
+    pub path: str = ""
+    /// The clipboard is to be read into the note.
+    pub paste: bool = false
+}
+
+pub enum AsideDo {
+    Toggle
+    Close
+    ShowPage
+    ShowNotes
+    Choose
+    Pick { url: str }
+    Address { change: ui.FieldChange }
+    Local { change: ui.FieldChange }
+    GoAddress
+    GoLocal
+    Flip
+    Grip { x: f32 }
+    Drag { x: f32 }
+    Drop
+    Ask { picked: bool }
+    /// Input for the panel's page.
+    Input { verb: str, rest: str }
+    Focus { on: bool }
+    Paste
+    Option { ix: i32 }
+    Reload
+    NoteKey { key: ui.KeyIn, mods: ui.Mods }
+    NoteText { text: str }
+    NoteAt { x: f32, y: f32, extend: bool }
+    NoteDrag { x: f32, y: f32 }
+    NoteUp
+    NoteWheel { dy: f32 }
+    NoteView { view: NoteView }
+}
+
+/// Whether the panel takes room at all.
+pub fn App.aside_on(a: App) -> bool { a.aside.open && !a.little && !a.bare() }
+
+/// How wide the panel is drawn, and whether it covers the page.
+pub fn App.aside_fit(a: App) -> (f32, bool) {
+    platelet.aside.fitted(a.aside.width, a.w - a.side_w() - if a.panel { PANEL } else { 0.0 })
+}
+
+/// Room the panel takes from the page. A panel that covers the page leaves its size alone, so that
+/// nothing moves behind it.
+pub fn App.aside_taken(a: App) -> f32 {
+    if !a.aside_on() { return 0.0 }
+    let (w, over) = a.aside_fit()
+    if over { 0.0 } else { w }
+}
+
+/// Width of what is inside the panel, beside its edge.
+pub fn App.aside_inner(a: App) -> f32 { let (w, _) = a.aside_fit(); std.num.max<f32>(w - ASIDE_GRIP, 100.0) }
+pub fn App.aside_body(a: App) -> f32 { std.num.max<f32>(a.page_h() - ASIDE_HEAD, 50.0) }
+
+/// Whether the chosen page is to be on screen.
+fn App.aside_wants_page(a: App) -> bool {
+    a.aside_on() && !a.aside.notes && !a.aside.choosing && !a.aside.url.is_empty() && !(a.helper is .Missing)
+}
+
+fn App.aside_moved(mut a: App) {
+    a.stale = true
+    a.aside.stale = true
+    a.push_size()
+}
+
+fn App.open_aside(mut a: App) {
+    if a.little || a.aside.open { return }
+    a.aside.open = true
+    if a.aside.url.is_empty() && !a.aside.notes { a.aside_do(.Choose) }
+    a.aside_moved()
+}
+
+pub fn App.close_aside(mut a: App) {
+    if !a.aside.open { return }
+    a.aside.open = false
+    a.aside.choosing = false
+    a.aside.closed_at = a.now
+    a.aside.keys = false
+    a.aside.want = .None
+    a.aside.hand = ""
+    if a.aside.menu { a.menu = .None; a.aside.menu = false }
+    a.aside_moved()
+}
+
+fn App.choose_page(mut a: App, url: str) {
+    if a.aside.url != url && a.aside.live {
+        a.tell("close ${platelet.aside.ID}")
+        a.aside.live = false
+        a.aside.told = ""
+        a.aside.framed = false
+    }
+    a.aside.url = url.clone()
+    a.aside.at = ""
+    a.aside.failed = ""
+    a.aside.why = ""
+    a.aside.choosing = false
+    a.aside.notes = false
+    if !a.aside.hand.is_empty() { a.aside.hand_due = a.now + PATIENCE }
+    a.save()
+}
+
+/// A command whose name starts with `side`.
+pub fn App.aside_command(mut a: App, word: str) {
+    if a.little { return }
+    match word {
+        "side" => a.aside_do(.Toggle)
+        "side-ask" => a.aside_do(.Ask { picked: false })
+        "side-ask-picked" => a.aside_do(.Ask { picked: true })
+        "side-notes" => { a.open_aside(); a.aside_do(.ShowNotes) }
+        "side-ai" => { a.open_aside(); a.aside_do(.Choose) }
+        "side-flip" => { a.open_aside(); a.aside_do(.Flip) }
+        "side-wider" => a.widen(40.0)
+        "side-narrower" => a.widen(-40.0)
+        _ => a.toast = "There is no such command."
+    }
+}
+
+fn App.widen(mut a: App, by: f32) {
+    let (w, _) = a.aside_fit()
+    a.aside.width = platelet.aside.good_width(w + by)
+    a.aside_moved()
+    a.save()
+}
+
+pub fn App.aside_do(mut a: App, move what: AsideDo) {
+    match move what {
+        .Toggle => if a.aside.open { a.close_aside() } else { a.open_aside() }
+        .Close => a.close_aside()
+        .ShowPage => {
+            a.aside.notes = false
+            a.aside.choosing = a.aside.url.is_empty()
+            a.save()
+        }
+        .ShowNotes => {
+            a.aside.notes = true
+            a.aside.choosing = false
+            a.aside.stale = true
+            a.aside.keys = false
+            a.save()
+        }
+        .Choose => {
+            a.aside.choosing = true
+            a.aside.notes = false
+            a.aside.why = ""
+            if a.aside.local.value.is_empty() { a.aside.local.set("http://localhost:8080") }
+        }
+        .Pick { url } => a.choose_page(url)
+        .Address { change } => { let _ = a.aside.address.apply_change(change) }
+        .Local { change } => { let _ = a.aside.local.apply_change(change) }
+        .GoAddress => {
+            if platelet.aside.address(a.aside.address.value) is .Some(url) { a.choose_page(url) }
+            else { a.aside.why = "That is not a web address." }
+        }
+        .GoLocal => {
+            if platelet.aside.address(a.aside.local.value) is .Some(url) { a.choose_page(url) }
+            else { a.aside.why = "That is not a web address." }
+        }
+        .Flip => { a.aside.left = !a.aside.left; a.save() }
+        .Grip { x } => a.aside.grip = .Some(x)
+        .Drag { x } => {
+            let from = a.aside.grip ?? return
+            let by = if a.aside.left { x - from } else { from - x }
+            if by < 1.0 && by > -1.0 { return }
+            let (w, over) = a.aside_fit()
+            if over { return }
+            a.aside.width = platelet.aside.good_width(w + by)
+            a.aside_moved()
+        }
+        .Drop => if a.aside.grip is .Some(_) { a.aside.grip = .None; a.save() }
+        .Ask { picked } => a.aside_ask(picked)
+        .Input { verb, rest } => { if a.aside.live { a.tell("$verb ${platelet.aside.ID} $rest") } }
+        .Focus { on } => {
+            a.aside.keys = on
+            if a.aside.live { a.tell("focus ${platelet.aside.ID} ${bit(on)}") }
+        }
+        .Paste => { a.aside.keys = true; a.paste = true }
+        .Option { ix } => {
+            a.menu = .None
+            a.aside.menu = false
+            a.tell("option ${platelet.aside.ID} $ix")
+        }
+        .Reload => {
+            if !a.aside.failed.is_empty() { a.aside.failed = "" }
+            else if a.aside.live { a.tell("reload ${platelet.aside.ID}") }
+        }
+        .NoteKey { key, mods } => a.note_key(key, mods)
+        .NoteText { text } => { if a.aside.pad.put(text) { a.noted() } }
+        .NoteAt { x, y, extend } => {
+            a.aside.dragging = true
+            a.aside.keys = false
+            a.aside.click = .Some(NoteSpot { x, row: a.note_row(y), extend })
+        }
+        .NoteDrag { x, y } => { if a.aside.dragging { a.aside.click = .Some(NoteSpot { x, row: a.note_row(y), extend: true }) } }
+        .NoteUp => a.aside.dragging = false
+        .NoteWheel { dy } => {
+            let by = (std.num.max<f32>(if dy < 0.0 { -dy } else { dy }, NOTE_LINE) / NOTE_LINE).to_u64()
+            let most = if a.aside.rows.len() == 0 { 0u64 } else { a.aside.rows.len() - 1 }
+            a.aside.top = if dy > 0.0 { std.num.min<u64>(a.aside.top + by, most) } else if a.aside.top > by { a.aside.top - by } else { 0 }
+        }
+        .NoteView { view } => {
+            a.aside.view = move view
+            a.aside.stale = true
+        }
+    }
+}
+
+// Asking about a page
+
+fn App.aside_ask(mut a: App, picked: bool) {
+    if a.little { return }
+    let t = a.active
+    if a.tabs[t].alone { a.toast = "Private tabs are never handed to an AI."; return }
+    let url = a.tabs[t].url.clone()
+    let title = a.tabs[t].title.clone()
+    if !platelet.keep.on_web(url) || !(a.status is .Web || a.status is .Ready) { a.toast = "There is no web page here to ask about."; return }
+    if a.status is .Ready {
+        if picked && !a.has_picked() { a.toast = "Pick some text first."; return }
+        let text = if picked { a.picked_text() } else { a.page.text.clone() }
+        a.open_aside()
+        a.compose(picked, title, url, text)
+        return
+    }
+    if a.tabs[t].media { a.toast = "Pages in the engine for calls cannot be read."; return }
+    if !a.tabs[t].live { a.toast = "Wait until the page has loaded."; return }
+    let id = a.tabs[t].id
+    a.aside.want = .Some(Want { tab: id, picked, title: move title, url: move url, until: a.now + 10 })
+    a.tell("${if picked { "picked" } else { "read" }} $id")
+    a.open_aside()
+}
+
+/// The engine has sent the text of tab `id`.
+fn App.aside_heard(mut a: App, id: u64, picked: bool, text: str) {
+    let w = std.mem.replace(mut a.aside.want, Option<Want>.None)
+    let want = move w ?? return
+    if want.tab != id || want.picked != picked { a.aside.want = .Some(move want); return }
+    // Gone elsewhere meanwhile: that page was not the one asked about.
+    let t = a.tab_at(id) ?? return
+    if a.tabs[t].url != want.url { a.toast = "The page changed. Ask again."; return }
+    if text.trim().is_empty() {
+        a.toast = if picked { "Pick some text first." } else { "The page shows no text yet. Try again in a moment." }
+        return
+    }
+    a.compose(picked, want.title, want.url, text)
+}
+
+fn App.compose(mut a: App, picked: bool, title: str, url: str, text: str) {
+    a.aside.hand = platelet.aside.handed(picked, title, url, text)
+    a.aside.hand_due = a.now + PATIENCE
+    a.aside.handing = false
+    a.aside.notes = false
+    if a.aside.url.is_empty() { a.aside.choosing = true }
+    if a.helper is .Missing { a.hand_to_clipboard("There is no engine for the panel's page here") }
+}
+
+fn App.hand_to_clipboard(mut a: App, why: str) {
+    if a.aside.hand.is_empty() { return }
+    a.copy = .Some(std.mem.replace(mut a.aside.hand, ""))
+    a.aside.handing = false
+    a.toast = "$why, so the text is on the clipboard. Paste it with Ctrl+V."
+}
+
+/// Keeps the engine in step with the panel: loads its page when it is first shown, tells its size,
+/// hands over text that waits, and lets the page go a while after the panel was closed.
+pub fn App.aside_sync(mut a: App) {
+    if a.aside.want is .Some(w) && a.now > w.until { a.aside.want = .None; a.toast = "The page did not answer." }
+    if a.aside_wants_page() {
+        if !a.aside.live && a.aside.failed.is_empty() {
+            a.aside.live = true
+            a.aside.percent = 5
+            a.tell("load ${platelet.aside.ID} ${a.aside.url}")
+        }
+        if a.aside.live {
+            let k = std.num.max<f32>(a.scale, 1.0)
+            let line = "aside ${platelet.aside.ID} ${(a.aside_inner() * k).to_u32()} ${(a.aside_body() * k).to_u32()} $k"
+            if line != a.aside.told { a.aside.told = line.clone(); a.tell(line) }
+        }
+    } else if !a.aside.told.is_empty() {
+        a.aside.told = ""
+        a.aside.framed = false
+        a.tell("aside 0")
+    }
+    if !a.aside.open && a.aside.live && a.now >= a.aside.closed_at + KEEP {
+        a.tell("close ${platelet.aside.ID}")
+        a.aside.live = false
+        a.aside.at = ""
+        a.aside.failed = ""
+    }
+    if a.aside.hand.is_empty() || a.aside.choosing { return }
+    if a.now >= a.aside.hand_due { a.hand_to_clipboard("The page took too long"); return }
+    // Some sites never say they are done, so after a while the text is offered anyway.
+    if a.aside.handing || !a.aside.live || a.aside.at.is_empty() || (a.aside.percent < 100 && a.now + PATIENCE < a.aside.hand_due + 8) { return }
+    let host = platelet.url.host(a.aside.at)
+    if !platelet.aside.belongs(a.aside.url, a.aside.at) { a.hand_to_clipboard("The panel is not on ${platelet.url.host(a.aside.url)} just now"); return }
+    a.aside.handing = true
+    a.tell("hand ${platelet.aside.ID} $host\t${platelet.web.escape(a.aside.hand)}")
+}
+
+pub fn App.aside_gone(mut a: App) {
+    a.aside.live = false
+    a.aside.framed = false
+    a.aside.told = ""
+    a.aside.handing = false
+    a.aside.percent = 0
+}
+
+/// Takes the engine's news about the panel. Gives the event back when it is about something else.
+pub fn App.aside_event(mut a: App, move e: platelet.web.Event) -> Option<platelet.web.Event> {
+    let mine = platelet.aside.ID
+    match move e {
+        .AskAside { id, picked } => { if a.status is .Web && a.tabs[a.active].id == id { a.aside_ask(picked) } }
+        .Picked { id, text } => a.aside_heard(id, true, text)
+        .Handed { id, ok } => {
+            if id != mine || !a.aside.handing { return .None }
+            a.aside.handing = false
+            if !ok { a.hand_to_clipboard("No writing field was found") }
+            else { a.aside.hand = ""; a.toast = "It is in the field. Nothing is sent until you send it." }
+        }
+        .Text { id, text } => {
+            if !text.starts_with("!") { a.aside_heard(id, false, text) }
+            // Others may be waiting for the same text.
+            return .Some(.Text { id, text: move text })
+        }
+        .WantPaste => return .Some(.WantPaste)
+        .Url { id, url } => {
+            if id != mine { return .Some(.Url { id, url: move url }) }
+            if url != "about:blank" { a.aside.at = move url }
+        }
+        .Progress { id, percent } => {
+            if id != mine { return .Some(.Progress { id, percent }) }
+            a.aside.percent = percent
+        }
+        .Done { id } => {
+            if id != mine { return .Some(.Done { id }) }
+            a.aside.percent = 100
+        }
+        .Failed { id, why } => {
+            if id != mine { return .Some(.Failed { id, why: move why }) }
+            a.tell("close $mine")
+            a.aside_gone()
+            a.aside.failed = move why
+        }
+        .Opened { id, url } => {
+            if id != mine { return .Some(.Opened { id, url: move url }) }
+            return .Some(.Opened { id: a.tabs[a.active].id, url: move url })
+        }
+        .OpenedBehind { id, url } => {
+            if id != mine { return .Some(.OpenedBehind { id, url: move url }) }
+            return .Some(.OpenedBehind { id: a.tabs[a.active].id, url: move url })
+        }
+        // A sign-in window: it has to stay tied to the page that opened it.
+        .Popup { id, made, url } => {
+            if id != mine { return .Some(.Popup { id, made, url: move url }) }
+            return .Some(.Popup { id: a.tabs[a.active].id, made, url: move url })
+        }
+        .External { id, url } => {
+            if id != mine { return .Some(.External { id, url: move url }) }
+            if platelet.keep.elsewhere(url) { a.outside = move url }
+        }
+        .Asked { id, seq, kind, host, text, preset } => {
+            if id != mine { return .Some(.Asked { id, seq, kind, host: move host, text: move text, preset: move preset }) }
+            a.tell("answer $seq\tno")
+            a.toast = "The side panel cannot ask you that. Open the page in a tab to allow it there."
+        }
+        .MenuOpen { id, x, y, w } => {
+            a.aside.menu = id == mine
+            if id != mine { return .Some(.MenuOpen { id, x, y, w }) }
+            a.menu = .Some(platelet.web.Menu { x, y, w, items: [] })
+        }
+        .MenuItem { id, item } => {
+            if id != mine { return .Some(.MenuItem { id, item: move item }) }
+            let m = std.mem.replace(mut a.menu, Option<platelet.web.Menu>.None)
+            if move m is .Some(menu) { menu.items.push(move item); a.menu = .Some(move menu) }
+        }
+        .Typed { id, line } => {
+            if id != mine { return .Some(.Typed { id, line: move line }) }
+            a.typed_login(line)
+        }
+        .Icon { id, data } => {
+            if id != mine { return .Some(.Icon { id, data: move data }) }
+            let host = platelet.url.host(a.aside.url)
+            for f in a.faces { if f.host == host { return .None } }
+            for f in a.new_faces { if f.0 == host { return .None } }
+            if a.faces.len() < 200 { a.new_faces.push((host, move data)) }
+        }
+        .Hover { id, kind, link } => {
+            if id != mine { return .Some(.Hover { id, kind, link: move link }) }
+            a.hover = kind
+        }
+        .Full { id, on } => {
+            if id != mine { return .Some(.Full { id, on }) }
+            if on { a.tell("unfull $mine") }
+        }
+        rest => return .Some(move rest)
+    }
+    .None
+}
+
+// Notes
+
+/// The site whose note is shown: "" for the general one.
+pub fn App.note_site(a: App) -> str {
+    match a.aside.view {
+        .Here => {
+            let t = a.tabs[a.active]
+            // A private tab leaves no note behind that would say where it was.
+            if t.alone || !platelet.keep.on_web(t.url) { "" } else { platelet.url.host(t.url) }
+        }
+        .Site { site } => site.clone()
+        _ => ""
+    }
+}
+
+pub fn App.load_notes(mut a: App, file: str) {
+    a.aside.book = platelet.aside.read_notes(file)
+    a.aside.loaded = true
+    a.aside.pad = platelet.aside.pad(platelet.aside.note_of(a.aside.book, a.aside.site))
+    a.aside.stale = true
+}
+
+/// Puts the right note into the field.
+pub fn App.note_follows(mut a: App) {
+    let site = a.note_site()
+    if site == a.aside.site { return }
+    a.aside.site = site.clone()
+    a.aside.pad = platelet.aside.pad(platelet.aside.note_of(a.aside.book, site))
+    a.aside.top = 0
+    a.aside.stale = true
+}
+
+fn App.noted(mut a: App) {
+    platelet.aside.keep_note(mut a.aside.book, a.aside.site, a.aside.pad.text)
+    a.aside.dirty = true
+    a.aside.stale = true
+}
+
+fn App.note_row(a: App, y: f32) -> u64 { a.aside.top + (std.num.max<f32>(y, 0.0) / NOTE_LINE).to_u64() }
+
+pub fn App.note_room(a: App) -> u64 { std.num.max<u64>(((a.aside_body() - 16.0) / NOTE_LINE).to_u64(), 1) }
+
+/// Brings the caret's line into view.
+fn App.note_seen(mut a: App) {
+    let row = platelet.aside.row_of(a.aside.rows, a.aside.pad.caret)
+    let room = a.note_room()
+    if row < a.aside.top { a.aside.top = row }
+    if row >= a.aside.top + room { a.aside.top = row + 1 - room }
+}
+
+/// The note laid out, and where a click on it came down.
+pub struct Laid { pub rows: Vec<(u64, u64)> = [], pub width: f32 = 0.0, pub at: Option<u64> = Option<u64>.None, pub extend: bool = false }
+
+/// Lays the note out and places a click, once the window can measure text.
+pub fn App.note_measure(a: App, measure: (str) -> f32) -> Laid {
+    // Narrower than the field, as the space a line ends on and the caret need room too.
+    let width = a.aside_inner() - 36.0
+    let rows = platelet.aside.wrap(a.aside.pad.text, width, measure)
+    let out = Laid { width }
+    if a.aside.click is .Some(c) {
+        out.at = .Some(platelet.aside.letter_at(a.aside.pad.text, rows, c.row, c.x, measure))
+        out.extend = c.extend
+    }
+    out.rows = move rows
+    out
+}
+
+pub fn App.note_laid(mut a: App, move laid: Laid) {
+    let Laid { rows, width, at, extend } = move laid
+    // A click only moves the caret; the view stays put unless the caret leaves it.
+    a.aside.rows = move rows
+    a.aside.rows_for = width
+    a.aside.stale = false
+    a.aside.click = .None
+    if at is .Some(to) { a.aside.pad.to(to, extend) }
+    a.note_seen()
+}
+
+fn App.note_move(mut a: App, at: u64, extend: bool) {
+    a.aside.pad.to(at, extend)
+    a.note_seen()
+}
+
+/// The place `by` lines from the caret, as many letters along.
+fn App.note_line(a: App, by: i64) -> u64 {
+    let rows = a.aside.rows
+    if rows.len() == 0 { return 0 }
+    let text = a.aside.pad.text
+    let row = platelet.aside.row_of(rows, a.aside.pad.caret)
+    if by < 0 && row == 0 { return 0 }
+    if by > 0 && row + 1 >= rows.len() { return text.len() }
+    let to = if by < 0 { row - 1 } else { row + 1 }
+    let n: u64 = 0
+    let at = rows[row].0
+    while at < a.aside.pad.caret { at = platelet.aside.after(text, at); n += 1 }
+    let out = rows[to].0
+    for _ in 0..n { if out < rows[to].1 { out = platelet.aside.after(text, out) } }
+    out
+}
+
+fn App.note_key(mut a: App, key: ui.KeyIn, m: ui.Mods) {
+    if m.cmd {
+        let .Char { ch } = key else { return }
+        match ch {
+            'a' => { a.aside.pad.anchor = 0; a.aside.pad.caret = a.aside.pad.text.len() }
+            'c' => { if a.aside.pad.caret != a.aside.pad.anchor { a.copy = .Some(a.aside.pad.picked()) } }
+            'x' => { if a.aside.pad.caret != a.aside.pad.anchor { a.copy = .Some(a.aside.pad.picked()); if a.aside.pad.put("") { a.noted() } } }
+            'v' => a.aside.paste = true
+            'z' => { if a.aside.pad.take_back() { a.noted() } }
+            _ => {}
+        }
+        return
+    }
+    let caret = a.aside.pad.caret
+    let text = a.aside.pad.text.clone()
+    let rows = a.aside.rows.len()
+    let row = platelet.aside.row_of(a.aside.rows, caret)
+    match key {
+        // The window sends a space as a key, not as text.
+        .Space => { if a.aside.pad.put(" ") { a.noted() } }
+        .Backspace => { if a.aside.pad.erase(false) { a.noted() } }
+        .Delete => { if a.aside.pad.erase(true) { a.noted() } }
+        .Enter => { if a.aside.pad.put("\n") { a.noted() } }
+        .Left => a.note_move(platelet.aside.back_of(text, caret), m.shift)
+        .Right => a.note_move(platelet.aside.after(text, caret), m.shift)
+        .Up => a.note_move(a.note_line(-1), m.shift)
+        .Down => a.note_move(a.note_line(1), m.shift)
+        .Home => { if rows > 0 { a.note_move(a.aside.rows[row].0, m.shift) } }
+        .End => {
+            if rows == 0 { return }
+            let end = a.aside.rows[row].1
+            // A wrapped line ends before the space it was broken at, or the caret would jump down.
+            let wrapped = row + 1 < rows && a.aside.rows[row + 1].0 == end
+            a.note_move(if wrapped && end > a.aside.rows[row].0 { platelet.aside.back_of(text, end) } else { end }, m.shift)
+        }
+        _ => {}
+    }
+}
+
+pub fn App.aside_paste(mut a: App, text: str) {
+    if a.aside.pad.put(text) { a.noted() }
+}
+
+/// Sends changed notes to be written, at most once a second.
+pub fn App.write_notes(mut a: App) {
+    if !a.aside.dirty || a.aside.path.is_empty() || a.now <= a.aside.written { return }
+    a.aside.dirty = false
+    a.aside.written = a.now
+    a.chore(.Private { path: a.aside.path.clone(), text: platelet.aside.write_notes(a.aside.book) })
+}

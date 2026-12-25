@@ -1,0 +1,153 @@
+/// How Platelet looks: where the tabs are, the shape of things, which buttons show, and the colours.
+/// A look is one line of `key=value` words, both in the settings file and when shared.
+namespace platelet.look
+
+@derive(Copy, Eq)
+pub enum Strip { Top, Left, Right }
+
+@derive(Copy, Eq)
+pub enum Shape { Round, Soft, Square }
+
+/// A switch on the look page.
+@derive(Copy, Eq)
+pub enum Part { Narrow, Tight, HomeButton, ThemeButton, EngineChip, Greeting, Coloured, PanelButton }
+
+pub struct Tile { pub name: str, pub url: str }
+
+pub struct Look {
+    pub strip: Strip = Strip.Top
+    /// Tabs at the side show only their letter.
+    pub narrow: bool = false
+    pub shape: Shape = Shape.Round
+    pub tight: bool = false
+    pub home_button: bool = true
+    pub theme_button: bool = true
+    pub engine_chip: bool = true
+    /// The sign and name on the start page.
+    pub greeting: bool = true
+    /// The bars take the main colour.
+    pub coloured: bool = false
+    /// The button for the side panel.
+    pub side_button: bool = true
+    /// "" for the desktop's colours, "own" for `seed`, or the name of a theme below.
+    pub theme: str = ""
+    pub seed: u32 = 0x7C5CFF
+}
+
+pub struct Theme { pub key: str, pub name: str, pub seed: u32, pub dark: u32, pub light: u32 }
+
+/// Key and name. Their colours are in `COLOURS`, in the same order.
+const NAMES: [str; 28] = [
+    "ocean", "Ocean", "forest", "Forest", "sunset", "Sunset", "grape", "Grape", "rose", "Rose", "graphite", "Graphite", "midnight", "Midnight"
+    "nord", "Nord", "dracula", "Dracula", "gruvbox", "Gruvbox", "solarized", "Solarized", "mocha", "Mocha", "coffee", "Coffee", "mint", "Mint"
+]
+
+/// Main colour, dark ground and light ground. A ground of 0 is made from the main colour, and 1 is
+/// true black, which saves power on some screens.
+const COLOURS: [u32; 42] = [
+    0x2F7DD1, 0, 0, 0x3E8E4F, 0, 0, 0xE8743B, 0, 0, 0x8B5CD6, 0, 0, 0xD6457F, 0, 0, 0x808080, 0, 0, 0x6C8CFF, 1, 0
+    0x88C0D0, 0x2E3440, 0xECEFF4, 0xBD93F9, 0x282A36, 0, 0xFABD2F, 0x282828, 0xFBF1C7, 0x268BD2, 0x002B36, 0xFDF6E3, 0xCBA6F7, 0x1E1E2E, 0xEFF1F5, 0xA9744F, 0x1F1713, 0xFBF3EA, 0x35B597, 0, 0
+]
+
+pub fn count() -> u64 { NAMES.len() / 2 }
+
+pub fn theme_at(i: u64) -> Theme {
+    Theme { key: NAMES[i * 2].clone(), name: NAMES[i * 2 + 1].clone(), seed: COLOURS[i * 3], dark: COLOURS[i * 3 + 1], light: COLOURS[i * 3 + 2] }
+}
+
+pub fn theme_named(key: str) -> Option<Theme> {
+    for i in 0..count() { if NAMES[i * 2] == key { return .Some(theme_at(i)) } }
+    .None
+}
+
+/// Ready-made skins: key, name, what it is like, and the words that make it.
+pub const SKINS: [str; 24] = [
+    "material", "Material", "Round and roomy", "strip=top shape=round tight=0 home=1 coloured=0"
+    "compact", "Compact", "More page, less browser", "strip=top shape=soft tight=1 home=0 coloured=0"
+    "sidebar", "Sidebar", "Tabs down the left", "strip=left narrow=0 shape=round tight=0 home=1 coloured=0"
+    "focus", "Focus", "A thin strip of letters", "strip=left narrow=1 shape=soft tight=1 home=0 coloured=0"
+    "classic", "Classic", "Square corners", "strip=top shape=square tight=1 home=1 coloured=0"
+    "bold", "Bold", "Bars in your main colour", "strip=top shape=round tight=0 home=1 coloured=1"
+]
+
+fn bit(on: bool) -> str { if on { "1" } else { "0" } }
+
+pub fn hex(rgb: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(6)
+    for i in 0..6u32 { out.push_byte(digits.byte(((rgb >> (20 - i * 4)) & 15).to_u64())) }
+    out.to_str() ?? ""
+}
+
+/// A colour as people write it: `#7c5cff`, `7C5CFF` or `#abc`.
+pub fn colour(text: str) -> Option<u32> {
+    let t = text.trim()
+    let from: u64 = if t.starts_with("#") { 1 } else { 0 }
+    let n = t.len() - from
+    if n != 6 && n != 3 { return .None }
+    let out: u32 = 0
+    for i in from..t.len() {
+        let c = t.byte(i)
+        let v: u32 = if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 } else { return .None }
+        out = if n == 3 { (out << 8) | (v << 4) | v } else { (out << 4) | v }
+    }
+    .Some(out)
+}
+
+pub fn Look.write(l: Look) -> str {
+    let strip = match l.strip { .Top => "top", .Left => "left", .Right => "right" }
+    let shape = match l.shape { .Round => "round", .Soft => "soft", .Square => "square" }
+    "strip=$strip narrow=${bit(l.narrow)} shape=$shape tight=${bit(l.tight)} home=${bit(l.home_button)} mode=${bit(l.theme_button)} engine=${bit(l.engine_chip)} greeting=${bit(l.greeting)} coloured=${bit(l.coloured)} theme=${if l.theme.is_empty() { "desktop" } else { l.theme }} seed=${hex(l.seed)} side=${bit(l.side_button)}"
+}
+
+/// Takes in the words it knows and leaves the rest as it was, so that looks from a newer Platelet
+/// and half-copied ones still do something sensible. Answers how many words it knew.
+pub fn Look.read(mut l: Look, text: str) -> u64 {
+    let known: u64 = 0
+    let words = text.trim().split(" ")
+    for w in words {
+        let cut = w.find("=") ?? continue
+        let value: str = w[cut + 1..w.len()].clone()
+        let on = value == "1"
+        known += 1
+        match w[0..cut] {
+            "strip" => l.strip = match value { "left" => .Left, "right" => .Right, _ => .Top }
+            "shape" => l.shape = match value { "soft" => .Soft, "square" => .Square, _ => .Round }
+            "narrow" => l.narrow = on
+            "tight" => l.tight = on
+            "home" => l.home_button = on
+            "mode" => l.theme_button = on
+            "engine" => l.engine_chip = on
+            "greeting" => l.greeting = on
+            "coloured" => l.coloured = on
+            "side" => l.side_button = on
+            "theme" => l.theme = if value == "own" || theme_named(value) is .Some(_) { value } else { "" }
+            "seed" => { if colour(value) is .Some(c) { l.seed = c } }
+            _ => known -= 1
+        }
+    }
+    known
+}
+
+pub fn Look.flip(mut l: Look, part: Part) {
+    match part {
+        .Narrow => l.narrow = !l.narrow
+        .Tight => l.tight = !l.tight
+        .HomeButton => l.home_button = !l.home_button
+        .ThemeButton => l.theme_button = !l.theme_button
+        .EngineChip => l.engine_chip = !l.engine_chip
+        .Greeting => l.greeting = !l.greeting
+        .Coloured => l.coloured = !l.coloured
+        .PanelButton => l.side_button = !l.side_button
+    }
+}
+
+/// How round corners are, from 0 for square to 1.
+pub fn Look.round(l: Look) -> f32 { match l.shape { .Round => 1.0, .Soft => 0.4, .Square => 0.0 } }
+
+/// Heights of the tab strip across the top and of the toolbar.
+pub fn Look.strip_h(l: Look) -> f32 { if l.strip != .Top { 0.0 } else if l.tight { 38.0 } else { 46.0 } }
+pub fn Look.bar_h(l: Look) -> f32 { if l.tight { 46.0 } else { 60.0 } }
+
+/// Width of the tabs at the side, 0 when they are across the top.
+pub fn Look.side_w(l: Look) -> f32 { if l.strip == .Top { 0.0 } else if l.narrow { 56.0 } else { 232.0 } }

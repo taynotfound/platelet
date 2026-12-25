@@ -1,0 +1,301 @@
+namespace platelet.state
+
+fn send(mut a: App, move msg: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    a.update(move msg, mut c)
+}
+
+test "visiting builds history and back returns" {
+    let a = App {}
+    a.visit("https://a.org/")
+    a.visit("https://b.org/")
+    assert a.tabs[0].back.len() == 2
+    send(mut a, .Back)
+    assert a.tabs[0].url == "https://a.org/"
+    assert a.tabs[0].forward.len() == 1
+    send(mut a, .Forward)
+    assert a.tabs[0].url == "https://b.org/"
+}
+
+test "switching tabs drops the page and starts a new load" {
+    let a = App {}
+    a.visit("https://a.org/")
+    a.accept_page(platelet.doc.parse("<title>A</title><p>hi <a href=/x>x</a>"), "https://a.org/", platelet.engine.Signals { text: 9000 })
+    assert a.tabs[0].title == "A"
+    let seq = a.seq
+    send(mut a, .NewTab)
+    assert a.page.blocks.len() == 0
+    assert a.seq > seq
+    send(mut a, .Pick { ix: 0 })
+    assert a.jobs.len() == 1
+    assert a.jobs[0].url == "https://a.org/"
+}
+
+test "links open and bad ones do nothing" {
+    let a = App {}
+    a.visit("https://a.org/d/")
+    a.accept_page(platelet.doc.parse("<a href=x>x</a><a href='javascript:0'>y</a>"), "https://a.org/d/", platelet.engine.Signals { text: 9000 })
+    send(mut a, .Follow { link: 2 })
+    assert a.tabs[0].url == "https://a.org/d/"
+    send(mut a, .Follow { link: 1 })
+    assert a.tabs[0].url == "https://a.org/d/x"
+}
+
+test "closing tabs keeps a valid active tab" {
+    let a = App {}
+    send(mut a, .NewTab)
+    send(mut a, .NewTab)
+    send(mut a, .CloseTab { ix: 0 })
+    assert a.active == 1
+    send(mut a, .CloseActive)
+    assert a.active == 0
+    assert a.tabs.len() == 1
+}
+
+fn sent(a: App, line: str) -> bool {
+    for l in a.out { if l == line { return true } }
+    false
+}
+
+test "a page that needs scripts moves to the full engine by itself" {
+    let a = App {}
+    a.visit("https://a.org/")
+    assert a.status is .Loading
+    a.accept_page(platelet.doc.parse("<div id=root></div>"), "https://a.org/app", platelet.engine.Signals { scripts: 1, mount: true })
+    assert a.status is .Web && a.tabs[0].full && a.tabs[0].live
+    assert sent(a, "load 1 https://a.org/app") && sent(a, "show 1")
+    // The site is known now, so it is not fetched twice again.
+    a.visit("https://a.org/other")
+    assert a.status is .Web
+    assert sent(a, "load 1 https://a.org/other")
+}
+
+test "a page the light engine cannot fetch moves too" {
+    let a = App {}
+    a.visit("https://old-tls.example/")
+    a.accept_failure("handshake")
+    assert a.status is .Web
+}
+
+test "without the full engine a failure is shown" {
+    let a = App { helper: .Missing }
+    a.visit("https://www.youtube.com/")
+    assert a.status is .Loading
+    a.accept_failure("no route")
+    assert a.status is .Failed { .. }
+}
+
+test "history crosses engines" {
+    let a = App {}
+    a.visit("https://a.org/")
+    a.accept_page(platelet.doc.parse("<p>x"), "https://a.org/", platelet.engine.Signals { text: 9000 })
+    assert a.status is .Ready
+    a.visit("https://github.com/")
+    assert a.status is .Web && a.tabs[0].back.len() == 2
+    a.step(false)
+    assert a.tabs[0].url == "https://a.org/" && a.status is .Loading
+}
+
+test "a choice for a site outlives the page and is saved" {
+    let a = App { config: "/x/settings" }
+    a.visit("https://github.com/")
+    let c = ui.Cmds.new<Msg>()
+    a.update(.SwitchEngine, mut c)
+    assert a.status is .Loading
+    let saved = ""
+    for ch in a.chores { if ch is .Save { text, .. } { saved = text.clone() } }
+    assert saved.contains("light github.com\n")
+    let b = App {}
+    b.restore_settings(saved)
+    b.visit("https://github.com/")
+    assert b.status is .Loading
+}
+
+test "a login is only sent to a page in the full engine" {
+    let a = App {}
+    a.vault.found.push(platelet.chores.Login { name: "x", user: "me", pass: "a b" })
+    a.vault.host = "github.com"
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Fill { ix: 0 }, mut c)
+    assert a.out.len() == 0
+    a.visit("https://github.com/")
+    a.update(.Fill { ix: 0 }, mut c)
+    assert sent(a, "fill 1 github.com\tme\ta b")
+}
+
+test "platelet pages open without either engine" {
+    let a = App {}
+    a.visit("platelet://settings")
+    assert a.status is .Own { page } && page == "settings"
+    assert a.jobs.len() == 0 && a.out.len() == 0
+    a.visit("platelet://nowhere")
+    assert a.status is .Failed { .. }
+    // Nor can a page in the full engine open one in a new tab.
+    a.accept_event(.Opened { id: 1, url: "platelet://vault" })
+    assert a.tabs.len() == 1
+}
+
+test "a Blood site runs, answers presses in order, and fails in plain sight" {
+    let a = App {}
+    a.visit("blood://a.org/x")
+    assert a.jobs.len() == 1 && a.jobs[0].url == "https://a.org/site.wasm"
+    a.accept_site([1], platelet.site.read("title A\nbutton b\tB\ngo https://b.org/\n"))
+    // Leaving needs a press.
+    assert a.status is .Site && a.tabs[0].title == "A" && a.tabs[0].url == "blood://a.org/x"
+    a.jobs = []
+    let c = ui.Cmds.new<Msg>()
+    a.update(.PressButton { id: "b" }, mut c)
+    a.update(.PressButton { id: "c" }, mut c)
+    assert a.jobs.len() == 1 && a.tabs[0].site.next.len() == 1
+    a.accept_site([1], platelet.site.read("title A\n"))
+    assert a.jobs.len() == 2 && a.tabs[0].site.next.len() == 0
+    a.visit("blood://gone.org/")
+    a.accept_failure("no")
+    assert a.status is .Failed { .. } && !a.tabs[0].full
+}
+
+test "an extension is only installed after a yes, and is remembered" {
+    let a = App {}
+    a.scripts = "/e"
+    a.addons.folder = "/x"
+    send(mut a, .AddonFind { slug: "a-b" })
+    assert a.chores.len() == 1
+    a.accept_done(.AddonFound { addon: platelet.chores.Addon { slug: "a-b", name: "A B", version: "1", url: "u", hash: "h", wants: ["storage"] } })
+    assert a.addons.offer is .Some(_) && a.addons.list.len() == 0 && a.chores.len() == 1
+    send(mut a, .AddonAllow)
+    assert a.chores.len() == 2
+    a.accept_done(.AddonReady { addon: platelet.chores.Addon { slug: "a-b", name: "A B", version: "1", url: "u", hash: "h", wants: [] } })
+    assert a.addons.list.len() == 1 && a.addons.list[0].on
+    // A starting engine is told about it before any page.
+    a.tell("load 1 https://a.org/")
+    let added: u64 = 0
+    for i in 0..a.out.len() { if a.out[i] == "ext-add a-b /x/a-b.xpi" { added = i } }
+    assert added > 0 && added < a.out.len() - 1
+    let b = App {}
+    b.restore_settings("addon a-b 0 A B\n")
+    assert b.addons.list.len() == 1 && b.addons.list[0].name == "A B" && !b.addons.list[0].on
+}
+
+test "opening the address bar selects all of it, and typing keeps it open" {
+    let a = App {}
+    a.omni.set("https://a.org/")
+    assert !a.editing
+    send(mut a, .FocusBar)
+    assert a.editing && ui.TextField.selected(a.omni) == "https://a.org/"
+    send(mut a, .Edit { change: ui.FieldChange { operation: ui.FieldOperation.Type, selection: ui.FieldSelection { anchor: 0, caret: 14 }, text: "b" } })
+    assert a.editing && a.omni.value == "b"
+    send(mut a, .Theme)
+    assert !a.editing
+}
+
+test "extensions can close, show and move tabs, but not close the browser" {
+    let a = App {}
+    a.accept_event(.AddonOpensBehind { url: "https://a.test/" })
+    a.accept_event(.AddonOpensBehind { url: "https://b.test/" })
+    a.accept_event(.AddonOpensBehind { url: "file:///etc/passwd" })
+    assert a.tabs.len() == 3 && a.active == 0
+    let first = a.tabs[0].id
+    let last = a.tabs[2].id
+    a.accept_event(.AddonMoves { id: first, to: -1 })
+    assert a.tabs[2].id == first && a.active == 2
+    a.accept_event(.AddonShows { id: last })
+    assert a.tabs[a.active].id == last
+    a.accept_event(.AddonCloses { id: 999 })
+    for id in [a.tabs[0].id, a.tabs[1].id, a.tabs[2].id] { a.accept_event(.AddonCloses { id }) }
+    assert a.tabs.len() == 1 && !a.tabs[0].url.contains("test")
+}
+
+test "only an installed extension gets its question shown" {
+    let a = App {}
+    a.addons.list.push(Addon { slug: "a-b", name: "A B" })
+    a.accept_event(.AddonAsks { slug: "other", wants: ["tabs"] })
+    assert a.addons.asks.is_empty()
+    a.accept_event(.AddonAsks { slug: "a-b", wants: ["tabs"] })
+    assert a.addons.asks.len() == 1 && a.addons.asks[0].name == "A B"
+    send(mut a, .AddonAnswer { yes: false })
+    assert a.addons.asks.is_empty()
+    send(mut a, .AddonAnswer { yes: true })
+}
+
+test "the parts of the calmer YouTube are remembered and told to the engine" {
+    let a = App {}
+    a.config = "x"
+    assert a.tube_line().contains("shorts") && !a.tube_line().contains("autoplay")
+    send(mut a, .TubePart { part: .Autoplay })
+    send(mut a, .TubePart { part: .Shorts })
+    assert a.tube_line().contains("autoplay") && !a.tube_line().contains("shorts")
+}
+
+test "looks, engines and tiles are kept in the settings" {
+    let a = App {}
+    a.config = "x"
+    send(mut a, .Strip { to: .Left })
+    send(mut a, .UseTheme { key: "nord" })
+    a.form.engine_url.set("https://cells.example/?q=%s")
+    send(mut a, .AddEngine)
+    send(mut a, .UseEngine { key: "cells" })
+    a.form.look_name.set("Mine")
+    send(mut a, .KeepLook)
+    a.form.tile_url.set("cells.example")
+    send(mut a, .AddTile)
+    send(mut a, .DropTile { ix: 0 })
+    let text = ""
+    for c in a.chores { if c is .Save { text: t, .. } { text = t.clone() } }
+    let b = App {}
+    b.restore_settings(text)
+    assert b.style.strip == .Left && b.style.theme == "nord"
+    assert b.search.main == "cells" && b.search.own.len() == 1
+    assert b.kept.len() == 1 && b.kept[0].name == "Mine"
+    assert b.tiles.len() == 4 && b.tiles[3].url == "https://cells.example"
+}
+
+test "tabs at the side make the page narrower and taller" {
+    let a = App {}
+    let w = a.page_w()
+    let h = a.page_h()
+    send(mut a, .Strip { to: .Right })
+    assert a.page_w() < w && a.page_h() > h
+}
+
+test "setup ends on the start page and stays done" {
+    let a = App { first: true }
+    a.visit("platelet://welcome")
+    for i in 1..platelet.state.STEPS + 1 { send(mut a, .Step { to: i }) }
+    assert !a.first && a.status is .Home
+}
+
+test "only a look is taken from the clipboard" {
+    let a = App {}
+    assert !a.take_look("hello there")
+    assert a.take_look("platelet-look strip=left shape=square tight=1 theme=mint")
+    assert a.style.shape == .Square
+}
+
+test "a menu and the typing outlive the clock" {
+    let a = platelet.state.App {}
+    let cmds: ui.Cmds<platelet.state.Msg> = ui.Cmds.new()
+    a.update(.TabMenu { ix: 0, x: 1.0, y: 1.0 }, mut cmds)
+    a.editing = true
+    a.update(.Tick, mut cmds)
+    assert a.tab_menu is .Some(_) && a.editing
+    a.update(.MenusAway, mut cmds)
+    assert a.tab_menu is .None
+}
+
+test "all pages behind the front are asked to sleep, and wake when picked" {
+    let a = platelet.state.App { now: 1000 }
+    a.helper = .On
+    a.tabs = []
+    for i in 1..6u64 { a.tabs.push(Tab { id: i, url: "https://a$i.example/", full: true, live: true, used: i, seen: 900, percent: if i == 4 { 40 } else { 100 } }) }
+    a.tabs[1].loud = true
+    a.active = 4
+    a.status = .Web
+    a.out = []
+    a.doze()
+    assert sent(a, "nap 1") && !sent(a, "nap 2") && sent(a, "nap 3") && !sent(a, "nap 4") && !sent(a, "nap 5")
+    assert a.tabs[0].live
+    a.accept_event(.Napped { id: 1, asleep: true })
+    assert !a.tabs[0].live && a.tabs[2].live
+    a.accept_event(.Napped { id: 5, asleep: true })
+    assert a.tabs[4].live && sent(a, "show 5")
+}

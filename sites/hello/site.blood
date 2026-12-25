@@ -1,0 +1,44 @@
+namespace hello.site
+
+fn site(mut p: page.Page) {
+    if p.path == "/about" { about(mut p); return }
+    let n = p.number("count")
+    if p.pressed("more") { n += 1 }
+    if p.pressed("less") { n -= 1 }
+    p.set("count", "$n")
+    if p.pressed("greet") || p.pressed("name") { p.set("name", p.typed("name")) }
+
+    p.title("Hello from Blood")
+    p.display("Hello from Blood")
+    p.text("This site is a Blood program. No HTML, no CSS, no JavaScript. Platelet runs it in a sealed box and draws it.")
+    p.card()
+    p.heading("Counter: $n")
+    p.button("less", "Less")
+    p.button("more", "More")
+    p.end()
+    p.card()
+    p.heading("Who are you?")
+    p.field("name", "Your name")
+    p.button("greet", "Say hello")
+    let name = p.get("name")
+    if !name.is_empty() { p.text("Hello, $name!") }
+    p.end()
+    p.link("/about", "How it works")
+    p.link("https://blood-lang.org/", "The Blood language")
+}
+
+fn about(mut p: page.Page) {
+    p.title("How it works")
+    p.display("How it works")
+    p.text("The whole site is one function. It runs again after every click and describes the page:")
+    p.code("let n = p.number(\"count\")\nif p.pressed(\"more\") { n += 1 }\np.set(\"count\", \"$$n\")\np.heading(\"Counter: $$n\")\np.button(\"more\", \"More\")")
+    p.rule()
+    p.link("/", "Back to the start")
+}
+
+@export("page_event")
+pub fn page_event(input: [u8], mut out: [u8]) -> i32 {
+    let p = page.open(input)
+    site(mut p)
+    p.close(mut out)
+}

@@ -1,0 +1,691 @@
+/// Commands. The palette, the letter keys, the reader's own keys and `platelet --do` all lead here,
+/// so that everything can be done from the keyboard and from a window manager's settings.
+namespace platelet.state
+
+/// Name, what it does, and its usual key.
+pub const COMMANDS: [str; 288] = [
+    "palette", "All commands", "ctrl+shift+p"
+    "open", "Open an address or search", ""
+    "open-here", "Change this address", ""
+    "tab-new", "New tab", "ctrl+t"
+    "tab-close", "Close tab", "ctrl+w"
+    "tab-undo", "Bring back closed tab", "ctrl+shift+t"
+    "tab-next", "Next tab", "ctrl+tab"
+    "tab-previous", "Previous tab", "ctrl+shift+tab"
+    "tabs", "Go to an open tab", ""
+    "move", "Move in from another browser", ""
+    "tab-pin", "Pin or unpin this tab", ""
+    "tab-mute", "Mute or unmute this tab", ""
+    "tab-twin", "Open this tab twice", ""
+    "tab-others", "Close the other tabs", ""
+    "private", "New private tab", "ctrl+shift+n"
+    "groups", "Tab groups", "ctrl+shift+e"
+    "split", "Show two pages side by side", ""
+    "unsplit", "Back to one page", ""
+    "window", "Open this page in a window of its own", ""
+    "keep", "Keep the little window as a tab", ""
+    "app", "Make this site an app in your menu, or app off", ""
+    "back", "Back", "alt+left"
+    "forward", "Forward", "alt+right"
+    "reload", "Reload", "ctrl+r"
+    "stop", "Stop loading", ""
+    "home", "Start page", ""
+    "hint", "Follow a link by its letters", ""
+    "hint-behind", "The same, in a tab behind this one", ""
+    "hint-copy", "Copy a link's address by its letters", ""
+    "copy-address", "Copy this page's address", ""
+    "find", "Find in page", "ctrl+f"
+    "find-next", "Next find", "ctrl+g"
+    "find-previous", "Previous find", "ctrl+shift+g"
+    "reader", "Reader view on or off", ""
+    "zap", "Hide something on this site", ""
+    "unzap", "Bring back what was hidden last", ""
+    "style", "Edit this site's own style", ""
+    "ads", "Allow or block ads on this site", ""
+    "engine", "Change the engine for this site", ""
+    "webgpu", "Open this site with WebGPU", ""
+    "zoom-in", "Larger", "ctrl++"
+    "zoom-out", "Smaller", "ctrl+-"
+    "zoom-reset", "Usual size", "ctrl+0"
+    "bookmark", "Bookmark this page", "ctrl+d"
+    "bookmarks", "Bookmarks", "ctrl+b"
+    "history", "History", "ctrl+h"
+    "downloads", "Downloads", "ctrl+j"
+    "print", "Print", "ctrl+p"
+    "pdf", "Save the page as PDF", ""
+    "inspect", "Inspect the page", "f12"
+    "fullscreen", "Whole screen", "f11"
+    "pip", "Video in a small window, or back", "alt+p"
+    "gestures", "Mouse gestures on or off", ""
+    "swipe", "Back and forward by touchpad swipe, on or off", ""
+    "autoscroll", "Scroll by middle click, on or off", ""
+    "insert", "Send all keys to the page, until Escape", ""
+    "letters", "Letter keys on or off", ""
+    "wm", "Window manager mode on or off", ""
+    "status", "Status line on or off", ""
+    "panel", "Extensions", ""
+    "settings", "Settings", ""
+    "side", "Side panel, open or close", "ctrl+shift+a"
+    "side-ask", "Ask the side panel about this page", ""
+    "side-ask-picked", "Ask the side panel about the picked text", ""
+    "side-notes", "Notes in the side panel", ""
+    "side-ai", "Choose the AI in the side panel", ""
+    "side-flip", "Move the side panel to the other side", ""
+    "side-wider", "Side panel wider", ""
+    "side-narrower", "Side panel narrower", ""
+    "shortcuts", "Shortcuts", ""
+    "dark", "Dark or light", ""
+    "source", "Show the page's source", "ctrl+u"
+    "scripts", "Allow or stop scripts on this site", ""
+    "hush", "Silence this site, or let it be heard", ""
+    "search-add", "Add this site's search to Platelet", ""
+    "translate", "Translate this page with Google", ""
+    "far", "Tabs open on my other computers", ""
+    "trade", "Bring my computers in step now", ""
+    "profile", "Open another profile", ""
+    "export", "Write settings and bookmarks to a file", ""
+    "take", "Take settings and bookmarks from that file", ""
+    "signal", "Tell sites not to sell my data, on or off", ""
+    "filters", "Update filter lists", ""
+    "size", "Size of Platelet itself, in percent, such as size 125", ""
+    "dns", "Encrypted DNS: cloudflare, google, off or an address", ""
+    "spell", "Mark misspelled words, on or off", ""
+    "sweep", "Forget sites when Platelet closes, on or off", ""
+    "site", "What this site may do, and what was blocked", "ctrl+shift+i"
+    "forget-site", "Forget this site: sign-in, stored data, permissions and history", ""
+    "guard", "How much sites learn: balanced, strict or off", ""
+    "bad-sites", "Check pages against a list of sites that steal passwords, on or off", ""
+    "permissions", "What sites may do", ""
+    "keep-site", "Keep this site when the others are forgotten", ""
+    "push", "Messages from closed sites: off, ntfy or an address", ""
+    "vpn", "The extension that handles my connection: off, open, or skip to go on without it", ""
+    "quit", "Quit Platelet", ""
+]
+
+/// The letter keys, for pages where nothing is being written.
+pub const LETTERS: [str; 84] = [
+    ":", "palette", "o", "open", "O", "open-here", "t", "tab-new", "x", "tab-close", "X", "tab-undo"
+    "J", "tab-next", "K", "tab-previous", "b", "tabs", "m", "tab-mute", "gt", "groups", "s", "split"
+    "S", "unsplit", "W", "window", "H", "back", "L", "forward", "r", "reload", "gh", "home"
+    "f", "hint", "F", "hint-behind", "yf", "hint-copy", "yy", "copy-address", "/", "find", "n", "find-next"
+    "N", "find-previous", "R", "reader", "zi", "zoom-in", "zo", "zoom-out", "zz", "zoom-reset", "B", "bookmark"
+    "gb", "bookmarks", "gH", "history", "gd", "downloads", "i", "insert", "gs", "settings", "?", "shortcuts"
+    "j", "scroll 1", "k", "scroll -1", "d", "page 0.5", "u", "page -0.5", "gg", "top", "G", "bottom"
+]
+
+/// Every command and what it does, one on each line.
+pub fn names() -> str {
+    let out = ""
+    for i in 0..COMMANDS.len() / 3 { out.push("${COMMANDS[i * 3]}\t${COMMANDS[i * 3 + 1]}\n") }
+    out
+}
+
+/// What the palette is open for.
+@derive(Copy, Eq)
+pub enum DeckKind { All, Open, Tabs, Split, Links }
+
+/// A row of the palette. `act` is a command.
+pub struct Item { pub label: str, pub note: str, pub act: str }
+
+pub struct Deck {
+    pub open: bool = false
+    pub kind: DeckKind = DeckKind.All
+    pub field: ui.TextField = ui.TextField {}
+    pub at: u64 = 0
+    pub items: Vec<Item> = []
+    /// What a list of links was opened with, all of it.
+    pub links: Vec<Item> = []
+}
+
+/// A key of the reader's own: a chord such as `ctrl+shift+y`, or letters such as `gx`.
+pub struct Bind { pub keys: str, pub act: str }
+
+/// The height of the line at the bottom in window manager mode.
+pub const STATUS: f32 = 24.0
+
+pub fn deck_id() -> ui.Id { ui.key("all").child("deck").child("card").child("box").child("deck") }
+
+/// Reads the reader's keys: one on each line, then the command. `#` starts a remark.
+pub fn read_binds(text: str) -> Vec<Bind> {
+    let out: Vec<Bind> = []
+    for l in text.split("\n") {
+        let line = l.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let gap = line.find(" ") ?? continue
+        let keys: str = line[0..gap].clone()
+        out.push(Bind { keys: if keys.len() > 1 && keys.contains("+") { std.text.ascii_lower_str(keys) } else { keys }, act: line[gap + 1..line.len()].trim().clone() })
+    }
+    out
+}
+
+/// The key a chord such as `ctrl+shift+y` or `f6` names. None for letters without a modifier.
+pub fn chord(keys: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let m = ui.Mods {}
+    let last = ""
+    // The plus key itself leaves two empty parts at the end.
+    for p in keys.split("+") { match p { "ctrl" => m.cmd = true, "shift" => m.shift = true, "alt" => m.opt = true, "" => last = "+", _ => last = p.clone() } }
+    let k: ui.KeyIn = match last {
+        "tab" => .Tab, "enter" => .Enter, "space" => .Space, "left" => .Left, "right" => .Right, "up" => .Up, "down" => .Down
+        "home" => .Home, "end" => .End, "pageup" => .PageUp, "pagedown" => .PageDown, "insert" => .Insert, "delete" => .Delete
+        _ => {
+            if last.starts_with("f") && last.len() > 1 { let n = std.num.parse_u64(last[1..last.len()]) ?? return .None; return .Some((ui.KeyIn.F { n: n.to_u8() }, m)) }
+            if last.is_empty() || !(m.cmd || m.opt) { return .None }
+            .Char { ch: std.text.decode_char(last, 0).c }
+        }
+    }
+    .Some((k, m))
+}
+
+/// Whether a key pressed is the one `keys` names. A held shift may turn a letter into its capital.
+pub fn same_chord(keys: str, k: ui.KeyIn, m: ui.Mods) -> bool {
+    let (want, held) = chord(keys) ?? return false
+    if want is .Char { ch } && k is .Char { ch: c } { return (c == ch || (m.shift && c + 32 == ch)) && m.cmd == held.cmd && m.opt == held.opt && m.shift == held.shift }
+    k == want && m.cmd == held.cmd && m.opt == held.opt && m.shift == held.shift
+}
+
+/// Window manager mode shows the page and nothing else.
+pub fn App.slim(a: App) -> bool { a.wm }
+/// An app at its own site needs no bar. Anywhere else the address has to be seen.
+pub fn App.at_app(a: App) -> bool {
+    if !a.little || a.app.is_empty() || !(a.status is .Web) { return false }
+    let url = a.tabs[a.active].url.clone()
+    url.starts_with("https://") && platelet.url.host(url) == a.app
+}
+pub fn App.bar_h(a: App) -> f32 { if a.wm || a.at_app() { 0.0 } else { a.style.bar_h() } }
+pub fn App.foot_h(a: App) -> f32 { if a.wm && a.status_line && !a.bare() { STATUS } else { 0.0 } }
+
+fn App.open_deck(mut a: App, kind: DeckKind, text: str, mut cmds: ui.Cmds<Msg>) {
+    a.deck = Deck { open: true, kind }
+    a.deck.field.set(text)
+    if !text.is_empty() { a.deck.field.select_all() }
+    a.fill_deck()
+    cmds.focus(deck_id())
+}
+
+fn App.close_deck(mut a: App) { a.deck = Deck {} }
+
+/// Finds what fits the words typed: commands, open tabs, then places been to.
+fn App.fill_deck(mut a: App) {
+    let typed = a.deck.field.value.trim().clone()
+    let want = platelet.keep.words(typed)
+    let kind = a.deck.kind
+    let out: Vec<Item> = []
+    if kind == .Links {
+        for x in a.deck.links { if platelet.keep.fits(want, x.note, x.label) { out.push(Item { label: x.label.clone(), note: x.note.clone(), act: x.act.clone() }) } }
+        a.deck.items = move out
+        a.deck.at = 0
+        return
+    }
+    if kind == .Open && !typed.is_empty() {
+        let goes = platelet.url.address(typed) is .Some(_)
+        out.push(Item { label: typed.clone(), note: if goes { "Open" } else { "Search with ${a.search.current().name}" }, act: "open $typed" })
+    }
+    if kind == .All {
+        for i in 0..COMMANDS.len() / 3 {
+            if platelet.keep.fits(want, COMMANDS[i * 3], COMMANDS[i * 3 + 1]) { out.push(Item { label: COMMANDS[i * 3 + 1].clone(), note: a.keys_of(COMMANDS[i * 3], COMMANDS[i * 3 + 2]), act: COMMANDS[i * 3].clone() }) }
+        }
+    }
+    if kind != .All || !want.is_empty() {
+        for i in 0..a.tabs.len() {
+            let t = a.tabs[i]
+            if i == a.active || out.len() > 60 { continue }
+            if kind == .Split && (t.alone || !(t.url.starts_with("https://") || t.url.starts_with("http://"))) { continue }
+            if (kind == .Open && want.is_empty()) || !platelet.keep.fits(want, platelet.keep.bare(t.url), t.title) { continue }
+            out.push(Item { label: if t.title.is_empty() { platelet.keep.bare(t.url) } else { t.title.clone() }, note: "Tab", act: if kind == .Split { "split-with ${t.id}" } else { "tab-id ${t.id}" } })
+        }
+    }
+    if (kind == .Open || (kind == .All && !want.is_empty())) && !a.tabs[a.active].alone {
+        for h in platelet.keep.hints(typed, a.past.marks, a.past.visits, 8) { out.push(Item { label: if h.title.is_empty() { platelet.keep.bare(h.url) } else { h.title.clone() }, note: platelet.keep.bare(h.url), act: "open ${h.url}" }) }
+        for w in a.guesses { if kind == .Open && w != typed { out.push(Item { label: w.clone(), note: "Search", act: "search $w" }) } }
+    }
+    if kind == .All && !typed.is_empty() { out.push(Item { label: typed.clone(), note: "Open or search", act: "open $typed" }) }
+    a.deck.items = move out
+    a.deck.at = 0
+}
+
+/// The keys that lead to a command: the reader's own, the usual one, and the letters when they are on.
+pub fn App.keys_of(a: App, name: str, usual: str) -> str {
+    for b in a.binds { if b.act == name { return b.keys.clone() } }
+    let out = usual.clone()
+    if a.letters { for i in 0..LETTERS.len() / 2 { if LETTERS[i * 2 + 1] == name { if !out.is_empty() { out.push("  ") }; out.push(LETTERS[i * 2]) } } }
+    out
+}
+
+/// A letter pressed where nothing is being written. Some commands take two.
+fn App.press(mut a: App, key: str, mut cmds: ui.Cmds<Msg>) {
+    let c = if key.is_empty() { " ".clone() } else { key.clone() }
+    a.chord.push(c)
+    let act = ""
+    let more = false
+    for i in 0..LETTERS.len() / 2 { if LETTERS[i * 2] == a.chord { act = LETTERS[i * 2 + 1].clone() } else if LETTERS[i * 2].starts_with(a.chord) { more = true } }
+    for b in a.binds { if b.keys == a.chord { act = b.act.clone(); more = false } else if b.keys.starts_with(a.chord) && !b.keys.contains("+") && !b.keys.starts_with("mouse:") { more = true } }
+    if !act.is_empty() { a.chord = ""; a.obey(act, mut cmds); return }
+    if more { return }
+    let lone = a.chord == c
+    a.chord = ""
+    // Letters that mean nothing here may mean something to the site.
+    if lone && a.status is .Web { a.tell("raw ${a.tabs[a.active].id} $c") }
+}
+
+fn App.scroll_page(mut a: App, dy: f32) {
+    if !(a.status is .Web) { let _ = a.list.scroll_by(dy); return }
+    let k = std.num.max<f32>(a.scale, 1.0)
+    a.tell("wheel ${a.tabs[a.active].id} ${(a.page_w() * k * 0.5).to_u32()} ${(a.page_h() * k * 0.5).to_u32()} 0 ${(dy * 20.0).to_i32()} 0")
+}
+
+fn App.set_insert(mut a: App, on: bool) {
+    a.insert = on
+    a.chord = ""
+    if a.helper is .On { a.out.push("vim ${bit(a.letters && !on)}") }
+}
+
+/// Takes keys and the mouse for itself while a link is chosen by letters or something is picked to
+/// be hidden. True when the page is not to have them.
+fn App.catches(mut a: App, verb: str, rest: str) -> bool {
+    let id = a.tabs[a.active].id
+    let away = verb == "key" && rest.starts_with("65307 ")
+    if a.zapping {
+        if verb == "move" { a.tell("zap-over $id $rest"); return true }
+        if away || verb == "down" { if !away { a.tell("zap $id $rest") }; a.tell("zap-off $id"); a.zapping = false; a.zapped = !away; return true }
+    }
+    if a.zapped && verb == "up" { a.zapped = false; return true }
+    if !a.hinting.is_empty() {
+        if verb == "text" && !a.hint_wait.is_empty() { return true }
+        if verb == "text" { a.tell("hint $id ${std.text.ascii_lower_str(rest)} ${a.hinting}"); return true }
+        if away || verb == "down" || verb == "wheel" { a.tell("hint $id off"); a.hinting = ""; return away }
+        return verb == "key"
+    }
+    if away && a.insert { a.set_insert(false); return true }
+    if away && !a.chord.is_empty() { a.chord = ""; return true }
+    false
+}
+
+/// The page in front if it runs in the full engine, where most of these work.
+fn App.in_full(mut a: App) -> bool {
+    if a.status is .Web && !a.tabs[a.active].media { return true }
+    a.toast = if a.status is .Web { "The engine for calls cannot do that." } else { "This works on pages in the full engine." }
+    false
+}
+
+/// Does a command.
+fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
+    let line = text.trim().clone()
+    let gap = line.find(" ") ?? line.len()
+    let name: str = line[0..gap].clone()
+    let rest: str = if gap < line.len() { line[gap + 1..line.len()].trim().clone() } else { "" }
+    let t = a.active
+    let id = a.tabs[t].id
+    let url = a.tabs[t].url.clone()
+    if a.deck.open { a.close_deck() }
+    let msg: Msg = match name {
+        "" => return
+        "palette" => { a.open_deck(.All, rest, mut cmds); return }
+        "open" => { if rest.is_empty() { a.open_deck(.Open, "", mut cmds); return }; .Open { url: a.search.lead(rest) } }
+        "search" => .Open { url: a.search.current().find(rest) }
+        "open-here" => { a.open_deck(.Open, if url == platelet.url.HOME { "" } else { url }, mut cmds); return }
+        "open-behind" => { a.open_from(id, rest, false); return }
+        "open-tab" => { a.open_first(a.search.lead(rest), true); return }
+        "tab-new" => .NewTab
+        "tab-close" => .CloseActive
+        "tab-undo" => .Undo
+        "tab-next" => .NextTab
+        "tab-previous" => .PreviousTab
+        "tab" => .PickNumber { n: std.num.parse_u64(rest) ?? return }
+        "tab-id" => .PickId { id: std.num.parse_u64(rest) ?? return }
+        "tabs" => { a.open_deck(.Tabs, "", mut cmds); return }
+        "tab-pin" => .Pin { ix: t }
+        "tab-mute" => .Mute { ix: t }
+        "tab-twin" => .Twin { ix: t }
+        "tab-others" => .CloseOthers { ix: t }
+        "private" => .NewPrivate
+        "groups" => .Groups { mover: 0 }
+        "side" => { a.aside_command("side"); return }
+        "side-ask" => { a.aside_command("side-ask"); return }
+        "side-ask-picked" => { a.aside_command("side-ask-picked"); return }
+        "side-notes" => { a.aside_command("side-notes"); return }
+        "side-ai" => { a.aside_command("side-ai"); return }
+        "side-flip" => { a.aside_command("side-flip"); return }
+        "side-wider" => { a.aside_command("side-wider"); return }
+        "side-narrower" => { a.aside_command("side-narrower"); return }
+        "split" => { if a.pair_of(id) is .Some(_) { a.unsplit() } else { a.open_deck(.Split, "", mut cmds) }; return }
+        "split-with" => { a.split_with(std.num.parse_u64(rest) ?? return); return }
+        "unsplit" => { a.unsplit(); return }
+        "window" => { if platelet.keep.on_web(url) && !a.tabs[t].alone { a.chore(.Window { program: a.self_path.clone(), url: move url }) } else { a.toast = "Only pages of the web open in a window of their own." }; return }
+        "app" => {
+            if !platelet.keep.on_web(url) || a.tabs[t].alone { a.toast = "Only pages of the web can be apps."; return }
+            let host = platelet.url.host(url)
+            let off = rest == "off"
+            if !off { a.tell("save-icon $id ${a.data_home}/icons/${platelet.chores.app_file(host)}.png") }
+            let seen = false
+            for f in a.faces { if f.host == host { seen = true } }
+            a.chore(.AppEntry { icon: seen, program: a.self_path.clone(), profile: a.profile.clone(), data: a.data_home.clone(), title: a.tabs[t].title.clone(), url: move url, off })
+            return
+        }
+        "keep" => { if a.little { .KeepLittle } else { return } }
+        "back" => .Back
+        "forward" => .Forward
+        "reload" => .Reload
+        "stop" => .Stop
+        "home" => .Home
+        "top" => { if a.status is .Web { a.tell("key $id 65360 0"); return }; .Top }
+        "bottom" => { if a.status is .Web { a.tell("key $id 65367 0"); return }; .Bottom }
+        "scroll" => { a.scroll_page(if rest.starts_with("-") { -64.0 } else { 64.0 }); return }
+        "page" => { a.scroll_page(a.page_h() * if rest.starts_with("-") { -0.5 } else { 0.5 } * if rest.ends_with("1") { 1.8 } else { 1.0 }); return }
+        "hint" => { a.start_hints("go", mut cmds); return }
+        "hint-behind" => { a.start_hints("behind", mut cmds); return }
+        "hint-copy" => { a.start_hints("copy", mut cmds); return }
+        "copy-address" => { a.toast = "Address copied."; .CopyText { text: move url } }
+        "copy" => { a.toast = "Address copied."; .CopyText { text: move rest } }
+        "find" => { if !rest.is_empty() { a.find.field.set(rest) }; .FindOpen }
+        "find-next" => .FindNext
+        "find-previous" => .FindPrevious
+        "reader" => { a.toggle_reader(); return }
+        "zap" => { if a.in_full() { a.zapping = true; a.toast = "Click what should go. Escape leaves everything as it is." }; return }
+        "unzap" => { if a.in_full() { a.tell("unzap $id") }; return }
+        "style" => { a.edit_style(); return }
+        "ads" => { a.toggle_ads(); return }
+        "engine" => .SwitchEngine
+        "webgpu" => .ToGraphics
+        "zoom-in" => .Zoom { by: 0.1 }
+        "zoom-out" => .Zoom { by: -0.1 }
+        "zoom-reset" => .Zoom { by: 0.0 }
+        "bookmark" => .Mark
+        "move" => .Import
+        "bookmarks" | "history" | "downloads" | "settings" | "shortcuts" => .Open { url: "platelet://$name" }
+        "print" => .Print
+        "pdf" => { if a.in_full() { a.tell("pdf $id") }; return }
+        "inspect" => .Inspect
+        "fullscreen" => .FullWindow
+        "pip" => { a.toggle_pip(); return }
+        "pip-close" => { if a.pip != 0 { a.tell("pip-close ${a.pip}") }; return }
+        "insert" => { a.set_insert(true); return }
+        "gestures" => { a.gestures = !a.gestures; a.trail = Trail {}; a.save(); return }
+        "swipe" => { a.swipe_on = !a.swipe_on; a.swipe = Swipe {}; a.save(); return }
+        "autoscroll" => { a.autoscroll = !a.autoscroll; a.auto = Auto {}; a.save(); return }
+        "letters" => { a.letters = !a.letters; a.set_insert(false); a.save(); return }
+        "wm" => { a.wm = !a.wm; a.letters = a.wm; a.set_insert(false); a.panel = false; a.restyle(); return }
+        "status" => { a.status_line = !a.status_line; a.restyle(); return }
+        "panel" => { if a.wm { .Open { url: "platelet://settings" } } else { .Panel } }
+        "dark" => .Theme
+        "site" => { a.site_card(); return }
+        "forget-site" => { a.forget_here(); return }
+        "guard" => { a.set_guard(rest); return }
+        "bad-sites" => { a.set_bad(); return }
+        "go-on" => { a.go_on(); return }
+        "https" => { a.set_first(); return }
+        "traits" => { a.flip_guard("traits", true); return }
+        "cross" => { a.flip_guard("cross", false); return }
+        "plain" => { a.flip_guard("http", false); return }
+        "permissions" => .Open { url: "platelet://permissions" }
+        "sweep" => { a.sweep_on = !a.sweep_on; a.save(); return }
+        "keep-site" => { a.flip_keep(); return }
+        "spell" => { a.spell_on = !a.spell_on; a.save(); if a.helper is .On { a.out.push(if a.spell_on { "spell on" } else { "spell off" }) }; return }
+        "finish" => { a.finish_on = !a.finish_on; a.save(); return }
+        "suggest" => { a.suggest_on = !a.suggest_on; a.save(); return }
+        "act" => { a.act = !a.act; a.save(); return }
+        "source" => { a.show_source(); return }
+        "scripts" => { a.flip_site("scripts"); return }
+        "hush" => { a.flip_site("sound"); return }
+        "search-add" => { if a.in_full() { a.tell("own-search $id") }; return }
+        "translate" => { if platelet.keep.on_web(url) && !a.tabs[t].alone { .Open { url: "https://translate.google.com/translate?sl=auto&tl=${a.tongue}&u=${platelet.url.encode(url)}" } } else { a.toast = "Only pages of the web can be translated, and no private ones."; return } }
+        "far" => { if a.far.is_empty() { a.toast = "No tabs from other computers. They come once your computers are in step."; return }; a.open_deck(.Links, "", mut cmds); for f in a.far { a.deck.links.push(Item { label: if f.title.is_empty() { platelet.keep.bare(f.url) } else { f.title.clone() }, note: f.place.clone(), act: "open-tab ${f.url}" }) }; a.fill_deck(); return }
+        "trade" => { if a.shared.is_empty() { a.visit("platelet://sync") } else { a.shared_at = 0; a.trade(); a.toast = "Bringing your computers in step." }; return }
+        "profile" => { if rest.is_empty() { a.open_deck(.Links, "", mut cmds); for p in a.profiles { if p != a.profile { a.deck.links.push(Item { label: p.clone(), note: "Profile", act: "profile $p" }) } }; a.deck.links.push(Item { label: "New profile, in the settings", note: "", act: "settings" }); a.fill_deck() } else { a.open_profile(rest) }; return }
+        "export" => { a.chore(.Pack { to: a.bundle_path(), config: platelet.url.folder(a.config), data: a.past.folder.clone() }); return }
+        "take" => { a.chore(.Unpack { from: a.bundle_path() }); return }
+        "signal" => { a.signal_on = !a.signal_on; let l = "signal ${bit(a.signal_on)}"; if a.helper is .On { a.out.push(l.clone()) }; if a.media is .On { a.media_out.push(l) }; a.save(); return }
+        "filters" => { a.update_lists(); a.toast = "Fetching filter lists."; return }
+        "keep-login" => { a.keep_login(rest); return }
+        "size" => { a.size = good_size(rest); a.save(); return }
+        "backdrop" => { a.set_backdrop(rest); return }
+        "proxy" => { a.set_proxy(rest); return }
+        "dns" => { a.set_dns(rest); return }
+        "push" => { if rest.is_empty() { a.update(.Open { url: "platelet://settings" }, mut cmds) } else { a.set_push(rest) }; return }
+        "vpn" => { a.steer_do(rest); return }
+        "sync" => { a.set_shared(rest); return }
+        "list-add" => { a.add_list(rest); return }
+        "list-drop" => { let ix = std.num.parse_u64(rest) ?? return; if ix < a.lists.len() { let _ = a.lists.remove(ix) ?? return; a.save(); a.update_lists() }; return }
+        "quit" => { cmds.quit(); return }
+        _ => { a.toast = "Platelet has no command called $name."; return }
+    }
+    a.update(move msg, mut cmds)
+}
+
+fn App.start_hints(mut a: App, how: str, mut cmds: ui.Cmds<Msg>) {
+    if a.status is .Web && !a.tabs[a.active].media { a.hinting = how.clone(); a.tell("hint ${a.tabs[a.active].id} show"); return }
+    if !(a.status is .Ready) { let _ = a.in_full(); return }
+    // The light engine lists its links instead, to be found by their words.
+    a.open_deck(.Links, "", mut cmds)
+    let base = a.tabs[a.active].url.clone()
+    for g in a.page_links() {
+        let to = platelet.url.resolve(base, g.1) ?? continue
+        a.deck.links.push(Item { label: g.0.clone(), note: platelet.keep.bare(to), act: if how == "behind" { "open-behind $to" } else if how == "copy" { "copy $to" } else { "open $to" } })
+    }
+    a.fill_deck()
+}
+
+/// The links on the page of the light engine, with their words.
+fn App.page_links(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let last: u32 = 0
+    for g in a.layout.segs {
+        if g.link == 0 || out.len() >= 300 { continue }
+        let word: str = a.page.text[g.a..g.b].clone()
+        if g.link == last && out.len() > 0 { let n = out.len() - 1; out[n].0.push(word); continue }
+        last = g.link
+        if g.link.to_u64() <= a.page.links.len() { out.push((move word, a.page.links[g.link.to_u64() - 1].clone())) }
+    }
+    out
+}
+
+/// What came of a letter typed on the labels.
+fn App.hinted(mut a: App, what: str) {
+    if what == "more" { return }
+    a.hinting = ""
+    let gap = what.find(" ") ?? what.len()
+    let to: str = if gap < what.len() { what[gap + 1..what.len()].clone() } else { "" }
+    let id = a.tabs[a.active].id
+    match what[0..gap] {
+        "behind" => a.open_from(id, to, false)
+        "front" => a.open_from(id, to, true)
+        "copy" => { a.copy = .Some(to); a.toast = "Address copied." }
+        _ => {}
+    }
+}
+
+// Two pages side by side
+
+/// The tab shown beside tab `id`.
+pub fn App.pair_of(a: App, id: u64) -> Option<u64> {
+    if a.left_id == 0 || a.right_id == 0 { return .None }
+    if id == a.left_id { a.tab_at(a.right_id) } else if id == a.right_id { a.tab_at(a.left_id) } else { .None }
+}
+
+fn App.split_with(mut a: App, other: u64) {
+    let ix = a.tab_at(other) ?? return
+    let t = a.active
+    if ix == t { return }
+    if a.helper is .Missing || !platelet.keep.on_web(a.tabs[t].url) || platelet.url.blood(a.tabs[t].url) { a.toast = "Only pages of the web can stand side by side."; return }
+    if a.tabs[t].media || a.tabs[ix].media { a.toast = "Pages in the engine for calls cannot be shown beside others."; return }
+    a.left_id = a.tabs[t].id
+    a.right_id = other
+    a.reading = false
+    a.drop_page()
+    a.go_full()
+}
+
+fn App.unsplit(mut a: App) {
+    a.left_id = 0
+    a.right_id = 0
+    if a.status is .Web { a.go_full() }
+}
+
+/// The line that puts the active tab on screen, with the other one of its pair.
+fn App.show_line(mut a: App) -> str {
+    let id = a.tabs[a.active].id
+    let o = a.pair_of(id) ?? return "show $id"
+    if a.tabs[a.active].media || a.tabs[o].media || o == a.active { return "show $id" }
+    let other = a.tabs[o].id
+    a.tabs[o].full = true
+    a.tabs[o].seen = a.now
+    if !a.tabs[o].live { a.tabs[o].live = true; a.tabs[o].percent = 5; a.tell("${a.load_verb(o)} $other ${a.tabs[o].url}") }
+    "show $id $other ${bit(other == a.left_id)}"
+}
+
+/// The reader clicked into the other page.
+fn App.step_over(mut a: App, id: u64) {
+    let ix = a.tab_at(id) ?? return
+    if ix == a.active { return }
+    a.active = ix
+    a.group = if a.tabs[ix].pinned { a.group } else { a.tabs[ix].group }
+    a.menu = .None
+    a.show_address()
+    a.use_zoom()
+}
+
+// The reader's view
+
+fn App.toggle_reader(mut a: App) {
+    if a.reading { a.reading = false; a.reopen(); return }
+    if a.status is .Ready { a.toast = "The light engine shows it this way already."; return }
+    if a.in_full() { a.tell("article ${a.tabs[a.active].id}") }
+}
+
+/// Shows the text a page was boiled down to. The page itself may sleep meanwhile.
+fn App.read_article(mut a: App, id: u64, html: str) {
+    if id != a.tabs[a.active].id || !(a.status is .Web) { return }
+    if html.is_empty() { a.toast = "There is no article on this page."; return }
+    let url = a.tabs[a.active].url.clone()
+    a.drop_page()
+    a.hide()
+    a.reading = true
+    a.page = platelet.doc.parse(html)
+    a.take_page(url)
+}
+
+// Each site's own settings
+
+fn App.zoom_for(a: App, host: str) -> f32 { for z in a.zooms { if z.0 == host { return z.1 } }; 1.0 }
+
+fn App.use_zoom(mut a: App) {
+    let k = a.zoom_for(platelet.url.host(a.tabs[a.active].url))
+    if k == a.zoom { return }
+    a.zoom = k
+    a.push_size()
+}
+
+fn App.set_zoom(mut a: App, k: f32) {
+    a.zoom = k
+    let host = platelet.url.host(a.tabs[a.active].url)
+    let rest: Vec<(str, f32)> = []
+    for z in a.zooms { if z.0 != host { rest.push((z.0.clone(), z.1)) } }
+    if k != 1.0 && !host.is_empty() && !a.tabs[a.active].alone { rest.push((move host, k)) }
+    a.zooms = move rest
+    a.push_size()
+    a.save()
+}
+
+pub fn App.ads_here(a: App) -> bool { let host = platelet.url.host(a.tabs[a.active].url); for h in a.free { if h == host { return true } }; false }
+
+fn App.free_line(a: App) -> str { let l = "free"; for h in a.free { l.push(" "); l.push(h) }; l }
+
+fn App.toggle_ads(mut a: App) {
+    if !a.in_full() { return }
+    let host = platelet.url.host(a.tabs[a.active].url)
+    let had = a.ads_here()
+    let rest: Vec<str> = []
+    for h in a.free { if h != host { rest.push(h.clone()) } }
+    if !had { rest.push(host.clone()) }
+    a.off_record("ads $host", had)
+    a.free = move rest
+    a.toast = if had { "Ads are blocked on $host again." } else { "$host may show ads." }
+    a.out.push(a.free_line())
+    a.tell("reload ${a.tabs[a.active].id}")
+    a.save()
+}
+
+fn App.edit_style(mut a: App) {
+    let host = platelet.url.host(a.tabs[a.active].url)
+    if host.is_empty() || a.past.folder.is_empty() { a.toast = "There is no site here to style."; return }
+    a.chore(.Style { path: "${a.past.folder}/sites/$host.css" })
+    a.toast = "The page takes the new style on when it is reloaded."
+}
+
+/// Whether tab `ix` may send notifications, so it has to stay awake to hear anything.
+fn App.listens(a: App, ix: u64) -> bool {
+    let host = platelet.url.host(a.tabs[ix].url)
+    for x in a.allowed { if x.on && x.kind == "notifications" && x.host == host { return true } }
+    false
+}
+
+// Words the search engine suggests
+
+fn App.guess(mut a: App, typed: str) {
+    let text = typed.trim().clone()
+    if !a.suggest_on || a.guessing || a.tabs[a.active].alone || text.len() < 2 || text.contains("://") || text.starts_with("@") || platelet.url.address(text) is .Some(_) { return }
+    let url = a.search.suggest_url(text) ?? return
+    a.guessing = true
+    a.chore(.Guess { url, typed: move text })
+}
+
+/// Puts what is missing of an address behind the caret, picked, so that the next letter replaces it.
+/// Only after a letter was added: taking one away must not bring it back.
+fn App.complete(a: App, mut f: ui.TextField, before: str) {
+    if !a.finish_on || a.tabs[a.active].alone || f.value.len() <= before.len() || !f.value.starts_with(before) { return }
+    let rest = platelet.keep.finish(f.value, a.past.marks, a.past.visits)
+    if rest.is_empty() { return }
+    let own = f.value.len()
+    f.set("${f.value}$rest")
+    f.select(f.value.len(), own)
+}
+
+/// What stands in a field without the picked end, which may be a guess of ours.
+fn typed_in(f: ui.TextField) -> str {
+    let picked = ui.TextField.selected(f)
+    if picked.len() < f.value.len() && f.value.ends_with(picked) { f.value[0..f.value.len() - picked.len()].clone() } else { f.value.clone() }
+}
+
+/// The same when a letter is about to replace it.
+fn kept_in(f: ui.TextField) -> str {
+    if ui.TextField.selected(f).len() == f.value.len() { "" } else { typed_in(f) }
+}
+
+/// Takes the words in. If more was typed meanwhile, asks once more.
+pub fn App.guessed(mut a: App, typed: str, move words: Vec<str>) {
+    a.guessing = false
+    let now = if a.deck.open { typed_in(a.deck.field).trim().clone() } else { typed_in(a.omni).trim().clone() }
+    if now != typed { a.guess(now); return }
+    a.guesses = move words
+    if a.deck.open { let at = a.deck.at; a.fill_deck(); a.deck.at = at; return }
+    if !a.editing { return }
+    for w in a.guesses { if a.hints.len() < 9 && w != typed { a.hints.push(platelet.keep.Hint { url: a.search.current().find(w), title: w.clone(), marked: false }) } }
+}
+
+/// Where the pointer picks text, not yet matched with a letter.
+@derive(Copy)
+pub struct Pick { pub line: u64, pub x: f32, pub y: f32, pub start: bool, pub ns: u64 }
+
+/// Letters from where the picking began to where the pointer is, which may lie before it.
+@derive(Copy)
+pub struct Span { pub from: u64 = 0, pub to: u64 = 0 }
+
+/// Two presses closer together than this pick a word.
+const TWICE: u64 = 400_000_000
+
+pub fn App.has_picked(a: App) -> bool { a.picked.from != a.picked.to && a.status is .Ready }
+
+pub fn App.picked_text(a: App) -> str {
+    let from = a.picked.from
+    let to = a.picked.to
+    platelet.layout.between(a.layout, a.page.text, std.num.min<u64>(from, to), std.num.max<u64>(from, to))
+}
+
+/// Takes the letter the pointer was found at.
+pub fn App.pick_letter(mut a: App, p: Pick, at: u64) {
+    if !p.start { if a.picking { a.picked.to = at }; return }
+    let twice = p.ns < a.pick_ns + TWICE && a.pick_ns > 0
+    a.pick_ns = p.ns
+    a.picking = !twice
+    let word = if twice { platelet.layout.word_at(a.page.text, at) } else { (at, at) }
+    a.picked = Span { from: word.0, to: word.1 }
+}

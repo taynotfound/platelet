@@ -1,0 +1,36 @@
+namespace platelet.engine
+
+fn of(html: str, text: u64) -> Engine { judge(scan(html, text, 200)) }
+
+test "plain pages stay light" {
+    assert of("<h1>Hi</h1><p>words</p>", 10) == Engine.Light
+    assert of("<script src=a.js></script><p>long article</p>", 9000) == Engine.Light
+    assert of("<script type=\"application/ld+json\">{}</script>x", 1) == Engine.Light
+}
+
+test "script-built pages go to the full engine" {
+    assert of("<div id=\"root\"></div><script src=\"a.js\"></script>", 0) == Engine.Full
+    assert of("<noscript>You need to enable JavaScript to run this app.</noscript><script src=a.js></script>", 1200) == Engine.Full
+    assert of("<form><input type=password></form>", 5000) == Engine.Full
+    assert of("<video src=a.mp4></video>", 5000) == Engine.Full
+    assert judge(Signals { status: 403, text: 9000 }) == Engine.Full
+    assert judge(Signals { status: 404, text: 9000 }) == Engine.Light
+}
+
+test "the user's own choice wins" {
+    let sites: Vec<Site> = [Site { host: "github.com", engine: .Full, mine: false }, Site { host: "github.com", engine: .Light, mine: true }]
+    assert before("https://github.com/", "github.com", sites) is .Some(.Light)
+    assert before("https://www.youtube.com/", "www.youtube.com", []) is .Some(.Full)
+    assert before("https://notyoutube.com/", "notyoutube.com", []) is .None
+}
+
+test "one-time addresses are never fetched twice" {
+    assert one_time("https://a.org/verify?token=9f8e7d6c5b4a39281706f5")
+    assert !one_time("https://a.org/search?q=some+long+question+about+browsers&page=2")
+}
+
+test "tracking parameters are dropped" {
+    assert clean("https://a.org/x?utm_source=b&id=3&fbclid=zz#top") == "https://a.org/x?id=3#top"
+    assert clean("https://a.org/x?gclid=1") == "https://a.org/x"
+    assert clean("https://a.org/x") == "https://a.org/x"
+}

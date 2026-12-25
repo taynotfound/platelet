@@ -1,0 +1,779 @@
+/// A small WebAssembly interpreter, for pages written in Blood.
+///
+/// Programs from the web are not trusted. They can reach nothing but their own memory: a module
+/// that asks for any import is refused. Memory, calls and steps are limited, and every fault ends
+/// the program with a `Trap`. Nothing here relies on the module being well formed: each index is
+/// checked while reading, and each stack and memory access while running.
+///
+/// Covered: WebAssembly 1.0 with sign extension, saturating conversion, bulk memory and
+/// multi-value. Not covered: SIMD, threads, several memories, exceptions.
+namespace platelet.wasm
+
+pub struct Trap { pub why: str }
+
+pub struct Limits {
+    /// In pages of 64 KiB.
+    pub memory: u64 = 1024
+    pub steps: u64 = 200_000_000
+}
+
+const PAGE: u64 = 65536
+const LOW: u64 = 0xffff_ffff
+const NONE: u32 = 0xffff_ffff
+const MAX_DEPTH: u64 = 2000
+const MAX_STACK: u64 = 1 << 20
+
+struct Op { code: u32, a: u32 = 0, b: u32 = 0, v: u64 = 0 }
+struct Type { params: u32, results: u32 }
+struct Func { ty: u32, first: u32 = 0, locals: u32 = 0 }
+struct Segment { bytes: Vec<u8> }
+struct Export { name: str, func: u32 }
+
+pub struct Machine {
+    types: Vec<Type> = []
+    funcs: Vec<Func> = []
+    ops: Vec<Op> = []
+    targets: Vec<u32> = []
+    globals: Vec<u64> = []
+    table: Vec<u32> = []
+    segments: Vec<Segment> = []
+    exports: Vec<Export> = []
+    pub memory: Vec<u8> = []
+    top: u64 = 0
+    steps: u64 = 0
+}
+
+struct Reader { at: u64 = 0, end: u64 = 0 }
+
+fn bad(why: str) -> Trap { Trap { why: why.clone() } }
+
+fn Reader.byte(mut r: Reader, b: [u8]) -> u8 fails { Trap } {
+    if r.at >= r.end || r.at >= b.len() { fail bad("the program is cut short") }
+    let c = b[r.at]
+    r.at += 1
+    c
+}
+
+fn Reader.uint(mut r: Reader, b: [u8]) -> u32 fails { Trap } {
+    let v: u64 = 0
+    let shift: u32 = 0
+    while shift < 35 {
+        let c = r.byte(b)?
+        v |= (c & 127).to_u64() << shift
+        if c < 128 {
+            if v > LOW { fail bad("a number is too large") }
+            return v.to_u32()
+        }
+        shift += 7
+    }
+    fail bad("a number is too long")
+}
+
+/// A signed number, as the 64 bits that hold it.
+fn Reader.sint(mut r: Reader, b: [u8]) -> u64 fails { Trap } {
+    let v: u64 = 0
+    let shift: u32 = 0
+    while shift < 70 {
+        let c = r.byte(b)?
+        v |= (c & 127).to_u64() << shift
+        shift += 7
+        if c < 128 {
+            if shift < 64 && (c & 64) != 0 { v |= 0xffff_ffff_ffff_ffffu64 << shift }
+            return v
+        }
+    }
+    fail bad("a number is too long")
+}
+
+fn Reader.word(mut r: Reader, b: [u8]) -> u32 fails { Trap } {
+    if r.end > b.len() || r.end - r.at < 4 { fail bad("the program is cut short") }
+    let v = std.bytes.load_u32_le(b, r.at)
+    r.at += 4
+    v
+}
+
+fn Reader.take(mut r: Reader, b: [u8]) -> Vec<u8> fails { Trap } {
+    let n = r.uint(b)?.to_u64()
+    if n > r.end - r.at { fail bad("the program is cut short") }
+    let from = r.at
+    r.at += n
+    b[from..from + n].to_vec()
+}
+
+/// A starting value: one constant, then `end`.
+fn Reader.constant(mut r: Reader, b: [u8], m: Machine) -> u64 fails { Trap } {
+    let op = r.byte(b)?
+    let v: u64 = 0
+    match op {
+        0x41 => { v = r.sint(b)? & LOW }
+        0x42 => { v = r.sint(b)? }
+        0x43 => { v = r.word(b)?.to_u64() }
+        0x44 => { let low = r.word(b)?.to_u64(); v = low | (r.word(b)?.to_u64() << 32) }
+        0x23 => {
+            let i = r.uint(b)?.to_u64()
+            if i >= m.globals.len() { fail bad("a global is missing") }
+            v = m.globals[i]
+        }
+        0xd0 => { let _ = r.byte(b)?; v = NONE.to_u64() }
+        0xd2 => { v = r.uint(b)?.to_u64() }
+        _ => fail bad("a starting value is not supported")
+    }
+    if r.byte(b)? != 0x0b { fail bad("a starting value is not supported") }
+    v
+}
+
+fn low(v: u64) -> u32 { (v & LOW).to_u32() }
+
+struct Block { op: u32, other: u32 = 0xffff_ffff }
+
+/// Turns the body of function `f` into `Op`s, with the ends of blocks looked up beforehand.
+fn Machine.body(mut m: Machine, mut r: Reader, b: [u8], f: u64) fails { Trap } {
+    let ty = m.funcs[f].ty.to_u64()
+    let locals = m.types[ty].params.to_u64()
+    let groups = r.uint(b)?
+    for _ in 0..groups {
+        locals += r.uint(b)?.to_u64()
+        if locals > 50_000 { fail bad("a function has too many variables") }
+        let _ = r.byte(b)?
+    }
+    m.funcs[f].first = m.ops.len().to_u32()
+    m.funcs[f].locals = locals.to_u32()
+    let open: Vec<Block> = []
+    while true {
+        let c = r.byte(b)?.to_u32()
+        let here = m.ops.len().to_u32()
+        let op = Op { code: c }
+        match c {
+            0x02 | 0x03 | 0x04 => {
+                let kind = r.sint(b)?
+                let shape: u64 = 0
+                if kind < 0x8000_0000 {
+                    if kind >= m.types.len() { fail bad("a type is missing") }
+                    shape = (m.types[kind].params.to_u64() << 32) | m.types[kind].results.to_u64()
+                } else if (kind & 127) != 0x40 { shape = 1 }
+                op.v = shape
+                open.push(Block { op: here })
+            }
+            0x05 => {
+                if open.len() == 0 { fail bad("an `else` stands alone") }
+                let last = open.len() - 1
+                let start = open[last].op.to_u64()
+                if m.ops[start].code != 0x04 || open[last].other != NONE { fail bad("an `else` stands alone") }
+                m.ops[start].a = here + 1
+                open[last].other = here
+            }
+            0x0b => {
+                if open.len() > 0 {
+                    let k = open.pop() ?? fail bad("a block is missing")
+                    let start = k.op.to_u64()
+                    m.ops[start].b = here
+                    if k.other != NONE { m.ops[k.other.to_u64()].a = here } else { m.ops[start].a = here }
+                } else {
+                    // The function's own end works as a return.
+                    m.ops.push(Op { code: 0x0f })
+                    break
+                }
+            }
+            0x0c | 0x0d => {
+                op.a = r.uint(b)?
+                if op.a.to_u64() > open.len() { fail bad("a jump leads nowhere") }
+            }
+            0x0e => {
+                let n = r.uint(b)?
+                op.a = m.targets.len().to_u32()
+                op.b = n
+                for _ in 0..n.to_u64() + 1 {
+                    let to = r.uint(b)?
+                    if to.to_u64() > open.len() { fail bad("a jump leads nowhere") }
+                    m.targets.push(to)
+                }
+            }
+            0x10 => {
+                op.a = r.uint(b)?
+                if op.a.to_u64() >= m.funcs.len() { fail bad("a function is missing") }
+            }
+            0x11 => {
+                op.a = r.uint(b)?
+                if op.a.to_u64() >= m.types.len() { fail bad("a type is missing") }
+                if r.uint(b)? != 0 { fail bad("more than one table is not supported") }
+            }
+            0x1c => { for _ in 0..r.uint(b)? { let _ = r.byte(b)? }; op.code = 0x1b }
+            0x20 | 0x21 | 0x22 => {
+                op.a = r.uint(b)?
+                if op.a.to_u64() >= locals { fail bad("a variable is missing") }
+            }
+            0x23 | 0x24 => {
+                op.a = r.uint(b)?
+                if op.a.to_u64() >= m.globals.len() { fail bad("a global is missing") }
+            }
+            0x3f | 0x40 => { let _ = r.byte(b)? }
+            0x41 => { op.v = r.sint(b)? & LOW }
+            0x42 => { op.v = r.sint(b)?; op.code = 0x41 }
+            0x43 => { op.v = r.word(b)?.to_u64(); op.code = 0x41 }
+            0x44 => { let a = r.word(b)?.to_u64(); op.v = a | (r.word(b)?.to_u64() << 32); op.code = 0x41 }
+            0xfc => {
+                let sub = r.uint(b)?
+                if sub > 11 { fail bad("the program uses an instruction Platelet does not have") }
+                op.code = 0x100 + sub
+                if sub == 8 {
+                    op.a = r.uint(b)?
+                    let _ = r.byte(b)?
+                } else if sub == 9 { op.a = r.uint(b)? } else if sub == 10 { let _ = r.byte(b)?; let _ = r.byte(b)? } else if sub == 11 { let _ = r.byte(b)? }
+            }
+            0xfd => fail bad("the program uses SIMD; build it with BLOOD_CPU=-mno-simd128")
+            _ => {
+                if c >= 0x28 && c <= 0x3e {
+                    let _ = r.uint(b)?
+                    op.v = r.uint(b)?.to_u64()
+                } else if !(c <= 0x01 || c == 0x0f || c == 0x1a || c == 0x1b || (c >= 0x45 && c <= 0xc4)) {
+                    fail bad("the program uses an instruction Platelet does not have")
+                }
+            }
+        }
+        m.ops.push(op)
+        if m.ops.len() > 8_000_000 { fail bad("the program is too large") }
+    }
+    if r.at != r.end { fail bad("a function has loose ends") }
+}
+
+/// Reads a module and sets up its memory.
+pub fn load(b: [u8], limits: Limits) -> Machine fails { Trap } {
+    if b.len() < 8 || std.bytes.load_u32_le(b, 0) != 0x6d73_6100 || std.bytes.load_u32_le(b, 4) != 1 { fail bad("this is not a WebAssembly program") }
+    let m = Machine { top: limits.memory, steps: limits.steps }
+    let start: Option<u32> = .None
+    let r = Reader { at: 8, end: b.len() }
+    while r.at < b.len() {
+        r.end = b.len()
+        let id = r.byte(b)?
+        let size = r.uint(b)?.to_u64()
+        if size > b.len() - r.at { fail bad("the program is cut short") }
+        let stop = r.at + size
+        r.end = stop
+        // Section 0 holds names and other notes; 12 only counts the data segments.
+        if id == 0 || id == 12 || id > 12 { r.at = stop; continue }
+        if id == 8 { start = .Some(r.uint(b)?); r.at = stop; continue }
+        let count = r.uint(b)?.to_u64()
+        for i in 0..count {
+            match id {
+                1 => {
+                    if r.byte(b)? != 0x60 { fail bad("a type is not supported") }
+                    let params = r.take(b)?.len()
+                    let results = r.take(b)?.len()
+                    m.types.push(Type { params: params.to_u32(), results: results.to_u32() })
+                }
+                2 => fail bad("the program asks for something outside its box")
+                3 => {
+                    let ty = r.uint(b)?
+                    if ty.to_u64() >= m.types.len() { fail bad("a type is missing") }
+                    m.funcs.push(Func { ty })
+                }
+                4 => {
+                    let _ = r.byte(b)?
+                    let flag = r.byte(b)?
+                    let n = r.uint(b)?.to_u64()
+                    if (flag & 1) != 0 { let _ = r.uint(b)? }
+                    if i > 0 || n > 1_000_000 { fail bad("the table is not supported") }
+                    m.table = Vec.filled(n, NONE)
+                }
+                5 => {
+                    let flag = r.byte(b)?
+                    let n = r.uint(b)?.to_u64()
+                    if (flag & 1) != 0 { m.top = std.num.min<u64>(m.top, r.uint(b)?.to_u64()) }
+                    if i > 0 || flag > 1 { fail bad("this kind of memory is not supported") }
+                    if n > m.top { fail bad("the program wants too much memory") }
+                    m.memory = Vec.filled(n * PAGE, 0u8)
+                }
+                6 => {
+                    let _ = r.byte(b)?
+                    let _ = r.byte(b)?
+                    let v = r.constant(b, m)?
+                    m.globals.push(v)
+                }
+                7 => {
+                    let name = std.text.from_utf8(r.take(b)?) ?? ""
+                    let kind = r.byte(b)?
+                    let ix = r.uint(b)?
+                    if kind == 0 {
+                        if ix.to_u64() >= m.funcs.len() { fail bad("a function is missing") }
+                        m.exports.push(Export { name, func: ix })
+                    }
+                }
+                9 => {
+                    let flag = r.uint(b)?
+                    if flag > 4 { fail bad("this kind of table is not supported") }
+                    if flag == 2 && r.uint(b)? != 0 { fail bad("more than one table is not supported") }
+                    let at: u64 = 0
+                    if (flag & 1) == 0 { at = r.constant(b, m)? & LOW }
+                    if flag > 0 && flag < 4 { let _ = r.byte(b)? }
+                    let n = r.uint(b)?.to_u64()
+                    for j in 0..n {
+                        let f = if flag == 4 { r.constant(b, m)?.to_u32() } else { r.uint(b)? }
+                        if (flag & 1) != 0 { continue }
+                        if at + j >= m.table.len() || (f != NONE && f.to_u64() >= m.funcs.len()) { fail bad("the table does not fit") }
+                        m.table[at + j] = f
+                    }
+                }
+                10 => {
+                    if i >= m.funcs.len() { fail bad("a function is missing") }
+                    let n = r.uint(b)?.to_u64()
+                    if n > stop - r.at { fail bad("the program is cut short") }
+                    r.end = r.at + n
+                    m.body(mut r, b, i)?
+                    r.end = stop
+                }
+                11 => {
+                    let flag = r.uint(b)?
+                    if flag == 2 && r.uint(b)? != 0 { fail bad("more than one memory is not supported") }
+                    if flag == 1 { m.segments.push(Segment { bytes: r.take(b)? }); continue }
+                    let at = r.constant(b, m)? & LOW
+                    let bytes = r.take(b)?
+                    if at + bytes.len() > m.memory.len() { fail bad("the data does not fit") }
+                    for j in 0..bytes.len() { m.memory[at + j] = bytes[j] }
+                    m.segments.push(Segment { bytes: [] })
+                }
+                _ => {}
+            }
+        }
+        if r.at != stop { fail bad("a section has loose ends") }
+    }
+    for f in m.funcs { if f.first.to_u64() >= m.ops.len() { fail bad("a function has no body") } }
+    if start is .Some(f) {
+        if f.to_u64() >= m.funcs.len() { fail bad("a function is missing") }
+        let _ = m.run(f.to_u64(), [])?
+    }
+    m
+}
+
+pub fn Machine.has(m: Machine, name: str) -> bool {
+    for e in m.exports { if e.name == name { return true } }
+    false
+}
+
+/// Calls an exported function. Every value goes in and comes out as 64 raw bits.
+pub fn Machine.call(mut m: Machine, name: str, args: Vec<u64>) -> Vec<u64> fails { Trap } {
+    let found: Option<u64> = .None
+    for e in m.exports { if e.name == name { found = .Some(e.func.to_u64()) } }
+    let f = found ?? fail bad("the program lacks a function Platelet needs")
+    if m.types[m.funcs[f].ty.to_u64()].params.to_u64() != args.len() { fail bad("a function takes other values than Platelet gives") }
+    m.run(f, args)?
+}
+
+@inline(always)
+fn pop(mut s: Vec<u64>) -> u64 fails { Trap } { s.pop() ?? fail bad("the program broke its stack") }
+
+struct Label { height: u32, to: u32, arity: u32, again: bool }
+struct Frame { func: u32, back: u32, vars: u32, base: u32, labels: u32 }
+
+/// Drops everything between `height` and the top `keep` values.
+fn settle(mut s: Vec<u64>, height: u64, keep: u64) fails { Trap } {
+    let n = s.len()
+    if height + keep > n { fail bad("the program broke its stack") }
+    if height + keep == n { return }
+    for i in 0..keep { s[height + i] = s[n - keep + i] }
+    s.truncate(height + keep)
+}
+
+fn Machine.run(mut m: Machine, first: u64, args: Vec<u64>) -> Vec<u64> fails { Trap } {
+    let s: Vec<u64> = args.clone()
+    let vars: Vec<u64> = []
+    let frames: Vec<Frame> = []
+    let labels: Vec<Label> = []
+    let base: u64 = 0
+    let floor: u64 = 0
+    let pc: u64 = 0
+    // The function about to be entered, and how far a jump goes.
+    let enter: Option<u64> = .Some(first)
+    let jump: Option<u64> = .None
+    let leave = false
+    while true {
+        if enter is .Some(f) {
+            enter = .None
+            let func = m.funcs[f]
+            let params = m.types[func.ty.to_u64()].params.to_u64()
+            if s.len() < params { fail bad("the program broke its stack") }
+            if frames.len() >= MAX_DEPTH || s.len() > MAX_STACK || vars.len() > MAX_STACK || labels.len() > MAX_STACK { fail bad("the program calls itself too deeply") }
+            base = vars.len()
+            let from = s.len() - params
+            for i in 0..params { vars.push(s[from + i]) }
+            for _ in params..func.locals.to_u64() { vars.push(0) }
+            s.truncate(from)
+            floor = labels.len()
+            frames.push(Frame { func: f.to_u32(), back: pc.to_u32(), vars: base.to_u32(), base: from.to_u32(), labels: floor.to_u32() })
+            pc = func.first.to_u64()
+        }
+        if jump is .Some(n) {
+            jump = .None
+            if labels.len() < floor + n { fail bad("a jump leads nowhere") }
+            if labels.len() == floor + n { leave = true } else {
+                let at = labels.len() - 1 - n
+                let l = labels[at]
+                settle(mut s, l.height.to_u64(), l.arity.to_u64())?
+                labels.truncate(if l.again { at + 1 } else { at })
+                pc = l.to.to_u64()
+            }
+        }
+        if leave {
+            leave = false
+            let done = frames.pop() ?? fail bad("the program broke its stack")
+            settle(mut s, done.base.to_u64(), m.types[m.funcs[done.func.to_u64()].ty.to_u64()].results.to_u64())?
+            vars.truncate(done.vars.to_u64())
+            labels.truncate(done.labels.to_u64())
+            if frames.len() == 0 { return s }
+            let last = frames[frames.len() - 1]
+            base = last.vars.to_u64()
+            floor = last.labels.to_u64()
+            pc = done.back.to_u64()
+        }
+        if m.steps == 0 { fail bad("the program took too long") }
+        m.steps -= 1
+        let op = m.ops[pc]
+        pc += 1
+        match op.code {
+            0x00 => fail bad("the program gave up")
+            0x01 => {}
+            0x02 | 0x03 | 0x04 => {
+                if op.code == 0x04 && low(pop(mut s)?) == 0 { pc = op.a.to_u64() }
+                let params = op.v >> 32
+                if s.len() < params { fail bad("the program broke its stack") }
+                let again = op.code == 0x03
+                labels.push(Label {
+                    height: (s.len() - params).to_u32()
+                    to: if again { pc.to_u32() } else { op.b + 1 }
+                    arity: if again { params.to_u32() } else { low(op.v) }
+                    again
+                })
+            }
+            0x05 => { pc = op.a.to_u64() }
+            0x0b => { if labels.len() > floor { labels.truncate(labels.len() - 1) } }
+            0x0c => { jump = .Some(op.a.to_u64()) }
+            0x0d => { if low(pop(mut s)?) != 0 { jump = .Some(op.a.to_u64()) } }
+            0x0e => {
+                let i = std.num.min<u32>(low(pop(mut s)?), op.b)
+                jump = .Some(m.targets[op.a.to_u64() + i.to_u64()].to_u64())
+            }
+            0x0f => { leave = true }
+            0x10 => { enter = .Some(op.a.to_u64()) }
+            0x11 => {
+                let i = pop(mut s)? & LOW
+                if i >= m.table.len() || m.table[i] == NONE { fail bad("the program called something that is not there") }
+                let f = m.table[i].to_u64()
+                let have = m.types[m.funcs[f].ty.to_u64()]
+                let want = m.types[op.a.to_u64()]
+                if have.params != want.params || have.results != want.results { fail bad("the program called a function the wrong way") }
+                enter = .Some(f)
+            }
+            0x1a => { let _ = pop(mut s)? }
+            0x1b => {
+                let c = low(pop(mut s)?)
+                let other = pop(mut s)?
+                if c == 0 { let _ = pop(mut s)?; s.push(other) }
+            }
+            0x20 => { s.push(vars[base + op.a.to_u64()]) }
+            0x21 => { vars[base + op.a.to_u64()] = pop(mut s)? }
+            0x22 => { let v = pop(mut s)?; vars[base + op.a.to_u64()] = v; s.push(v) }
+            0x23 => { s.push(m.globals[op.a.to_u64()]) }
+            0x24 => { m.globals[op.a.to_u64()] = pop(mut s)? }
+            0x3f => { s.push(m.memory.len() / PAGE) }
+            0x40 => {
+                let more = pop(mut s)? & LOW
+                let have = m.memory.len() / PAGE
+                if have + more > m.top { s.push(LOW) } else {
+                    std.Vec.resize_u8(mut m.memory, (have + more) * PAGE, 0)
+                    s.push(have)
+                }
+            }
+            0x41 => { s.push(op.v) }
+            _ => {
+                if op.code >= 0x108 { m.bulk(op, mut s)? }
+                else if op.code >= 0x45 { number(op.code, mut s)? }
+                else if op.code >= 0x36 { m.store(op, mut s)? }
+                else { m.fetch(op, mut s)? }
+            }
+        }
+    }
+    s
+}
+
+fn Machine.spot(m: Machine, op: Op, mut s: Vec<u64>, size: u64) -> u64 fails { Trap } {
+    let at = (pop(mut s)? & LOW) + op.v
+    if at + size > m.memory.len() { fail bad("the program reached outside its memory") }
+    at
+}
+
+fn wide8(v: u64) -> u64 { if (v & 0x80) != 0 { v | 0xffff_ffff_ffff_ff00 } else { v } }
+fn wide16(v: u64) -> u64 { if (v & 0x8000) != 0 { v | 0xffff_ffff_ffff_0000 } else { v } }
+fn wide32(v: u64) -> u64 { if (v & 0x8000_0000) != 0 { v | 0xffff_ffff_0000_0000 } else { v } }
+
+fn Machine.fetch(m: Machine, op: Op, mut s: Vec<u64>) fails { Trap } {
+    let size: u64 = match op.code {
+        0x29 | 0x2b => 8
+        0x28 | 0x2a | 0x34 | 0x35 => 4
+        0x2e | 0x2f | 0x32 | 0x33 => 2
+        _ => 1
+    }
+    let at = m.spot(op, mut s, size)?
+    let v: u64 = match size {
+        8 => std.bytes.load_u64_le(m.memory, at)
+        4 => std.bytes.load_u32_le(m.memory, at).to_u64()
+        2 => m.memory[at].to_u64() | (m.memory[at + 1].to_u64() << 8)
+        _ => m.memory[at].to_u64()
+    }
+    s.push(match op.code {
+        0x2c => wide8(v) & LOW
+        0x2e => wide16(v) & LOW
+        0x30 => wide8(v)
+        0x32 => wide16(v)
+        0x34 => wide32(v)
+        _ => v
+    })
+}
+
+fn Machine.store(mut m: Machine, op: Op, mut s: Vec<u64>) fails { Trap } {
+    let v = pop(mut s)?
+    let size: u64 = match op.code {
+        0x37 | 0x39 => 8
+        0x36 | 0x38 | 0x3e => 4
+        0x3b | 0x3d => 2
+        _ => 1
+    }
+    let at = m.spot(op, mut s, size)?
+    match size {
+        8 => std.bytes.store_u64_le_slice(mut m.memory, at, v)
+        4 => std.bytes.store_u32_le_slice(mut m.memory, at, low(v))
+        2 => { m.memory[at] = (v & 255).to_u8(); m.memory[at + 1] = ((v >> 8) & 255).to_u8() }
+        _ => { m.memory[at] = (v & 255).to_u8() }
+    }
+}
+
+fn Machine.bulk(mut m: Machine, op: Op, mut s: Vec<u64>) fails { Trap } {
+    if op.code == 0x109 {
+        if op.a.to_u64() >= m.segments.len() { fail bad("the data is missing") }
+        m.segments[op.a.to_u64()].bytes = []
+        return
+    }
+    let n = pop(mut s)? & LOW
+    let from = pop(mut s)? & LOW
+    let to = pop(mut s)? & LOW
+    // Copying is work too, eight bytes to a step.
+    if m.steps < n / 8 { fail bad("the program took too long") }
+    m.steps -= n / 8
+    if to + n > m.memory.len() { fail bad("the program reached outside its memory") }
+    if op.code == 0x10b { for i in 0..n { m.memory[to + i] = (from & 255).to_u8() } }
+    else if op.code == 0x10a {
+        if from + n > m.memory.len() { fail bad("the program reached outside its memory") }
+        if to <= from { for i in 0..n { m.memory[to + i] = m.memory[from + i] } }
+        else { for i in 0..n { m.memory[to + n - 1 - i] = m.memory[from + n - 1 - i] } }
+    } else {
+        let k = op.a.to_u64()
+        if k >= m.segments.len() || from + n > m.segments[k].bytes.len() { fail bad("the data is missing") }
+        for i in 0..n { m.memory[to + i] = m.segments[k].bytes[from + i] }
+    }
+}
+
+fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+/// `x` as a whole number between `least` and `most`, which must lie strictly inside (under, over).
+fn whole(x: f64, under: f64, over: f64) -> f64 fails { Trap } {
+    if x.is_nan() || !(x > under && x < over) { fail bad("a number does not fit") }
+    x.trunc()
+}
+
+fn to_int(kind: u32, x: f64) -> u64 fails { Trap } {
+    match kind {
+        0 => low(whole(x, -2147483649.0, 2147483648.0)?.to_i64().cast_unsigned()).to_u64()
+        1 => whole(x, -1.0, 4294967296.0)?.to_u64()
+        // -2^63 itself fits, and no f64 lies between it and the next one down.
+        2 => if x == -9223372036854775808.0 { 0x8000_0000_0000_0000 } else { whole(x, -9223372036854775808.0, 9223372036854775808.0)?.to_i64().cast_unsigned() }
+        _ => whole(x, -1.0, 18446744073709551616.0)?.to_u64()
+    }
+}
+
+/// Like `to_int`, but goes to the nearest number that fits.
+fn to_int_sat(kind: u32, x: f64) -> u64 {
+    if x.is_nan() { return 0 }
+    to_int(kind, x) catch { _ => match kind {
+        0 => if x < 0.0 { 0x8000_0000 } else { 0x7fff_ffff }
+        1 => if x < 0.0 { 0 } else { LOW }
+        2 => if x < 0.0 { 0x8000_0000_0000_0000 } else { 0x7fff_ffff_ffff_ffff }
+        _ => if x < 0.0 { 0 } else { 0xffff_ffff_ffff_ffff }
+    } }
+}
+
+fn f32_of(v: u64) -> f32 { std.f32.from_bits(low(v)) }
+fn f64_of(v: u64) -> f64 { std.f64.from_bits(v) }
+fn of_f32(x: f32) -> u64 { std.f32.to_bits(x).to_u64() }
+fn of_f64(x: f64) -> u64 { std.f64.to_bits(x) }
+
+fn number(c: u32, mut s: Vec<u64>) fails { Trap } {
+    let y = pop(mut s)?
+    // One value in.
+    let one = c == 0x45 || c == 0x50 || (c >= 0x67 && c <= 0x69) || (c >= 0x79 && c <= 0x7b) || (c >= 0x8b && c <= 0x91) || (c >= 0x99 && c <= 0x9f) || c >= 0xa7
+    if one { s.push(single(c, y)?); return }
+    let x = pop(mut s)?
+    s.push(if c <= 0x4f || (c >= 0x6a && c <= 0x78) { pair32(c, low(x), low(y))? }
+        else if c <= 0x5a || (c >= 0x7c && c <= 0x8a) { pair64(c, x, y)? }
+        else if c <= 0x60 || (c >= 0x92 && c <= 0x98) { pair_f32(c, f32_of(x), f32_of(y), low(x), low(y)) }
+        else { pair_f64(c, f64_of(x), f64_of(y), x, y) })
+}
+
+fn single(c: u32, y: u64) -> u64 fails { Trap } {
+    match c {
+        0x45 => flag(low(y) == 0)
+        0x50 => flag(y == 0)
+        0x67 => low(y).leading_zeros().to_u64()
+        0x68 => low(y).trailing_zeros().to_u64()
+        0x69 => low(y).popcount().to_u64()
+        0x79 => y.leading_zeros()
+        0x7a => y.trailing_zeros()
+        0x7b => y.popcount()
+        0x8b => y & 0x7fff_ffff
+        0x8c => (y & LOW) ^ 0x8000_0000
+        0x8d => of_f32(f32_of(y).ceil())
+        0x8e => of_f32(f32_of(y).floor())
+        0x8f => of_f32(f32_of(y).trunc())
+        0x90 => of_f32(f32_of(y).round_ties_even())
+        0x91 => of_f32(f32_of(y).sqrt())
+        0x99 => y & 0x7fff_ffff_ffff_ffff
+        0x9a => y ^ 0x8000_0000_0000_0000
+        0x9b => of_f64(f64_of(y).ceil())
+        0x9c => of_f64(f64_of(y).floor())
+        0x9d => of_f64(f64_of(y).trunc())
+        0x9e => of_f64(f64_of(y).round_ties_even())
+        0x9f => of_f64(f64_of(y).sqrt())
+        0xa7 => y & LOW
+        0xa8 | 0xa9 => to_int(c - 0xa8, f32_of(y).to_f64())?
+        0xaa | 0xab => to_int(c - 0xaa, f64_of(y))?
+        0xac => wide32(y & LOW)
+        0xad => y & LOW
+        0xae | 0xaf => to_int(c - 0xac, f32_of(y).to_f64())?
+        0xb0 | 0xb1 => to_int(c - 0xae, f64_of(y))?
+        0xb2 => of_f32(low(y).cast_signed().to_f32())
+        0xb3 => of_f32(low(y).to_f32())
+        0xb4 => of_f32(y.cast_signed().to_f32())
+        0xb5 => of_f32(y.to_f32())
+        0xb6 => of_f32(f64_of(y).to_f32())
+        0xb7 => of_f64(low(y).cast_signed().to_f64())
+        0xb8 => of_f64(low(y).to_f64())
+        0xb9 => of_f64(y.cast_signed().to_f64())
+        0xba => of_f64(y.to_f64())
+        0xbb => of_f64(f32_of(y).to_f64())
+        0xbc | 0xbe => y & LOW
+        0xbd | 0xbf => y
+        0xc0 => wide8(y & 255) & LOW
+        0xc1 => wide16(y & 0xffff) & LOW
+        0xc2 => wide8(y & 255)
+        0xc3 => wide16(y & 0xffff)
+        0xc4 => wide32(y & LOW)
+        0x100 | 0x101 => to_int_sat(c - 0x100, f32_of(y).to_f64())
+        0x102 | 0x103 => to_int_sat(c - 0x102, f64_of(y))
+        0x104 | 0x105 => to_int_sat(c - 0x102, f32_of(y).to_f64())
+        0x106 | 0x107 => to_int_sat(c - 0x104, f64_of(y))
+        _ => fail bad("the program uses an instruction Platelet does not have")
+    }
+}
+
+fn pair32(c: u32, x: u32, y: u32) -> u64 fails { Trap } {
+    let i = x.cast_signed()
+    let j = y.cast_signed()
+    if c >= 0x6d && c <= 0x70 && y == 0 { fail bad("the program divided by zero") }
+    let edge = x == 0x8000_0000 && y == NONE
+    match c {
+        0x46 => flag(x == y)
+        0x47 => flag(x != y)
+        0x48 => flag(i < j)
+        0x49 => flag(x < y)
+        0x4a => flag(i > j)
+        0x4b => flag(x > y)
+        0x4c => flag(i <= j)
+        0x4d => flag(x <= y)
+        0x4e => flag(i >= j)
+        0x4f => flag(x >= y)
+        0x6a => x.wrapping_add(y).to_u64()
+        0x6b => x.wrapping_sub(y).to_u64()
+        0x6c => x.wrapping_mul(y).to_u64()
+        0x6d => { if edge { fail bad("a number does not fit") }; (i / j).cast_unsigned().to_u64() }
+        0x6e => (x / y).to_u64()
+        0x6f => if edge { 0 } else { (i % j).cast_unsigned().to_u64() }
+        0x70 => (x % y).to_u64()
+        0x71 => (x & y).to_u64()
+        0x72 => (x | y).to_u64()
+        0x73 => (x ^ y).to_u64()
+        0x74 => (x.to_u64() << (y & 31)) & LOW
+        0x75 => (i >> (j & 31)).cast_unsigned().to_u64()
+        0x76 => (x >> (y & 31)).to_u64()
+        0x77 => x.rotate_left(y & 31).to_u64()
+        _ => x.rotate_right(y & 31).to_u64()
+    }
+}
+
+fn pair64(c: u32, x: u64, y: u64) -> u64 fails { Trap } {
+    let i = x.cast_signed()
+    let j = y.cast_signed()
+    if c >= 0x7f && c <= 0x82 && y == 0 { fail bad("the program divided by zero") }
+    let edge = x == 0x8000_0000_0000_0000 && y == 0xffff_ffff_ffff_ffff
+    let by = (y & 63).to_u32()
+    match c {
+        0x51 => flag(x == y)
+        0x52 => flag(x != y)
+        0x53 => flag(i < j)
+        0x54 => flag(x < y)
+        0x55 => flag(i > j)
+        0x56 => flag(x > y)
+        0x57 => flag(i <= j)
+        0x58 => flag(x <= y)
+        0x59 => flag(i >= j)
+        0x5a => flag(x >= y)
+        0x7c => x.wrapping_add(y)
+        0x7d => x.wrapping_sub(y)
+        0x7e => x.wrapping_mul(y)
+        0x7f => { if edge { fail bad("a number does not fit") }; (i / j).cast_unsigned() }
+        0x80 => x / y
+        0x81 => if edge { 0 } else { (i % j).cast_unsigned() }
+        0x82 => x % y
+        0x83 => x & y
+        0x84 => x | y
+        0x85 => x ^ y
+        // Rotating and masking keeps the bits a left shift would push out from counting as overflow.
+        0x86 => if by == 0 { x } else { (x & (0xffff_ffff_ffff_ffffu64 >> by)) << by }
+        0x87 => (i >> (j & 63)).cast_unsigned()
+        0x88 => x >> by
+        0x89 => x.rotate_left(y & 63)
+        _ => x.rotate_right(y & 63)
+    }
+}
+
+fn pair_f32(c: u32, x: f32, y: f32, a: u32, b: u32) -> u64 {
+    match c {
+        0x5b => flag(x == y)
+        0x5c => flag(x != y)
+        0x5d => flag(x < y)
+        0x5e => flag(x > y)
+        0x5f => flag(x <= y)
+        0x60 => flag(x >= y)
+        0x92 => of_f32(x + y)
+        0x93 => of_f32(x - y)
+        0x94 => of_f32(x * y)
+        0x95 => of_f32(x / y)
+        0x96 => of_f32(x.minimum(y))
+        0x97 => of_f32(x.maximum(y))
+        _ => ((a & 0x7fff_ffff) | (b & 0x8000_0000)).to_u64()
+    }
+}
+
+fn pair_f64(c: u32, x: f64, y: f64, a: u64, b: u64) -> u64 {
+    match c {
+        0x61 => flag(x == y)
+        0x62 => flag(x != y)
+        0x63 => flag(x < y)
+        0x64 => flag(x > y)
+        0x65 => flag(x <= y)
+        0x66 => flag(x >= y)
+        0xa0 => of_f64(x + y)
+        0xa1 => of_f64(x - y)
+        0xa2 => of_f64(x * y)
+        0xa3 => of_f64(x / y)
+        0xa4 => of_f64(x.minimum(y))
+        0xa5 => of_f64(x.maximum(y))
+        _ => (a & 0x7fff_ffff_ffff_ffff) | (b & 0x8000_0000_0000_0000)
+    }
+}

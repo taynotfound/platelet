@@ -1,0 +1,29 @@
+/// Drives the browser without a window, for tests: `platelet --script FILE ADDRESS`.
+/// Each line is `MS event KIND MODS A B` (a host event; points count in sixteenths) or `MS shot PATH`
+/// or `MS quit`, where MS is the time since the start.
+namespace platelet.script
+
+pub enum What {
+    Event { kind: u32, mods: u32, a: i32, b: i32 }
+    Shot { path: str }
+    Quit
+}
+
+pub struct Step { pub at: u64, pub what: What }
+
+fn number(parts: Vec<str>, i: u64) -> i32 { if i < parts.len() { std.num.parse_i32(parts[i]) ?? 0 } else { 0 } }
+
+pub fn parse(text: str) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    let lines = text.split("\n")
+    for line in lines {
+        let p = line.split(" ")
+        if p.len() < 2 { continue }
+        let at = std.num.parse_u64(p[0]) ?? continue
+        if p[1] == "event" {
+            steps.push(Step { at, what: .Event { kind: number(p, 2).to_u32(), mods: number(p, 3).to_u32(), a: number(p, 4), b: number(p, 5) } })
+        } else if p[1] == "shot" && p.len() > 2 { steps.push(Step { at, what: .Shot { path: p[2].clone() } }) }
+        else if p[1] == "quit" { steps.push(Step { at, what: .Quit }) }
+    }
+    steps
+}

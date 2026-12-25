@@ -1,0 +1,2 @@
+/// A sample `blood://` site.
+Package { name: "hello", version: "0.1.0", deps: [Dep { name: "page" }], ffi: Ffi { symbols: ["page_event"] } }

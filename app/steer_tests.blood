@@ -1,0 +1,72 @@
+namespace platelet.state
+
+fn with_vpn() -> App {
+    let a = App { helper: .On, config: "/nowhere/settings", cache: "/nowhere" }
+    a.addons.list = [Addon { slug: "tunnel", name: "Tunnel - Free VPN" }]
+    a.accept_event(platelet.web.parse("steering tunnel on http://app:pw@127.0.0.1:4000 /run/x/steer"))
+    a
+}
+
+fn saved(a: App) -> str {
+    let last = ""
+    for c in a.chores { if c is .Save { text, .. } { last = text.clone() } }
+    last
+}
+
+test "an extension in charge steers everything" {
+    let a = with_vpn()
+    assert a.steered() && !a.steer_waits() && a.steer_name() == "Tunnel"
+    assert a.calls_way() == "http://app:pw@127.0.0.1:4000"
+    assert saved(a).contains("steer tunnel\n") && !saved(a).contains("pw@")
+    let door = ""
+    for c in a.chores { if c is .Way { door: d, .. } { door = d.clone() } }
+    assert door == "/run/x/steer"
+    a.visit("https://example.com/")
+    assert a.jobs.is_empty()
+    a.visit("blood://example.com/")
+    assert a.jobs.is_empty() && a.status is .Failed { .. }
+    a.accept_event(platelet.web.parse("steering -"))
+    assert !a.steered() && !a.routed() && !saved(a).contains("steer ")
+}
+
+test "after a start nothing goes out until the extension is back" {
+    let a = App { scripts: "/s", cache: "/nowhere" }
+    a.restore_settings("addon tunnel 1 Tunnel\nsteer tunnel\n")
+    assert a.steer_waits() && a.calls_way() == NOWHERE
+    a.visit("https://example.com/")
+    assert a.jobs.is_empty()
+    a.hold_steer()
+    assert a.helper is .Starting
+    // The engine hears of it before it hears of any page.
+    let steer: u64 = 99
+    let load: u64 = 99
+    for i in 0..a.out.len() { if a.out[i] == "steer tunnel" && steer == 99 { steer = i }; if a.out[i].starts_with("load ") && load == 99 { load = i } }
+    assert steer < load
+    // One that was turned off or removed is not awaited.
+    let b = App {}
+    b.restore_settings("addon tunnel 0 Tunnel\nsteer tunnel\n")
+    assert !b.routed()
+}
+
+test "the reader's own proxy comes before an extension" {
+    let a = with_vpn()
+    a.set_proxy("socks5://127.0.0.1:9050")
+    a.accept_event(platelet.web.parse("steering -"))
+    assert !a.steered() && a.routed() && a.calls_way() == "socks5://127.0.0.1:9050"
+    // Without it everything waits until the engine has said who steers now.
+    a.set_proxy("")
+    assert a.steer_waits() && a.calls_way() == NOWHERE
+}
+
+test "going on without the extension, and turning it off" {
+    let a = with_vpn()
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Do { text: "vpn" }, mut c)
+    assert a.steer.card
+    a.update(.Do { text: "vpn off" }, mut c)
+    assert !a.steer.card && !a.addons.list[0].on && a.out.contains("ext-off tunnel")
+    let b = App {}
+    b.restore_settings("addon tunnel 1 Tunnel\nsteer tunnel\n")
+    b.update(.Do { text: "vpn skip" }, mut c)
+    assert !b.routed()
+}

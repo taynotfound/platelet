@@ -1,0 +1,192 @@
+/// The Material 3 colour roles, light and dark: Platelet's own red, or made from any colour.
+namespace platelet.theme
+
+@derive(Copy)
+pub struct Scheme {
+    pub primary: ui.Color
+    pub on_primary: ui.Color
+    pub primary_container: ui.Color
+    pub on_primary_container: ui.Color
+    pub secondary_container: ui.Color
+    pub on_secondary_container: ui.Color
+    /// The amber that sets things apart from the red.
+    pub tertiary: ui.Color
+    pub on_tertiary: ui.Color
+    pub tertiary_container: ui.Color
+    pub on_tertiary_container: ui.Color
+    /// For warnings. Always red, whatever the other colours come from.
+    pub error_container: ui.Color
+    pub on_error_container: ui.Color
+    pub surface: ui.Color
+    pub surface_container: ui.Color
+    pub surface_container_high: ui.Color
+    pub surface_container_highest: ui.Color
+    pub on_surface: ui.Color
+    pub on_surface_variant: ui.Color
+    pub outline: ui.Color
+    pub outline_variant: ui.Color
+    /// How round corners are, from 0 for square to 1.
+    pub round: f32 = 1.0
+}
+
+/// A corner radius in this shape.
+pub fn Scheme.r(s: Scheme, full: f32) -> f32 { full * s.round }
+/// The radius of things that are as round as they can be. More than half the height does no harm.
+pub fn Scheme.pill(s: Scheme) -> f32 { if s.round >= 1.0 { 100.0 } else { 20.0 * s.round } }
+
+fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+pub fn light() -> Scheme {
+    Scheme {
+        primary: c(0xB3261E), on_primary: c(0xFFFFFF)
+        primary_container: c(0xFFDAD5), on_primary_container: c(0x8C1D18)
+        secondary_container: c(0xFFDAD6), on_secondary_container: c(0x5D3F3C)
+        tertiary: c(0x8A5100), on_tertiary: c(0xFFFFFF)
+        tertiary_container: c(0xFFDCBD), on_tertiary_container: c(0x693C00), error_container: c(0xFFDAD6), on_error_container: c(0x93000A)
+        surface: c(0xFFF8F7), surface_container: c(0xFCEAE8)
+        surface_container_high: c(0xF7E4E2), surface_container_highest: c(0xF1DEDC)
+        on_surface: c(0x231918), on_surface_variant: c(0x534341)
+        outline: c(0x857370), outline_variant: c(0xD8C2BF)
+    }
+}
+
+pub fn dark() -> Scheme {
+    Scheme {
+        primary: c(0xFFB4AC), on_primary: c(0x561E1A)
+        primary_container: c(0x8C1D18), on_primary_container: c(0xFFDAD6)
+        secondary_container: c(0x5D3F3C), on_secondary_container: c(0xFFDAD6)
+        tertiary: c(0xFFB86F), on_tertiary: c(0x4A2800)
+        tertiary_container: c(0x6E4000), on_tertiary_container: c(0xFFDCBD), error_container: c(0x93000A), on_error_container: c(0xFFDAD6)
+        surface: c(0x1A1110), surface_container: c(0x271D1C)
+        surface_container_high: c(0x322826), surface_container_highest: c(0x3D3231)
+        on_surface: c(0xF1DEDC), on_surface_variant: c(0xD8C2BF)
+        outline: c(0xA08C8A), outline_variant: c(0x534341)
+    }
+}
+
+/// `over` drawn on `base` as a Material state layer (8% hover, 10% press).
+pub fn state(base: ui.Color, over: ui.Color, amount: f32) -> ui.Color { ui.Color.mix_srgb(base, over, amount) }
+
+/// A lively colour of a hue, from 0 round to 1, for choosing one.
+pub fn hue(turn: f32) -> u32 {
+    let p = light_from(Lch { l: 0.66, c: 0.15, h: turn * 6.28319 })
+    (part(p[0]) << 16) | (part(p[1]) << 8) | part(p[2])
+}
+
+/// Lightness, colourfulness and hue in the OKLab space, where equal steps look equal.
+@derive(Copy)
+pub struct Lch { pub l: f32, pub c: f32, pub h: f32 }
+
+fn linear(v: f32) -> f32 { if v <= 0.04045 { v / 12.92 } else { std.f32.pow((v + 0.055) / 1.055, 2.4) } }
+fn curved(v: f32) -> f32 { if v <= 0.0031308 { v * 12.92 } else { 1.055 * std.f32.pow(v, 1.0 / 2.4) - 0.055 } }
+
+pub fn lch(rgb: u32) -> Lch {
+    let r = linear(((rgb >> 16) & 255).to_f32() / 255.0)
+    let g = linear(((rgb >> 8) & 255).to_f32() / 255.0)
+    let b = linear((rgb & 255).to_f32() / 255.0)
+    let l = std.f32.cbrt(0.41222147 * r + 0.53633254 * g + 0.06144600 * b)
+    let m = std.f32.cbrt(0.21190350 * r + 0.68069955 * g + 0.10739696 * b)
+    let s = std.f32.cbrt(0.08830246 * r + 0.28171884 * g + 0.62997870 * b)
+    let x = 1.97799850 * l - 2.42859220 * m + 0.45059371 * s
+    let y = 0.02590404 * l + 0.78277177 * m - 0.80867577 * s
+    let h = std.f32.atan2(y, x)
+    Lch { l: 0.21045426 * l + 0.79361779 * m - 0.00407205 * s, c: std.f32.hypot(x, y), h: if h < 0.0 { h + 6.28319 } else { h } }
+}
+
+/// Red, green and blue as light, which may fall outside what a screen can show.
+fn light_from(c: Lch) -> [f32; 3] {
+    let x = c.c * std.f32.cos(c.h)
+    let y = c.c * std.f32.sin(c.h)
+    let l = c.l + 0.39633778 * x + 0.21580376 * y
+    let m = c.l - 0.10556135 * x - 0.06385417 * y
+    let s = c.l - 0.08948418 * x - 1.29148555 * y
+    let l3 = l * l * l
+    let m3 = m * m * m
+    let s3 = s * s * s
+    [4.07674166 * l3 - 3.30771159 * m3 + 0.23096993 * s3, -1.26843800 * l3 + 2.60975740 * m3 - 0.34131940 * s3, -0.00419609 * l3 - 0.70341861 * m3 + 1.70761470 * s3]
+}
+
+fn bright(p: [f32; 3]) -> f32 { 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2] }
+
+fn part(v: f32) -> u32 { (curved(ui.clamp01(v)) * 255.0 + 0.5).to_u32() }
+
+/// A colour of this hue at a Material tone, from 0 for black to 100 for white. The tone fixes how
+/// bright it is, and so its contrast. Colourfulness gives way where the screen cannot show both.
+fn tone(hue: f32, chroma: f32, t: f32) -> ui.Color {
+    let f = (t + 16.0) / 116.0
+    let want = if t > 8.0 { f * f * f } else { t / 903.3 }
+    let c = chroma
+    for tries in 0..24 {
+        let lo: f32 = 0.0
+        let hi: f32 = 1.0
+        for i in 0..18 {
+            let mid = (lo + hi) / 2.0
+            if bright(light_from(Lch { l: mid, c, h: hue })) < want { lo = mid } else { hi = mid }
+        }
+        let p = light_from(Lch { l: lo, c, h: hue })
+        let fits = true
+        for i in 0..3u64 { if p[i] < -0.002 || p[i] > 1.002 { fits = false } }
+        if fits || tries == 23 {
+            return ui.Color.from_rgb((part(p[0]) << 16) | (part(p[1]) << 8) | part(p[2]), 1.0)
+        }
+        c = if tries == 22 { 0.0 } else { c * 0.88 }
+    }
+    ui.Color.from_rgb(0, 1.0)
+}
+
+/// How far apart two colours are for reading, from 1 to 21.
+pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let x = bright([a.r, a.g, a.b]) + 0.05
+    let y = bright([b.r, b.g, b.b]) + 0.05
+    if x > y { x / y } else { y / x }
+}
+
+/// Colourfulness of the main colour. A grey source stays grey; any other becomes lively.
+fn lively(c: f32) -> f32 { if c < 0.02 { c } else { std.num.min<f32>(std.num.max<f32>(c, 0.12), 0.19) } }
+
+/// Which grounds a scheme stands on: hue and colourfulness, and four steps of tone.
+struct Ground { h: f32, c: f32, steps: [f32; 4] }
+
+fn tone_of(rgb: u32) -> f32 {
+    let y = bright([linear(((rgb >> 16) & 255).to_f32() / 255.0), linear(((rgb >> 8) & 255).to_f32() / 255.0), linear((rgb & 255).to_f32() / 255.0)])
+    if y > 0.008856 { 116.0 * std.f32.cbrt(y) - 16.0 } else { y * 903.3 }
+}
+
+/// A theme's colours. `ground` is its background, 0 to make one from `seed`, or 1 for black.
+pub fn themed(seed: u32, ground: u32, dark: bool) -> Scheme {
+    if ground == 0 { return if dark { dark_of(seed) } else { light_of(seed) } }
+    let base = lch(ground)
+    let t = if ground == 1 { 0.0 } else { std.num.min<f32>(std.num.max<f32>(tone_of(ground), if dark { 0.0 } else { 88.0 }), if dark { 24.0 } else { 98.0 }) }
+    let c = if ground == 1 { 0.0 } else { std.num.min<f32>(base.c, 0.06) }
+    let steps: [f32; 4] = if dark { [t, t + 5.0, t + 10.0, t + 15.0] } else { [t, t - 4.0, t - 6.0, t - 8.0] }
+    let g = Ground { h: base.h, c, steps }
+    if dark { on_ground(seed, 80.0, 20.0, 30.0, 90.0, g, 92.0, 82.0, 62.0, 36.0) } else { on_ground(seed, 38.0, 100.0, 88.0, 28.0, g, 10.0, 28.0, 46.0, 76.0) }
+}
+
+pub fn light_of(rgb: u32) -> Scheme { made(rgb, 40.0, 100.0, 90.0, 30.0, [98.0, 94.0, 92.0, 90.0], 10.0, 30.0, 50.0, 80.0) }
+pub fn dark_of(rgb: u32) -> Scheme { made(rgb, 80.0, 20.0, 30.0, 90.0, [6.0, 12.0, 17.0, 22.0], 90.0, 80.0, 60.0, 30.0) }
+
+fn made(rgb: u32, main: f32, on_main: f32, box: f32, on_box: f32, steps: [f32; 4], ink: f32, ink_two: f32, line: f32, line_two: f32) -> Scheme {
+    let seed = lch(rgb)
+    on_ground(rgb, main, on_main, box, on_box, Ground { h: seed.h, c: if lively(seed.c) < 0.02 { 0.0 } else { 0.009 }, steps }, ink, ink_two, line, line_two)
+}
+
+fn on_ground(rgb: u32, main: f32, on_main: f32, box: f32, on_box: f32, ground: Ground, ink: f32, ink_two: f32, line: f32, line_two: f32) -> Scheme {
+    let seed = lch(rgb)
+    let h = seed.h
+    let c = lively(seed.c)
+    let grey = c < 0.02
+    let third = h + 1.05
+    let c2 = if grey { c } else { 0.045 }
+    let c3 = if grey { 0.04 } else { 0.1 }
+    // Pale boxes in full colour would shout.
+    let soft: f32 = if box > 50.0 { 0.5 } else { 1.0 }
+    let n2 = if grey { 0.0 } else { 0.016 }
+    Scheme {
+        primary: tone(h, c, main), on_primary: tone(h, c, on_main), primary_container: tone(h, soft * c, box), on_primary_container: tone(h, c, on_box)
+        secondary_container: tone(h, c2, box), on_secondary_container: tone(h, c2, on_box)
+        tertiary: tone(third, c3, main), on_tertiary: tone(third, c3, on_main), tertiary_container: tone(third, soft * c3, box), on_tertiary_container: tone(third, c3, on_box), error_container: ui.Color.from_rgb(if main > 50.0 { 0x93000A } else { 0xFFDAD6 }, 1.0), on_error_container: ui.Color.from_rgb(if main > 50.0 { 0xFFDAD6 } else { 0x93000A }, 1.0)
+        surface: tone(ground.h, ground.c, ground.steps[0]), surface_container: tone(ground.h, ground.c, ground.steps[1]), surface_container_high: tone(ground.h, ground.c, ground.steps[2]), surface_container_highest: tone(ground.h, ground.c, ground.steps[3])
+        on_surface: tone(ground.h, std.num.min<f32>(ground.c, 0.02), ink), on_surface_variant: tone(h, n2, ink_two), outline: tone(h, n2, line), outline_variant: tone(h, n2, line_two)
+    }
+}

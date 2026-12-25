@@ -1,0 +1,118 @@
+/// Extensions that send the browser's traffic through proxies of their own, as those of VPN services do. The
+/// full engine has a relay for them (engine/steer.c). This side sees to it that everything else in Platelet
+/// takes the same way, or waits, and shows who is in charge.
+namespace platelet.state
+
+/// Where nobody listens.
+const NOWHERE: str = "socks5://127.0.0.1:9"
+
+pub struct Steer {
+    /// The extension in charge, which is kept in the settings. While it is named here nothing goes out directly.
+    pub id: str = ""
+    /// The engine has it running. Until then everything waits.
+    pub on: bool = false
+    /// The relay's address for the engine for calls, with its login, and a file with the one for our helpers.
+    pub calls: str = ""
+    pub door: str = ""
+    /// The card about it is open.
+    pub card: bool = false
+    /// When the engine may be started for it again, should it keep ending.
+    pub again: u64 = 0
+}
+
+/// Whether an extension handles the connection. The reader's own proxy comes first.
+pub fn App.steered(a: App) -> bool { a.proxy.is_empty() && !a.steer.id.is_empty() }
+
+/// Whether anything but a direct connection was asked for.
+pub fn App.routed(a: App) -> bool { !a.proxy.is_empty() || !a.steer.id.is_empty() }
+
+/// Whether that extension is still awaited.
+pub fn App.steer_waits(a: App) -> bool { a.steered() && !a.steer.on }
+
+fn App.steer_slot(a: App) -> Option<u64> {
+    for i in 0..a.addons.list.len() { if a.addons.list[i].slug == a.steer.id { return .Some(i) } }
+    .None
+}
+
+/// The extension's name without its advertising: "Windscribe - Free VPN" is "Windscribe".
+pub fn App.steer_name(a: App) -> str {
+    let whole = if a.steer_slot() is .Some(i) { a.addons.list[i].name.clone() } else { a.steer.id.clone() }
+    let end = whole.len()
+    for mark in [" - ", " – ", " — ", ": ", " | "] { let at = whole.find(mark) ?? 0; if at > 0 && at < end { end = at } }
+    whole[0..end].trim().clone()
+}
+
+/// The proxy that the engine for calls has to use.
+pub fn App.calls_way(a: App) -> str {
+    if !a.steered() { return a.proxy.clone() }
+    if a.steer.on { a.steer.calls.clone() } else { NOWHERE.clone() }
+}
+
+/// The settings name an extension that was in charge when Platelet ended. One that is gone or off is not awaited.
+fn App.await_steer(mut a: App) {
+    if a.steer_slot() is .Some(i) { if a.addons.list[i].on { return } }
+    a.steer = Steer {}
+}
+
+/// The engine says who steers: `ID on|waits CALLS DOOR`, or `-` for nobody.
+fn App.steering(mut a: App, line: str) {
+    let p = line.trim().split(" ")
+    let was = a.steer.id.clone()
+    if p.len() < 4 {
+        // Under the reader's own proxy no extension steers, but the one that did goes on after it.
+        if a.proxy.is_empty() { a.steer = Steer {} } else { a.steer.on = false }
+    } else {
+        a.steer.id = p[0].clone()
+        a.steer.on = p[1] == "on"
+        a.steer.calls = p[2].clone()
+        a.steer.door = p[3].clone()
+    }
+    if a.steer.id != was {
+        a.save()
+        if a.proxy.is_empty() { a.toast = if a.steer.id.is_empty() { "Your connection is direct again." } else { "${a.steer_name()} handles your connection now." } }
+    }
+    a.spread_way()
+}
+
+/// Tells everything that reaches the web by itself which way to take.
+fn App.spread_way(mut a: App) {
+    a.use_way()
+    a.push_again()
+    a.ask(.Way { to: if a.steered() { if a.steer.on { "@${a.steer.door}" } else { NOWHERE.clone() } } else { "" } })
+    if a.media is .On || a.media is .Starting { a.media_out.push("proxy ${a.calls_way()}") }
+}
+
+/// The relay lives in the full engine, so that has to run for as long as an extension steers.
+pub fn App.hold_steer(mut a: App) {
+    if !a.steered() || !(a.helper is .Off) || a.now < a.steer.again { return }
+    a.steer.again = a.now + 10
+    a.tell("steer ${a.steer.id}")
+}
+
+/// The commands behind the sign in the toolbar: nothing for the card, `off`, `open`, or `skip`.
+fn App.steer_do(mut a: App, what: str) {
+    if a.steer.id.is_empty() { a.toast = "No extension handles your connection."; return }
+    let slot = a.steer_slot()
+    match what {
+        "open" => { a.steer.card = false; a.tell("ext-page ${a.steer.id}") }
+        "off" => {
+            a.steer.card = false
+            if slot is .Some(i) { if a.addons.list[i].on { a.update_switch(i) } } else { a.steer_drop() }
+        }
+        "skip" => { a.steer.card = false; a.steer_drop() }
+        _ => a.steer.card = !a.steer.card
+    }
+}
+
+/// Goes on without the extension.
+fn App.steer_drop(mut a: App) {
+    if a.helper is .On || a.helper is .Starting { a.out.push("steer-not"); return }
+    a.steer = Steer {}
+    a.save()
+    a.spread_way()
+}
+
+/// An extension was turned off or removed. If the engine runs it says itself what follows from that.
+fn App.steer_lost(mut a: App, slug: str) {
+    if a.steer.id == slug && !(a.helper is .On || a.helper is .Starting) { a.steer_drop() }
+}

@@ -1,0 +1,18 @@
+/// The small window for a video. The engine does the work; this keeps the browser's side of it.
+namespace platelet.state
+
+/// The command: the video of the page in front into the small window, or the one there back.
+pub fn App.toggle_pip(mut a: App) {
+    if a.pip != 0 { a.tell("pip ${a.pip}") } else if a.status is .Web { a.tell("pip ${a.tabs[a.active].id}") } else { a.toast = "Picture in picture works on pages of the Full and Calls engines." }
+}
+
+pub fn App.pip_news(mut a: App, id: u64, how: str) {
+    if how.starts_with("on") {
+        a.pip = id
+        // On Wayland no program may keep itself above the others; the compositor's rules can.
+        if how.ends_with("wayland") { a.toast = "To keep it above other windows, add the rule from README to your compositor." }
+    } else if how == "off" { if a.pip == id { a.pip = 0 } } else { a.toast = "No video to show here yet." }
+}
+
+/// Whether the page in front has lent its video to the small window.
+pub fn App.pip_in_front(a: App) -> bool { a.pip != 0 && a.status is .Web && a.tabs[a.active].id == a.pip }

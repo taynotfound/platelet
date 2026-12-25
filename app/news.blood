@@ -1,0 +1,244 @@
+/// Hacker News as Platelet shows it: a list of stories, and threads that fold.
+/// Read from the page's own HTML, so it asks the site for nothing more.
+namespace platelet.news
+
+pub struct Story {
+    pub title: str
+    pub url: str
+    pub site: str
+    pub points: str
+    pub user: str
+    pub age: str
+    /// Address of its thread, and how many comments that has. Job posts have no thread.
+    pub item: str
+    pub count: str
+}
+
+pub struct Comment { pub id: str, pub user: str, pub age: str, pub depth: u64, pub html: str }
+
+pub struct Board {
+    pub stories: Vec<Story> = []
+    /// Address of the next page of stories, or "".
+    pub more: str = ""
+    /// The story's own words, on a thread.
+    pub words: str = ""
+    pub comments: Vec<Comment> = []
+    pub thread: bool = false
+    /// Comments the reader has closed.
+    pub folded: Vec<str> = []
+}
+
+/// The site's own sections.
+pub const PLACES: [str; 12] = ["Top", "news", "New", "newest", "Best", "best", "Ask", "ask", "Show", "show", "Jobs", "jobs"]
+
+/// Deeper replies are drawn no further in than this.
+const DEEPEST: u64 = 9
+
+/// What stands between `a` and the next `b`, or "".
+fn cut(s: str, a: str, b: str) -> str {
+    let at = s.find(a) ?? return ""
+    let rest: str = s[at + a.len()..s.len()].clone()
+    let end = rest.find(b) ?? return ""
+    rest[0..end].clone()
+}
+
+/// The words in some HTML.
+fn words(html: str) -> str { platelet.doc.parse(html).text.trim().clone() }
+
+/// The number a text starts with, or "".
+fn number(s: str) -> str {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) >= '0' && s.byte(n) <= '9' { n += 1 }
+    s[0..n].clone()
+}
+
+fn age_of(row: str) -> str {
+    let bits = cut(row, "<span class=\"age\"", "</a>").split(">")
+    bits[bits.len() - 1].replace("&nbsp;", " ")
+}
+
+fn story(row: str) -> Option<Story> {
+    let line = cut(row, "<span class=\"titleline\">", "</tr>")
+    if line.is_empty() { return .None }
+    let link = cut(line, "<a href=\"", "</a>")
+    let split = link.find("\"") ?? return .None
+    let close = link.find(">") ?? return .None
+    let under = cut(row, "class=\"subtext\"", "</td>")
+    let item = ""
+    let count = ""
+    for part in under.split("<a href=\"") {
+        if !part.starts_with("item?id=") { continue }
+        item = part[0..part.find("\"") ?? 0].clone()
+        let label = cut(part, ">", "</a>")
+        if label.contains("comment") { count = number(label) } else if label == "discuss" { count = "0" }
+    }
+    .Some(Story {
+        title: words(link[close + 1..link.len()].clone())
+        url: link[0..split].clone().replace("&amp;", "&").clone()
+        site: words(cut(line, "<span class=\"sitestr\">", "</span>"))
+        points: number(cut(cut(under, "<span class=\"score\"", "/span>"), ">", "<"))
+        user: words(cut(cut(under, "<a href=\"user?id=", "/a>"), ">", "<"))
+        age: age_of(under), item, count
+    })
+}
+
+fn comment(row: str) -> Option<Comment> {
+    let id = cut(row, "id=\"", "\"")
+    let from = row.find("<div class=\"commtext") ?? return .None
+    let rest: str = row[from..row.len()].clone()
+    let open = rest.find(">") ?? return .None
+    let end = rest.find("<div class=\"reply\"") ?? rest.len()
+    if end <= open { return .None }
+    for i in 0..id.len() { if id.byte(i) < '0' || id.byte(i) > '9' { return .None } }
+    .Some(Comment {
+        id, user: words(cut(cut(row, "<a href=\"user?id=", "/a>"), ">", "<")), age: age_of(row)
+        depth: std.num.parse_u64(cut(row, "indent=\"", "\"")) ?? 0
+        html: rest[open + 1..end].clone()
+    })
+}
+
+/// Reads a page of Hacker News. `.None` for its other pages, which are shown as they are.
+pub fn read(source: str, url: str) -> Option<Board> {
+    if platelet.url.host(url) != "news.ycombinator.com" { return .None }
+    let page = cut("$url?", ".com/", "?")
+    let thread = page == "item"
+    let known = page.is_empty() || page == "front" || page == "active"
+    for i in 0..PLACES.len() / 2 { if PLACES[i * 2 + 1] == page { known = true } }
+    if !thread && !known { return .None }
+    let b = Board { thread }
+    let rows = source.split("<tr class=\"athing")
+    for i in 1..rows.len() {
+        if rows[i].starts_with(" comtr") { if comment(rows[i]) is .Some(c) { b.comments.push(move c) } }
+        else if story(rows[i]) is .Some(x) { b.stories.push(move x) }
+    }
+    // A link to a single comment has no story of its own.
+    if b.stories.len() == 0 { return .None }
+    if thread { b.words = cut(source, "<div class=\"toptext\">", "</div>") }
+    let tail = source.find("class='morelink'") ?? 0
+    if tail > 0 {
+        let before: str = source[source.floor_char_boundary(tail - std.num.min<u64>(tail, 200))..tail].clone()
+        let bits = before.split("href='")
+        let last = bits[bits.len() - 1]
+        b.more = last[0..last.find("'") ?? 0].clone().replace("&amp;", "&").clone()
+    }
+    .Some(move b)
+}
+
+fn safe(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;") }
+
+/// How many replies hang below comment `i`.
+fn below(b: Board, i: u64) -> u64 {
+    let n = i + 1
+    while n < b.comments.len() && b.comments[n].depth > b.comments[i].depth { n += 1 }
+    n - i - 1
+}
+
+pub fn Board.toggle(mut b: Board, id: str) {
+    for i in 0..b.folded.len() { if b.folded[i] == id { let _ = b.folded.remove(i) ?? return; return } }
+    b.folded.push(id.clone())
+}
+
+/// A comment's words, with the parts it quotes set apart. Readers mark those with a `>`.
+fn body(html: str) -> str {
+    let out = ""
+    for part in html.split("<p>") {
+        let p = part.trim()
+        if p.is_empty() { continue }
+        if p.starts_with("&gt;") {
+            let said = p.clone()
+            while said.starts_with("&gt;") { said = said[4..said.len()].trim().clone() }
+            out.push("<blockquote><p><i>$said</i></p></blockquote>")
+        } else { out.push("<p>$p</p>") }
+    }
+    out
+}
+
+/// A thread as a page: replies stand under what they answer. Each comment begins with a heading of
+/// level 6, which nothing written there can contain, and whose link folds it.
+pub fn Board.page(b: Board) -> platelet.doc.Page {
+    let t = b.stories[0]
+    let h = "<title>${safe(t.title)}</title><h2><a href=\"${safe(t.url)}\">${safe(t.title)}</a></h2><p>"
+    if !t.site.is_empty() { h.push("${safe(t.site)} · ") }
+    if !t.points.is_empty() { h.push("${t.points} points · ") }
+    if !t.user.is_empty() { h.push("<a href=\"user?id=${safe(t.user)}\">${safe(t.user)}</a> · ") }
+    h.push("${safe(t.age)} · ${b.comments.len()} comments</p>")
+    if !b.words.is_empty() { h.push(body(b.words)) }
+    let i: u64 = 0
+    while i < b.comments.len() {
+        let c = b.comments[i]
+        let deep = std.num.min<u64>(c.depth, DEEPEST)
+        let shut = b.folded.contains(c.id)
+        h.push("<blockquote>".repeat(deep))
+        h.push("<h6><a href=\"fold:${c.id}\">${safe(if c.user.is_empty() { "[deleted]" } else { c.user })}</a></h6>")
+        if !shut { h.push(body(c.html)) }
+        h.push("</blockquote>".repeat(deep))
+        i += if shut { below(b, i) + 1 } else { 1 }
+    }
+    if !b.more.is_empty() { h.push("<hr><p><a href=\"${safe(b.more)}\">More comments</a></p>") }
+    platelet.doc.parse(h)
+}
+
+/// Room between the edge of a card and its words.
+pub const PAD: f32 = 20.0
+const HEAD: f32 = 36.0
+
+fn plain_line(h: f32, card: platelet.layout.Card) -> platelet.layout.Line {
+    platelet.layout.Line { kind: .Para, x: 0.0, h, text_h: h, quote: 0, marker: 0, first: 0, end: 0, card }
+}
+
+/// Puts every comment that starts a conversation on a card, together with all its replies.
+pub fn on_cards(from: platelet.layout.Layout, width: f32) -> platelet.layout.Layout {
+    let out = platelet.layout.Layout { segs: from.segs.clone(), width }
+    let open = false
+    let after = false
+    for i in 0..from.lines.len() {
+        let line = from.lines[i]
+        let head = line.kind is .Heading { level } && level == 6
+        let gap = line.first == line.end && line.kind is .Para
+        let next = i + 1 < from.lines.len() && from.lines[i + 1].kind is .Heading { level } && level == 6
+        // The spaces around a header are set below, where it is known what it follows.
+        if gap && next { continue }
+        let ends = line.kind is .Rule || i + 1 == from.lines.len()
+        if open && ((head && line.quote == 0) || ends) { out.lines.push(plain_line(24.0, .Bottom)); open = false }
+        if head {
+            if line.quote == 0 {
+                out.lines.push(plain_line(12.0, .None))
+                out.lines.push(plain_line(20.0, .Top))
+                open = true
+            } else { out.lines.push(platelet.layout.Line { quote: line.quote, ..plain_line(16.0, .Middle) }) }
+            out.lines.push(platelet.layout.Line { h: HEAD, text_h: HEAD, card: .Middle, ..line })
+            after = true
+            continue
+        }
+        if line.kind is .Rule { continue }
+        let h = if gap && after { 6.0 } else { line.h }
+        after = false
+        out.lines.push(platelet.layout.Line { h, card: if open { .Middle } else { .None }, ..line })
+    }
+    move out
+}
+
+/// What the header of comment `id` says besides the name.
+pub struct Head { pub age: str, pub replies: u64, pub shut: bool, pub author: bool }
+
+pub fn Board.head(b: Board, id: str) -> Option<Head> {
+    for i in 0..b.comments.len() {
+        let c = b.comments[i]
+        if c.id == id { return .Some(Head { age: c.age.clone(), replies: below(b, i), shut: b.folded.contains(id), author: !c.user.is_empty() && c.user == b.stories[0].user }) }
+    }
+    .None
+}
+
+pub const TOP: f32 = 76.0
+pub const ROW: f32 = 83.0
+pub const END: f32 = 88.0
+
+/// The list as lines, so that it scrolls like any page: the sections, the stories and the way on.
+pub fn Board.lines(b: Board, width: f32) -> platelet.layout.Layout {
+    let out = platelet.layout.Layout { width }
+    for i in 0..b.stories.len() + 2 {
+        let h = if i == 0 { TOP } else if i <= b.stories.len() { ROW } else { END }
+        out.lines.push(platelet.layout.Line { kind: .Para, x: 0.0, h, text_h: h, quote: 0, marker: 0, first: 0, end: 0 })
+    }
+    move out
+}

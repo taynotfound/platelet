@@ -1,0 +1,114 @@
+namespace platelet.state
+
+test "keys of the reader's own" {
+    let b = read_binds("# mine\nctrl+Shift+Y split\n\ngx open https://a.example/\nbad\nf6 reader\n")
+    assert b.len() == 3
+    assert b[0].keys == "ctrl+shift+y" && b[0].act == "split"
+    assert b[1].keys == "gx" && b[1].act == "open https://a.example/"
+    let held = ui.Mods { cmd: true, shift: true }
+    assert same_chord(b[0].keys, .Char { ch: 'Y' }, held)
+    assert same_chord(b[0].keys, .Char { ch: 'y' }, held)
+    assert !same_chord(b[0].keys, .Char { ch: 'y' }, ui.Mods { cmd: true })
+    assert same_chord("f6", .F { n: 6 }, ui.Mods {})
+    assert same_chord("ctrl++", .Char { ch: '+' }, ui.Mods { cmd: true })
+    assert chord("gx") is .None
+    assert chord("ctrl+tab") is .Some(_)
+}
+
+test "letters, commands and the palette" {
+    let a = App {}
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Do { text: "wm" }, mut c)
+    assert a.wm && a.letters && a.bar_h() == 0.0 && a.top_h() == 0.0
+    assert a.page_h() == a.h - STATUS
+    a.update(.NewTab, mut c)
+    assert a.tabs.len() == 2 && a.deck.open && a.deck.kind == .Open
+    a.update(.DeckAway, mut c)
+    // Two letters make one command, and a stray one is dropped.
+    a.update(.Press { key: "g" }, mut c)
+    assert a.chord == "g"
+    a.update(.Press { key: "s" }, mut c)
+    assert a.chord.is_empty() && a.tabs[a.active].url == "platelet://settings"
+    a.update(.Press { key: "K" }, mut c)
+    assert a.active == 0
+    a.update(.Press { key: ":" }, mut c)
+    assert a.deck.open && a.deck.kind == .All && a.deck.items.len() > 40
+    a.deck.field.set("bookmarks")
+    a.fill_deck()
+    assert a.deck.items[0].act == "bookmarks"
+    a.update(.DeckGo, mut c)
+    assert !a.deck.open && a.tabs[0].url == "platelet://bookmarks"
+    a.update(.Do { text: "nonsense" }, mut c)
+    assert a.toast.contains("nonsense")
+}
+
+test "every letter leads to a command" {
+    for i in 0..LETTERS.len() / 2 {
+        let act: str = LETTERS[i * 2 + 1].clone()
+        let name: str = act[0..act.find(" ") ?? act.len()].clone()
+        let known = name == "scroll" || name == "page" || name == "top" || name == "bottom"
+        for j in 0..COMMANDS.len() / 3 { if COMMANDS[j * 3] == name { known = true } }
+        assert known
+        // No key may hide another behind it.
+        for j in 0..LETTERS.len() / 2 { assert i == j || !LETTERS[j * 2].starts_with(LETTERS[i * 2]) }
+    }
+}
+
+test "two pages side by side, and a site's own settings" {
+    let a = App { helper: .On }
+    a.tabs = [Tab { id: 1, url: "https://a.example/", full: true, live: true }, Tab { id: 2, url: "https://b.example/" }]
+    a.status = .Web
+    a.split_with(2)
+    assert a.tabs[1].live && a.tabs[1].full
+    assert a.out.contains("load 2 https://b.example/") && a.out.contains("show 1 2 0")
+    a.accept_event(.Front { id: 2 })
+    assert a.active == 1 && a.show_line() == "show 2 1 1"
+    // The page beside stays awake.
+    a.now = 1000
+    a.doze()
+    a.now = 2000
+    a.doze()
+    for l in a.out { assert !l.starts_with("nap ") }
+    a.unsplit()
+    assert a.show_line() == "show 2"
+    a.set_zoom(1.5)
+    assert a.zoom_for("b.example") == 1.5 && a.zoom_for("a.example") == 1.0
+    a.toggle_ads()
+    assert a.ads_here() && a.out.contains("free b.example")
+}
+
+test "AI tools act only when let" {
+    let a = App { helper: .On, agents: true }
+    a.tabs = [Tab { id: 1, url: "https://a.example/", full: true, live: true }]
+    a.status = .Web
+    assert (a.agent(3, "act - click\\tBuy") ?? "").starts_with("no ")
+    a.act = true
+    assert a.agent(3, "act 1 click\\tBuy") is .None
+    assert a.out.contains("act 1 click\\tBuy")
+}
+
+test "proxies and profiles are looked at before they are used" {
+    assert(platelet.state.proxy_fault("socks5://127.0.0.1:9050") == "")
+    assert(platelet.state.proxy_fault("") == "")
+    for bad in ["127.0.0.1:9050", "ftp://a:1", "http://a", "http://u:p@a:1", "http://a:b", "http://a:70000", "http://:80"] { assert(!platelet.state.proxy_fault(bad).is_empty()) }
+    assert(platelet.state.good_name("work-2"))
+    for bad in ["", "Work", "a b", "../x", "-x"] { assert(!platelet.state.good_name(bad)) }
+}
+
+test "with a proxy nothing is fetched past it" {
+    let a = platelet.state.App {}
+    a.set_proxy("socks5://127.0.0.1:9050")
+    a.visit("https://example.com/")
+    assert(a.jobs.is_empty())
+    a.helper = .Missing
+    a.visit("https://example.org/")
+    assert(a.jobs.is_empty())
+    assert(a.status is .Failed { .. })
+}
+
+test "a size stays within what the window can do" {
+    assert(platelet.state.good_size("125") == 125)
+    assert(platelet.state.good_size("5") == 80)
+    assert(platelet.state.good_size("900") == 160)
+    assert(platelet.state.good_size("large") == 100)
+}

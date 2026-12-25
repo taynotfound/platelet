@@ -1,0 +1,309 @@
+/// The link to the full web engine: the lines sent to it, and the ones that come back.
+/// `engine/webkit.c` is the other end.
+namespace platelet.web
+
+pub struct Item { pub ix: u32, pub on: bool, pub picked: bool, pub label: str }
+
+/// An open `<select>` list, in the engine's pixels.
+pub struct Menu { pub x: f32, pub y: f32, pub w: f32, pub items: Vec<Item> }
+
+pub enum Event {
+    Ready
+    Frame { id: u64, buffer: u64, w: u64, h: u64 }
+    /// A picture of the page in the side panel.
+    AsideFrame { id: u64, buffer: u64, w: u64, h: u64 }
+    /// The text picked on a page, as it was asked for.
+    Picked { id: u64, text: str }
+    /// Whether quoted text went into the panel's writing field.
+    Handed { id: u64, ok: bool }
+    /// "Ask the side panel" was chosen in a page's menu.
+    AskAside { id: u64, picked: bool }
+    Title { id: u64, text: str }
+    Url { id: u64, url: str }
+    Progress { id: u64, percent: u32 }
+    Started { id: u64 }
+    Done { id: u64 }
+    History { id: u64, back: bool, forward: bool }
+    Failed { id: u64, why: str }
+    /// A page asks for a new tab.
+    Opened { id: u64, url: str }
+    /// The same, without leaving the tab in front.
+    OpenedBehind { id: u64, url: str }
+    /// A page opened a window, which the engine already runs under the number `made`.
+    Popup { id: u64, made: u64, url: str }
+    /// A link meant for another program.
+    External { id: u64, url: str }
+    /// Something the page wants to know; `answer SEQ` replies.
+    Asked { id: u64, seq: u64, kind: str, host: str, text: str, preset: str }
+    /// The page fills the screen, or stops doing so.
+    Full { id: u64, on: bool }
+    Sound { id: u64, on: bool }
+    /// A safe page loaded something unsafe.
+    Mixed { id: u64 }
+    /// A video went into the small window, came back, or none was found.
+    Pip { id: u64, how: str }
+    PipBack { id: u64 }
+    /// Whether a sideways swipe would find nothing to scroll.
+    SwipeSays { id: u64, free: bool }
+    /// The site's picture: 32 by 32 pixels as base64.
+    Icon { id: u64, data: str }
+    Text { id: u64, text: str }
+    /// A letter that no field of the page wants, when letters are commands.
+    Letter { id: u64, key: str }
+    Hinted { id: u64, what: str }
+    /// The page boiled down to its article, as HTML. Empty when there is none.
+    Article { id: u64, html: str }
+    /// A sign-in was sent: site, name and password, with tabs between them.
+    Typed { id: u64, line: str }
+    /// A page wants a passkey, or has given up on one.
+    Passkey { id: u64, line: str }
+    /// The site's own search: its name and address, or "".
+    OwnSearch { id: u64, text: str }
+    Zapped { id: u64, ok: bool }
+    /// A page needs WebGPU, which only the engine for calls has. The host is the engine's word.
+    WantsGpu { id: u64, host: str }
+    /// A line about web push, as it came. See push.blood.
+    Push { line: str }
+    /// The reader clicked into the page beside the one in front.
+    Front { id: u64 }
+    /// A page was written to `path`, or not if that is empty.
+    Pdf { path: str }
+    /// The sign-ins of a site, for the other engine.
+    Cookies { text: str }
+    /// Sites with sign-ins in another browser, each with the count of its cookies.
+    Signins { text: str }
+    SigninsBad { why: str }
+    SigninsIn { count: u64 }
+    /// A page has left memory, or stays because something is being written in it.
+    Napped { id: u64, asleep: bool }
+    Found { id: u64, count: u64 }
+    Search { id: u64, text: str }
+    Fetch { seq: u64, what: str, rest: str }
+    Cleared { ok: bool }
+    /// The address that is about to be reported as failed.
+    FailedAt { id: u64, url: str }
+    /// A page was not opened; see `platelet.state.Stopped`.
+    Stopped { id: u64, why: str, url: str }
+    /// How much was blocked on a page: the count, then hosts with theirs.
+    Shield { id: u64, rest: str }
+    /// An extension opens a page, its own or on the web.
+    AddonOpens { url: str }
+    /// The same, without leaving the tab in front.
+    AddonOpensBehind { url: str }
+    /// An extension asks for more than it was installed with.
+    AddonAsks { slug: str, wants: Vec<str> }
+    /// The banner on another store was clicked, for `slug` or for none.
+    Store { slug: str }
+    AddonCloses { id: u64 }
+    AddonShows { id: u64 }
+    /// To place `to` in the row of tabs; -1 is its end.
+    AddonMoves { id: u64, to: i64 }
+    AddonOn { slug: str }
+    AddonBad { slug: str, why: str }
+    /// Who handles the connection: `ID on|waits CALLS DOOR`, or `-`.
+    Steering { line: str }
+    /// A link to a site the light engine shows.
+    Hop { url: str }
+    /// What the pointer is over: 1 for a link, 2 for a text field.
+    Hover { id: u64, kind: u32, link: str }
+    MenuOpen { id: u64, x: f32, y: f32, w: f32 }
+    MenuItem { id: u64, item: Item }
+    MenuClosed
+    /// The page's own menu asked to paste.
+    WantPaste
+    Copied { text: str }
+    Saved { path: str }
+    /// The ad filter: ready to use, not made yet, or refused.
+    Filter { ready: bool, why: str }
+    Unknown
+}
+
+/// Takes the next word off `rest`.
+fn word(mut rest: str) -> str {
+    let cut = rest.find(" ") ?? rest.len()
+    let w: str = rest[0..cut].clone()
+    let from = if cut < rest.len() { cut + 1 } else { cut }
+    rest = rest[from..rest.len()].clone()
+    w
+}
+
+fn num(mut rest: str) -> u64 { std.num.parse_u64(word(mut rest)) ?? 0 }
+
+/// Writes line breaks out, so any text fits on one line.
+pub fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\r\n", "\n").replace("\n", "\\n").replace("\t", "\\t") }
+
+pub fn unescape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' && i + 1 < s.len() {
+            i += 1
+            out.push_byte(if s.byte(i) == 'n' { '\n' } else if s.byte(i) == 't' { '\t' } else { s.byte(i) })
+        } else { out.push_byte(c) }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+pub fn parse(line: str) -> Event {
+    let rest = line.clone()
+    let kind = word(mut rest)
+    match kind {
+        "ready" => return .Ready
+        "push-live" | "push-made" | "push-fail" | "push-msg" | "push-click" | "push-ask" | "push-drop" | "push-note" | "push-took" | "push-off" | "push-open" | "push-front" => return .Push { line: line.clone() }
+        "menu-close" => return .MenuClosed
+        "ext-open" => return .AddonOpens { url: move rest }
+        "ext-behind" => return .AddonOpensBehind { url: move rest }
+        "ext-ask" => {
+            let slug = word(mut rest)
+            let wants: Vec<str> = []
+            for w in rest.split(" ") { if !w.is_empty() { wants.push(w.clone()) } }
+            return .AddonAsks { slug, wants }
+        }
+        "store" => return .Store { slug: rest.trim().clone() }
+        "want-paste" => return .WantPaste
+        "dl" => { let seq = num(mut rest); let what = word(mut rest); return .Fetch { seq, what, rest: move rest } }
+        "cleared" => return .Cleared { ok: rest == "1" }
+        "ext-on" => return .AddonOn { slug: word(mut rest) }
+        "steering" => return .Steering { line: move rest }
+        "ext-bad" => { let slug = word(mut rest); return .AddonBad { slug, why: move rest } }
+        "clip" => return .Copied { text: unescape(rest) }
+        "download" => return .Saved { path: move rest }
+        "filter-ready" => return .Filter { ready: true, why: "" }
+        "filter-missing" => return .Filter { ready: false, why: "" }
+        "filter-fail" => return .Filter { ready: false, why: move rest }
+        _ => {}
+    }
+    let id = num(mut rest)
+    match kind {
+        "aside-frame" => {
+            let buffer = num(mut rest)
+            let w = num(mut rest)
+            .AsideFrame { id, buffer, w, h: num(mut rest) }
+        }
+        "picked" => .Picked { id, text: unescape(rest) }
+        "handed" => .Handed { id, ok: rest == "ok" }
+        "ask-aside" => .AskAside { id, picked: rest == "picked" }
+        "frame" => {
+            let buffer = num(mut rest)
+            let w = num(mut rest)
+            .Frame { id, buffer, w, h: num(mut rest) }
+        }
+        "title" => .Title { id, text: move rest }
+        "url" => .Url { id, url: move rest }
+        "progress" => .Progress { id, percent: num(mut rest).to_u32() }
+        "start" => .Started { id }
+        "done" => .Done { id }
+        "history" => { let back = num(mut rest) == 1; .History { id, back, forward: num(mut rest) == 1 } }
+        "failed-at" => .FailedAt { id, url: move rest }
+        "stopped" => { let why = word(mut rest); .Stopped { id, why, url: move rest } }
+        "shield" => .Shield { id, rest: move rest }
+        "fail" => .Failed { id, why: move rest }
+        "open" => .Opened { id, url: move rest }
+        "open-behind" => .OpenedBehind { id, url: move rest }
+        "popup" => { let made = num(mut rest); .Popup { id, made, url: move rest } }
+        "external" => .External { id, url: move rest }
+        "full" => .Full { id, on: rest == "1" }
+        "sound" => .Sound { id, on: rest == "1" }
+        "mixed" => .Mixed { id }
+        "pip" => .Pip { id, how: move rest }
+        "pip-tab" => .PipBack { id }
+        "swipe" => .SwipeSays { id, free: rest == "1" }
+        "icon" => .Icon { id, data: move rest }
+        "napped" => .Napped { id, asleep: rest == "1" }
+        "text" => .Text { id, text: unescape(rest) }
+        "press" => .Letter { id, key: move rest }
+        "hinted" => .Hinted { id, what: move rest }
+        "article" => .Article { id, html: unescape(rest) }
+        "typed" => .Typed { id, line: rest.clone() }
+        "passkey" => .Passkey { id, line: rest.clone() }
+        "own-search" => .OwnSearch { id, text: unescape(rest) }
+        "zapped" => .Zapped { id, ok: rest == "1" }
+        "front" => .Front { id }
+        "webgpu" => .WantsGpu { id, host: word(mut rest) }
+        "pdf" => .Pdf { path: unescape(rest) }
+        "cookies" => .Cookies { text: move rest }
+        "signins" => .Signins { text: move rest }
+        "signins-bad" => .SigninsBad { why: move rest }
+        "signins-in" => .SigninsIn { count: num(mut rest) }
+        "found" => .Found { id, count: num(mut rest) }
+        "search" => .Search { id, text: unescape(rest) }
+        "ask" => {
+            let seq = num(mut rest)
+            let kind = word(mut rest)
+            let p = rest.split("\t")
+            if p.len() != 3 { return .Unknown }
+            .Asked { id, seq, kind, host: p[0].clone(), text: unescape(p[1]), preset: unescape(p[2]) }
+        }
+        "ext-close" => .AddonCloses { id }
+        "ext-front" => .AddonShows { id }
+        "ext-move" => .AddonMoves { id, to: rest.parse_i64() ?? -1 }
+        "hop" => .Hop { url: move rest }
+        "hover" => { let kind = num(mut rest).to_u32(); .Hover { id, kind, link: move rest } }
+        "menu" => {
+            let x = num(mut rest).to_f32()
+            let y = num(mut rest).to_f32()
+            .MenuOpen { id, x, y, w: num(mut rest).to_f32() }
+        }
+        "item" => {
+            let ix = num(mut rest).to_u32()
+            let on = num(mut rest) == 1
+            let picked = num(mut rest) == 1
+            .MenuItem { id, item: Item { ix, on, picked, label: move rest } }
+        }
+        _ => .Unknown
+    }
+}
+
+/// GDK's bits for held modifiers.
+pub fn mods(m: ui.Mods) -> u32 {
+    let bits: u32 = 0
+    if m.shift { bits += 1 }
+    if m.cmd { bits += 4 }
+    if m.opt { bits += 8 }
+    bits
+}
+
+/// The X keysym of a key, or 0 for one pages never see.
+pub fn keysym(k: ui.KeyIn) -> u32 {
+    match k {
+        .Tab => 65289
+        .Enter => 65293
+        .Escape => 65307
+        .Backspace => 65288
+        .Space => 32
+        .Insert => 65379
+        .Delete => 65535
+        .Home => 65360
+        .Left => 65361
+        .Up => 65362
+        .Right => 65363
+        .Down => 65364
+        .PageUp => 65365
+        .PageDown => 65366
+        .End => 65367
+        .F { n } => 65469 + n.to_u32()
+        .Char { ch } => if ch < 256 { ch } else { 0x01000000 + ch }
+        _ => 0
+    }
+}
+
+/// Letters that are the browser's with Ctrl, and with Ctrl and Shift.
+const PLAIN: [u32; 24] = ['l', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
+const SHIFTED: [u32; 9] = ['t', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a']
+
+/// Whether a chord belongs to the browser rather than the page.
+pub fn ours(k: ui.KeyIn, m: ui.Mods) -> bool {
+    if m.cmd && !m.opt {
+        if k is .Tab { return true }
+        if k is .Char { ch } {
+            if m.shift { for c in SHIFTED { if ch == c || ch == c - 32 { return true } } }
+            for c in PLAIN { if ch == c { return true } }
+        }
+        return false
+    }
+    if m.opt { return k is .Left || k is .Right || k is .Char { ch } && (ch == 'p' || ch == 'P') }
+    if k is .F { n } { return n == 5 || n == 3 || n == 11 || n == 12 }
+    false
+}

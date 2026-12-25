@@ -1,0 +1,142 @@
+/// Web push: messages from sites that are not open. The engine for calls holds the subscriptions and their
+/// keys, and shows a message to the site's own program. `engine/push.c` waits for messages at the push
+/// service. The two never meet, so their lines pass through here. Nothing runs while no site is subscribed.
+namespace platelet.state
+
+pub const MOZILLA_PUSH: str = "wss://push.services.mozilla.com/"
+pub const NTFY_PUSH: str = "https://ntfy.sh/"
+
+/// A subscription, as far as the browser needs to know it.
+pub struct Heard { pub channel: str, pub origin: str }
+
+pub struct Push {
+    /// The push service, or "" for none. Off until the reader chooses one.
+    pub service: str = ""
+    pub live: Vec<Heard> = []
+    /// The program that waits.
+    pub state: Helper = Helper.Off
+    pub out: Vec<str> = []
+    pub wake: i32 = -1
+    pub ready: bool = false
+    /// Not to be started again before this time.
+    pub retry: u64 = 0
+    /// Until then the engine for calls is at work on a message, and stays.
+    pub busy: u64 = 0
+}
+
+/// Reads the list of subscriptions, "CHANNEL ORIGIN" one after the other.
+fn heard(words: Vec<str>) -> Vec<Heard> {
+    let out: Vec<Heard> = []
+    let i: u64 = 0
+    while i + 1 < words.len() { out.push(Heard { channel: words[i].clone(), origin: words[i + 1].clone() }); i += 2 }
+    out
+}
+
+/// Takes in the file `engine/push.c` keeps, to know at the start whether anything is to be waited for.
+pub fn App.read_push(mut a: App, text: str) {
+    for l in text.split("\n") {
+        let p = l.split(" ")
+        if p.len() == 4 && p[0] == "chan" { a.push.live.push(Heard { channel: p[1].clone(), origin: p[2].clone() }) }
+    }
+}
+
+/// Whether the program that waits should run now.
+pub fn App.push_due(a: App) -> bool {
+    // An extension that handles the connection has to be there first.
+    if a.steer_waits() { return false }
+    if !(a.push.state is .Off) || a.past.folder.is_empty() { return false }
+    a.push.out.len() > 0 || (!a.push.service.is_empty() && !(a.media is .Missing) && a.push.live.len() > 0 && a.now >= a.push.retry)
+}
+
+/// The first lines for it, ahead of what waits already.
+pub fn App.push_greet(mut a: App) {
+    if !a.push.service.is_empty() { a.push.out.insert(0, "service ${a.push.service}") catch { _ => {} } }
+    a.push.out.insert(0, "home ${a.past.folder}/push") catch { _ => {} }
+    if a.steered() { a.push.out.insert(0, "door ${a.steer.door}") catch { _ => {} } }
+}
+
+/// It ended, because nobody is subscribed any more or for another reason.
+pub fn App.push_gone(mut a: App) {
+    a.push.state = .Off
+    a.push.out = []
+    a.push.wake = -1
+    a.push.retry = a.now + 20
+}
+
+fn App.push_live_line(a: App) -> str {
+    let l = "push-live"
+    for s in a.push.live { l.push(" ${s.channel} ${s.origin}") }
+    l
+}
+
+/// What the engine for calls has to know, when it starts and after a change.
+fn App.push_tell(mut a: App) {
+    a.media_out.push("push ${bit(!a.push.service.is_empty())}")
+    a.media_out.push(a.push_live_line())
+}
+
+/// Ends the subscriptions of a site: the reader took back a permission, or removed the site's data.
+fn App.push_forget(mut a: App, host: str) {
+    for s in a.push.live { if platelet.url.host(s.origin) == host { a.push.out.push("push-drop-host $host"); return } }
+}
+
+fn App.push_forget_all(mut a: App) { if a.push.live.len() > 0 { a.push.out.push("push-drop-all") } }
+
+/// The address of a push service as the reader may write it, or none if it cannot be one.
+pub fn push_service(text: str) -> Option<str> {
+    let t = text.trim()
+    if t == "off" || t.is_empty() { return .Some("") }
+    if t == "mozilla" { return .Some(MOZILLA_PUSH) }
+    if t == "ntfy" { return .Some(NTFY_PUSH) }
+    for i in 0..t.len() { if t.byte(i) <= ' ' || t.byte(i) == '?' || t.byte(i) == '#' || t.byte(i) == '@' { return .None } }
+    let safe = t.starts_with("wss://") || t.starts_with("https://")
+    let open = t.starts_with("ws://") || t.starts_with("http://")
+    if !safe && !open { return .None }
+    let at = (t.find("://") ?? return .None) + 3
+    let host = platelet.url.host("https://${t[at..t.len()]}")
+    // In the open only on this computer or the home network.
+    if host.is_empty() || (open && !platelet.url.local(host)) { return .None }
+    .Some(if t[at..t.len()].contains("/") { t.clone() } else { "$t/" })
+}
+
+fn App.set_push(mut a: App, text: str) {
+    let to = push_service(text) ?? { a.toast = "It looks like wss://push.example.com or https://ntfy.example.com, or say off or ntfy."; return }
+    if to == a.push.service { return }
+    if a.media is .Missing && !to.is_empty() { a.offer = .Open }
+    // A subscription is good with one service only.
+    a.push_forget_all()
+    a.push.live = []
+    a.push.service = to.clone()
+    a.push.retry = 0
+    if a.push.state is .On && !to.is_empty() { a.push.out.push("service $to") }
+    if a.media is .On { a.push_tell() }
+    a.save()
+    a.toast = if to.is_empty() { "Sites are only heard while they are open." } else { "On. Now allow notifications on a site that is open in the engine for calls." }
+}
+
+/// The way to the web has changed, which the program learns only at its start.
+fn App.push_again(mut a: App) { if a.push.state is .On { a.push.out.push("quit") } }
+
+/// Takes one line of either side and hands it on.
+fn App.pushed(mut a: App, line: str) {
+    let p = line.split(" ")
+    match p[0] {
+        // From the program that waits.
+        "push-live" => {
+            let words: Vec<str> = []
+            for i in 1..p.len() { if !p[i].is_empty() { words.push(p[i].clone()) } }
+            a.push.live = heard(words)
+            if a.media is .On { a.media_out.push(line.clone()) }
+        }
+        "push-made" | "push-fail" => { if a.media is .On { a.media_out.push(line.clone()) } }
+        "push-msg" | "push-click" => { if !(a.media is .Missing) { a.push.busy = a.now + 90; a.tell_media(line) } }
+        // From the engine for calls.
+        "push-ask" => a.push.out.push(line.clone())
+        "push-drop" | "push-note" => { if a.push.live.len() > 0 { a.push.out.push(line.clone()) } }
+        "push-took" => { a.push.busy = a.now + 15; if p.len() == 3 && p[1] != "-" && a.push.state is .On { a.push.out.push(line.clone()) } }
+        "push-off" => { if p.len() == 3 { a.toast = "${p[2]} wants to reach you while it is closed. The settings can allow that, under Privacy." } }
+        "push-open" => { if p.len() == 2 && platelet.keep.on_web(p[1]) { a.open_first(p[1], true) } }
+        "push-front" => { if p.len() == 2 { if a.tab_at(std.num.parse_u64(p[1]) ?? 0) is .Some(ix) { a.pick(ix) } } }
+        _ => {}
+    }
+}

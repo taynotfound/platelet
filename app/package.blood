@@ -1,0 +1,13 @@
+/// Platelet: a small Material 3 web browser written in Blood.
+Package {
+    name: "platelet"
+    version: "0.1.0"
+    entry: "platelet.main"
+    deps: [
+        Dep { name: "html", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+    ]
+}

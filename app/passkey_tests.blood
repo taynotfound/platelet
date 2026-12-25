@@ -1,0 +1,244 @@
+namespace platelet.state
+
+const ASK: str = "7\tnew\t0\texample.com\tlogin.example.com\tHASH\tOLD1 OLD2\t0\tdWlk\tan\\\\na\tAnna\tShop\t1\t0\t"
+
+fn asked(line: str) -> App {
+    let a = App {}
+    a.helper = .On
+    a.vault.email.set("me@example.com")
+    a.tabs[0].full = true
+    a.status = .Web
+    a.vault.state = .Open
+    a.accept_event(.Passkey { id: 1, line: line.clone() })
+    a
+}
+
+fn called(a: App, line: str) -> bool {
+    for l in a.media_out { if l == line { return true } }
+    false
+}
+
+fn told(a: App) -> str {
+    let last = ""
+    for q in a.asks { if q is .Passkey { line, .. } { last = line.clone() } }
+    last
+}
+
+test "a new passkey is made after a yes, and the page gets it" {
+    let a = asked(ASK)
+    assert a.passkey_shown() && a.passkey.user == "an\\na" && a.asks.len() == 0
+    send(mut a, .PasskeyYes)
+    assert told(a) == "passkey-new example.com\tlogin.example.com\tHASH\tOLD1 OLD2\tdWlk\tan\\\\na\tAnna\tShop\t1\t0\t"
+    // A second click does not make a second one.
+    send(mut a, .PasskeyYes)
+    assert a.asks.len() == 1
+    a.accept_done(.Passkey { seq: 7, lines: ["made ID\tDATA\tKEY".clone()] })
+    assert sent(a, "passkey-done 7\tmade\tID\tDATA\tKEY") && !a.passkey_shown()
+}
+
+test "a no, a page that left, and a late answer" {
+    let a = asked(ASK)
+    send(mut a, .PasskeyNo)
+    assert sent(a, "passkey-done 7\tno") && !a.passkey_shown()
+    let b = asked(ASK)
+    send(mut b, .PasskeyYes)
+    b.accept_event(.Passkey { id: 1, line: "7\tgone" })
+    assert !b.passkey_shown()
+    b.accept_done(.Passkey { seq: 7, lines: ["made ID\tDATA\tKEY".clone()] })
+    assert b.out.len() == 0 && b.toast.contains("gave up")
+}
+
+test "signing in with a chosen passkey, and the password where one is wanted" {
+    let a = asked("8\tget\t0\texample.com\texample.com\tHASH\t\t0\t")
+    assert told(a) == "passkeys example.com\t"
+    a.accept_done(.Passkey { seq: 8, lines: ["passkey ONE\tanna\tAnna\tShop\t0".clone(), "passkey TWO\tbob\tBob\tShop\t1".clone()] })
+    assert a.passkey.found.len() == 2 && !a.passkey_needs()
+    send(mut a, .PasskeyPick { ix: 1 })
+    assert a.passkey_needs()
+    send(mut a, .PasskeyYes)
+    assert a.asks.len() == 1 && !a.passkey.why.is_empty()
+    send(mut a, .PasskeyKey { text: "a\\bc" })
+    send(mut a, .PasskeyErase)
+    send(mut a, .PasskeyYes)
+    assert told(a) == "passkey-use example.com\tHASH\tTWO\t1\ta\\\\b" && a.passkey.typed.is_empty()
+    a.accept_done(.Passkey { seq: 8, lines: ["wrong".clone()] })
+    assert a.passkey_shown() && a.passkey.why.contains("master password")
+    send(mut a, .PasskeyPick { ix: 0 })
+    send(mut a, .PasskeyYes)
+    assert told(a) == "passkey-use example.com\tHASH\tONE\t0\t"
+    a.accept_done(.Passkey { seq: 8, lines: ["signed ONE\tDATA\tSIG\tWHO".clone()] })
+    assert sent(a, "passkey-done 8\tsigned\tONE\tDATA\tSIG\tWHO")
+}
+
+test "a locked vault is opened in a tab of its own, and the page comes back" {
+    let a = App {}
+    a.helper = .On
+    a.tabs[0].full = true
+    a.status = .Web
+    a.vault.email.set("me@example.com")
+    a.accept_event(.Passkey { id: 1, line: "9\tget\t1\texample.com\texample.com\tHASH\tAAAA\t0\t" })
+    assert a.passkey_shown() && a.asks.len() == 0
+    send(mut a, .PasskeyYes)
+    assert a.asks.len() == 0
+    send(mut a, .PasskeyUnlock)
+    assert a.tabs.len() == 2 && a.tabs[a.active].url == "platelet://vault" && !a.passkey_shown()
+    a.accept_done(.Vault { state: .Open, why: "" })
+    assert a.tabs.len() == 1 && a.tabs[a.active].id == 1 && told(a) == "passkeys example.com\tAAAA"
+    assert sent(a, "passkeys 2")
+    a.accept_done(.Passkey { seq: 9, lines: [] })
+    assert a.passkey.looked && a.passkey.found.len() == 0
+    send(mut a, .PasskeyYes)
+    assert a.asks.len() == 1
+}
+
+test "commands cannot say yes to a passkey" {
+    let a = asked(ASK)
+    for word in ["passkey yes", "passkey-yes", "passkey", "keep-login yes"] { send(mut a, .Do { text: word.clone() }) }
+    assert a.asks.len() == 0 && a.passkey_shown()
+}
+
+test "a security key: its PIN, its accounts, and the way back" {
+    let a = asked("8\tget\t1\texample.com\texample.com\tHASH\t\t0\t")
+    send(mut a, .PasskeyWay { way: "usb" })
+    assert !sent(a, "passkey-way 8\tusb") && a.passkey.busy
+    a.accept_done(.Passkey { seq: 8, lines: ["passkey ONE\tanna\tAnna\tShop\t0".clone()] })
+    send(mut a, .PasskeyWay { way: "usb" })
+    assert sent(a, "passkey-way 8\tusb")
+    a.accept_event(.Passkey { id: 1, line: "8\tkey\tpin 8" })
+    send(mut a, .PasskeyYes)
+    assert !a.passkey.why.is_empty()
+    send(mut a, .PasskeyKey { text: "12\\4" })
+    send(mut a, .PasskeyYes)
+    assert sent(a, "passkey-key 8\tpin 12\\\\4") && a.passkey.typed.is_empty() && a.passkey.step == "work"
+    a.accept_event(.Passkey { id: 1, line: "8\tkey\taccounts\tanna\tbob" })
+    send(mut a, .PasskeyPick { ix: 1 })
+    send(mut a, .PasskeyPick { ix: 2 })
+    send(mut a, .PasskeyYes)
+    assert sent(a, "passkey-key 8\tpick 1")
+    a.accept_event(.Passkey { id: 1, line: "8\tkey\tfail The key was slow." })
+    send(mut a, .PasskeyYes)
+    assert a.passkey.step.is_empty() && a.passkey.way == "usb"
+    send(mut a, .PasskeyWay { way: "" })
+    assert sent(a, "passkey-way 8\t") && a.passkey.found.len() == 1
+    send(mut a, .PasskeyWay { way: "usb" })
+    a.accept_event(.Passkey { id: 1, line: "8\tkey\tsigned" })
+    assert !a.passkey_shown()
+}
+
+test "a phone: a new code for every try, and the way back" {
+    let a = asked(ASK)
+    send(mut a, .PasskeyWay { way: "phone" })
+    assert sent(a, "passkey-way 7\tphone") && a.asks.len() == 0
+    a.accept_event(.Passkey { id: 1, line: "7\tkey\tqr 21 0101" })
+    assert a.passkey.step == "qr 21 0101"
+    // There is nothing to say yes to, here or later: that is done on the phone.
+    send(mut a, .PasskeyYes)
+    a.accept_event(.Passkey { id: 1, line: "7\tkey\tnear cable.example" })
+    send(mut a, .PasskeyYes)
+    assert a.passkey.step == "near cable.example"
+    a.accept_event(.Passkey { id: 1, line: "7\tkey\tfail Lost." })
+    a.out.clear()
+    send(mut a, .PasskeyYes)
+    assert sent(a, "passkey-way 7\tphone") && a.passkey.step.is_empty() && a.passkey.way == "phone"
+    a.accept_event(.Passkey { id: 1, line: "7\tkey\tmade" })
+    assert !a.passkey_shown() && a.toast.contains("phone")
+}
+
+test "a page in the engine for calls gets its answers there, and the full engine asks the key" {
+    let a = App {}
+    a.helper = .Off
+    a.media = .On
+    a.vault.email.set("me@example.com")
+    a.vault.state = .Open
+    a.tabs[0].full = true
+    a.tabs[0].media = true
+    a.status = .Web
+    a.accept_event(.Passkey { id: 1, line: "1000000007\tget\t0\texample.com\texample.com\tHASH\t\t0\t" })
+    a.accept_done(.Passkey { seq: 1000000007, lines: ["passkey ONE\tanna\tAnna\tShop\t0".clone()] })
+    send(mut a, .PasskeyWay { way: "usb" })
+    assert called(a, "passkey-way 1000000007\tusb") && a.helper is .Off
+    a.accept_event(.Passkey { id: 1, line: "1000000007\tlend\tget example.com\tHASH\t\t1" })
+    assert a.helper is .Starting && a.passkey_shown() && sent(a, "passkey-lend 1000000007\tget example.com\tHASH\t\t1") && sent(a, "passkey-way 1000000007\tusb")
+    a.helper = .On
+    send(mut a, .Idle)
+    assert !sent(a, "quit")
+    a.accept_event(.Passkey { id: 0, line: "1000000007\tkey\tpin 8" })
+    send(mut a, .PasskeyKey { text: "1234" })
+    send(mut a, .PasskeyYes)
+    assert sent(a, "passkey-key 1000000007\tpin 1234")
+    // Back to the vault and there again.
+    send(mut a, .PasskeyWay { way: "" })
+    assert sent(a, "passkey-way 1000000007\t")
+    send(mut a, .PasskeyWay { way: "usb" })
+    a.accept_event(.Passkey { id: 1, line: "1000000007\tlend\tget example.com\tHASH\t\t1" })
+    a.accept_event(.Passkey { id: 0, line: "1000000007\tkey\tsigned ID\tDATA\tSIG\tWHO" })
+    assert called(a, "passkey-key 1000000007\tsigned ID\tDATA\tSIG\tWHO") && !a.passkey_shown()
+    // The vault's answer goes there too, and a newer request of the other engine ends the older one.
+    a.accept_event(.Passkey { id: 1, line: "1000000008\tget\t0\texample.com\texample.com\tHASH\t\t0\t" })
+    a.accept_event(.Passkey { id: 1, line: "5\tget\t0\texample.com\texample.com\tHASH\t\t0\t" })
+    assert called(a, "passkey-done 1000000008\tno") && a.passkey.seq == 5
+    a.media_gone()
+    assert a.passkey.seq == 5
+}
+
+test "a new PIN is typed twice, and nothing typed goes to the vault" {
+    let a = asked(ASK)
+    send(mut a, .PasskeyWay { way: "usb" })
+    a.accept_event(.Passkey { id: 1, line: "7\tkey\tnewpin 4" })
+    for word in ["1234", "1235", "1234", "1234"] { send(mut a, .PasskeyKey { text: word.clone() }); send(mut a, .PasskeyYes) }
+    assert sent(a, "passkey-key 7\tnewpin 1234") && a.passkey.first.is_empty() && a.asks.len() == 0
+    a.accept_event(.Passkey { id: 1, line: "7\tkey\tlocked 0003:1050:0407" })
+    assert a.passkey_rule() == "SUBSYSTEM==\"hidraw\", KERNELS==\"0003:1050:0407.*\", TAG+=\"uaccess\""
+}
+
+test "without a vault only the ways outside are offered" {
+    let a = App {}
+    a.helper = .On
+    a.vault.state = .Open
+    a.status = .Web
+    a.accept_event(.Passkey { id: 1, line: "9\tget\t0\texample.com\texample.com\tHASH\t\t0\t" })
+    assert !a.passkey_inside() && a.asks.len() == 0
+    let b = asked("9\tget\t0\texample.com\texample.com\tHASH\t\t2\tshop.example")
+    assert !b.passkey_inside() && b.asks.len() == 0 && b.passkey.around == "shop.example"
+}
+
+test "passkeys beside a name field: only with something to offer, and signed only after a click" {
+    let a = asked("5\tquiet\t0\texample.com\texample.com\tHASH\t\t0\t")
+    assert !a.passkey_shown() && a.asks.len() == 0 && a.passkeys_quiet.len() == 1
+    a.accept_event(.Passkey { id: 1, line: "5\tfield\t1\t0" })
+    assert told(a) == "passkeys example.com\t" && !a.passkey_shown()
+    a.accept_done(.Passkey { seq: 5, lines: ["passkey ONE\tanna\tAnna\tShop\t0".clone()] })
+    assert a.passkey_shown() && a.asks.len() == 1
+    // Going on to the next field takes the card away, coming back brings it again.
+    a.accept_event(.Passkey { id: 1, line: "5\tfield\t0\t1" })
+    assert !a.passkey_shown()
+    a.accept_event(.Passkey { id: 1, line: "5\tfield\t1\t1" })
+    a.accept_done(.Passkey { seq: 5, lines: ["passkey ONE\tanna\tAnna\tShop\t0".clone()] })
+    send(mut a, .PasskeyYes)
+    assert told(a) == "passkey-use example.com\tHASH\tONE\t0\t"
+    a.accept_done(.Passkey { seq: 5, lines: ["signed ONE\tDATA\tSIG\tWHO".clone()] })
+    assert sent(a, "passkey-done 5\tsigned\tONE\tDATA\tSIG\tWHO") && a.passkeys_quiet.len() == 0
+}
+
+test "a quiet request that is waved off, has nothing to offer, or meets a locked vault" {
+    let a = asked("5\tquiet\t0\texample.com\texample.com\tHASH\t\t0\t")
+    a.accept_event(.Passkey { id: 1, line: "5\tfield\t1\t1" })
+    a.accept_done(.Passkey { seq: 5, lines: [] })
+    assert !a.passkey_shown()
+    // A real question may come at any time.
+    a.accept_event(.Passkey { id: 1, line: ASK })
+    assert a.passkey_shown() && a.passkey.seq == 7
+    send(mut a, .PasskeyNo)
+    assert sent(a, "passkey-done 7\tno") && a.passkeys_quiet.len() == 1
+    a.vault.state = .SignedOut
+    a.accept_event(.Passkey { id: 1, line: "5\tfield\t1\t0" })
+    assert !a.passkey_shown()
+    a.accept_event(.Passkey { id: 1, line: "5\tfield\t1\t1" })
+    assert a.passkey_shown()
+    send(mut a, .PasskeyNo)
+    assert !a.passkey_shown() && !sent(a, "passkey-done 5\tno")
+    a.accept_event(.Passkey { id: 1, line: "5\tfield\t1\t1" })
+    assert !a.passkey_shown()
+    a.accept_event(.Passkey { id: 1, line: "5\tgone" })
+    assert a.passkeys_quiet.len() == 0
+}

@@ -1,0 +1,35 @@
+namespace platelet.tint
+
+test "Plasma's files are read" {
+    let applets = "[Containments][9]\nlastScreen=0\nplugin=org.kde.panel\n[Containments][9][Wallpaper][org.kde.image][General]\nImage=/no.png\n[Containments][1]\nlastScreen=0\nplugin=org.kde.plasma.folder\n[Containments][1][Wallpaper][org.kde.image][General]\nImage=file:///a%20b.png\n"
+    assert plasma_image(applets) == "file:///a%20b.png"
+    assert plasma_image("[Containments][1]\nlastScreen=0\nplugin=org.kde.plasma.folder\n") == ""
+    assert ini("[A]\nx=1\n[B]\nx=2\n", "B", "x") == "2" && ini("[A]\nx=1\n", "B", "x") == ""
+    assert (triple("146,110,228") ?? 0) == 0x926EE4 && triple("1,2") is .None && triple("1,2,300") is .None
+}
+
+test "the portal's colour is read, and no colour is no answer" {
+    assert (portal_colour("(<<(0.0, 1.0, 0.5)>>,)") ?? 0) == 0x00FF80
+    assert portal_colour("(<<(-1.0, -1.0, -1.0)>>,)") is .None && portal_colour("") is .None
+}
+
+test "the standout colour ignores grey and black" {
+    let p: Vec<u8> = []
+    for i in 0..400u64 { if i % 4 == 0 { p.push(30); p.push(90); p.push(200) } else if i % 4 == 1 { p.push(0); p.push(0); p.push(0) } else { p.push(128); p.push(128); p.push(128) }; p.push(255) }
+    assert (standout(p, 20, 20) ?? 0) == 0x1E5AC8
+    let grey: Vec<u8> = Vec.filled<u8>(1600, 128)
+    assert standout(grey, 20, 20) is .None
+}
+
+test "every scheme keeps its words readable" {
+    for seed in [0x926EE4u32, 0x1E5AC8, 0x00FF80, 0xFFEE00, 0x808080, 0xFF0000, 0x101010] {
+        for s in [platelet.theme.light_of(seed), platelet.theme.dark_of(seed)] {
+            assert platelet.theme.contrast(s.on_surface, s.surface) > 7.0
+            assert platelet.theme.contrast(s.on_primary, s.primary) > 4.5
+            assert platelet.theme.contrast(s.on_primary_container, s.primary_container) > 4.5
+            assert platelet.theme.contrast(s.on_tertiary_container, s.tertiary_container) > 4.5
+            assert platelet.theme.contrast(s.on_secondary_container, s.secondary_container) > 4.5
+            assert platelet.theme.contrast(s.on_surface_variant, s.surface_container_highest) > 4.5
+        }
+    }
+}

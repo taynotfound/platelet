@@ -1,0 +1,12 @@
+#!/bin/sh
+here=$(dirname "$(readlink -f "$0")")
+export PLATELET_ENGINE="${PLATELET_ENGINE:-$here/engine}"
+# `--profile NAME` keeps everything apart under that name: settings, sign-ins, tabs, extensions.
+if [ "${1:-}" = --profile ] && [ -n "${2:-}" ]; then
+    case $2 in *[!a-z0-9-]*) echo "A profile's name has small letters, digits and dashes." >&2; exit 2;; esac
+    export PLATELET_PROFILE="$2"
+    shift 2
+fi
+# Started through the system's loader, so that the bundled libraries are used by Platelet alone and
+# not by the programs it asks for the desktop's colours.
+exec /lib64/ld-linux-x86-64.so.2 --library-path "$here/lib" "$here/platelet" "$@"

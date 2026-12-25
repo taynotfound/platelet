@@ -1,0 +1,305 @@
+/// What keeps the reader's traces small: the levels, the switches for one site, the pages shown in place of one
+/// that was stopped, and forgetting a site. The engines do most of the work: engine/guard.c, engine/guard.js
+/// and engine/media/guard.js.
+namespace platelet.state
+
+const DAY: u64 = 86400
+/// What a site may do is asked again after this many days without a visit.
+pub const UNUSED: u64 = 90
+const BAD_LIST: str = "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"
+
+/// A page that was not opened. `plain` means that it knows no encryption, `danger` that it is on the list of
+/// sites that steal passwords.
+pub struct Stopped { pub why: str, pub url: str }
+
+pub struct Guard {
+    /// 0 is off, 1 balanced, 2 strict.
+    pub level: u64 = 1
+    /// Encryption is tried first, and the reader asked before a page is opened without.
+    pub first: bool = true
+    /// Pages are looked up in a list of sites that steal passwords.
+    pub bad: bool = false
+    pub bad_at: u64 = 0
+    pub bad_busy: bool = false
+    /// The card about the site in front.
+    pub card: bool = false
+    pub count: u64 = 0
+    pub hosts: Vec<(str, u64)> = []
+    pub stopped: Option<Stopped> = Option.None
+    /// The address without encryption that was asked for, while the one with it is tried.
+    pub plain: str = ""
+    /// The reader typed a name without saying how to reach it.
+    pub bare: bool = false
+    /// Choices made in private tabs, which are not written down: "allow HOST KIND", "ads HOST", "engine HOST".
+    unsaved: Vec<str> = []
+}
+
+pub fn App.guard_line(a: App) -> str { "guard ${a.guard.level} ${bit(a.guard.first)}" }
+
+/// Files with lists of hosts, for the engines and for the light one. Empty for a list that is not in use.
+pub fn App.bad_file(a: App) -> str { if a.guard.bad && !a.cache.is_empty() { "${a.cache}/lists/bad-hosts" } else { "" } }
+pub fn App.tracker_file(a: App) -> str { if a.extras.block && !a.cache.is_empty() { "${a.cache}/lists/ad-hosts" } else { "" } }
+
+/// What a new engine has to know before it loads anything.
+fn App.guard_greeting(a: App, media: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    if !a.scripts.is_empty() { out.push("guard-script ${a.scripts}/guard.js") }
+    out.push(a.guard_line())
+    out.push("bad-hosts ${a.bad_file()}")
+    if !media { out.push("tracker-hosts ${a.tracker_file()}") }
+    out
+}
+
+fn App.guard_tell(mut a: App, line: str) {
+    if a.helper is .On || a.helper is .Starting { a.out.push(line.clone()) }
+    if a.media is .On || a.media is .Starting { a.media_out.push(line.clone()) }
+}
+
+/// Whether the reader allowed or refused KIND for a host; `usual` if neither.
+pub fn App.decided(a: App, kind: str, host: str, usual: bool) -> bool {
+    for x in a.allowed { if x.host == host && x.kind == kind { return x.on } }
+    usual
+}
+
+/// Whether a name belongs to this computer or the network at home, where encryption is rare.
+fn at_home(host: str) -> bool { platelet.url.local(host) || !host.contains(".") || host.ends_with(".localhost") || host.ends_with(".lan") || host.ends_with(".internal") || host.ends_with(".home.arpa") || host.ends_with(".onion") }
+
+/// The address to load for the one that was asked for.
+fn App.secured(mut a: App, url: str) -> str {
+    a.guard.plain = ""
+    let bare = std.mem.replace(mut a.guard.bare, false)
+    if !a.guard.first { return url.clone() }
+    let host = platelet.url.host(url)
+    if at_home(host) || a.decided("http", host, false) { return url.clone() }
+    if url.starts_with("http://") {
+        // An unusual port speaks one language only.
+        let rest: str = url[7..url.len()].clone()
+        let place = rest.split("/")[0].clone()
+        if place != host { return url.clone() }
+        a.guard.plain = url.clone()
+        return "https://$rest"
+    }
+    if bare && url.starts_with("https://") { a.guard.plain = "http://${url[8..url.len()]}" }
+    url.clone()
+}
+
+/// Whether an engine says that there is no such name. Then no other way leads there either.
+fn nameless(why: str) -> bool { why.starts_with("Error resolving") || why.contains("NAME_NOT_RESOLVED") }
+
+/// Whether the page in front failed because encryption was tried. Then the reader is asked.
+fn App.only_plain(mut a: App) -> bool {
+    let plain = std.mem.replace(mut a.guard.plain, "")
+    let url = a.tabs[a.active].url.clone()
+    if plain.is_empty() || !url.starts_with("https://") || platelet.url.host(url) != platelet.url.host(plain) { return false }
+    a.stop_page("plain", plain)
+    true
+}
+
+/// Shows why a page was not opened, in its place.
+fn App.stop_page(mut a: App, why: str, url: str) {
+    a.tabs[a.active].url = url.clone()
+    a.show_address()
+    a.guard.stopped = .Some(Stopped { why: why.clone(), url: url.clone() })
+    a.status = .Failed { why: "" }
+}
+
+/// An engine did not open a page.
+fn App.was_stopped(mut a: App, id: u64, why: str, url: str) {
+    let t = a.tab_of(id) ?? return
+    let shown = t == a.active && a.status is .Web
+    a.tell("close $id")
+    a.tabs[t].live = false
+    a.tabs[t].loud = false
+    a.tabs[t].percent = 100
+    a.tabs[t].url = url.clone()
+    a.drop_orphans()
+    if shown { a.stop_page(why, url) }
+}
+
+/// Notes before a choice about a site is kept whether it may be written down. What is chosen in a private tab
+/// holds until Platelet ends, unless the same was on the disk already. `there` says that it is among the choices.
+fn App.off_record(mut a: App, what: str, there: bool) {
+    let rest: Vec<str> = []
+    for w in a.guard.unsaved { if w != what { rest.push(w.clone()) } }
+    let was = rest.len() < a.guard.unsaved.len()
+    if a.tabs[a.active].alone && (was || !there) { rest.push(what.clone()) }
+    a.guard.unsaved = move rest
+}
+
+fn App.unsaved(a: App, what: str) -> bool { for w in a.guard.unsaved { if w == what { return true } }; false }
+
+/// `allow` for a switch of the site in front.
+fn App.set_site(mut a: App, host: str, kind: str, on: bool) {
+    let there = false
+    for x in a.allowed { if x.host == host && x.kind == kind { there = true } }
+    a.off_record("allow $host $kind", there)
+    a.allow(host, kind, on)
+}
+
+/// The reader goes on to a page that was stopped.
+fn App.go_on(mut a: App) {
+    let s = std.mem.replace(mut a.guard.stopped, Option<Stopped>.None)
+    if move s is .Some(x) {
+        let host = platelet.url.host(x.url)
+        let kind = if x.why == "danger" { "danger" } else { "http" }
+        a.set_site(host, kind, true)
+        a.tabs[a.active].url = x.url.clone()
+        a.load(0)
+    }
+}
+
+/// The card about the site in front, and what was blocked there.
+fn App.site_card(mut a: App) {
+    a.guard.card = !a.guard.card && platelet.keep.on_web(a.tabs[a.active].url)
+    if a.guard.card && a.status is .Web { a.guard.count = 0; a.guard.hosts = []; a.tell("shield ${a.tabs[a.active].id}") }
+}
+
+fn App.shield_told(mut a: App, id: u64, rest: str) {
+    if a.tabs[a.active].id != id { return }
+    let p = rest.split(" ")
+    a.guard.count = std.num.parse_u64(p[0]) ?? 0
+    a.guard.hosts = []
+    let i: u64 = 1
+    while i + 1 < p.len() { a.guard.hosts.push((p[i].clone(), std.num.parse_u64(p[i + 1]) ?? 0)); i += 2 }
+    a.guard.hosts.sort_by_key { h => 1_000_000 - std.num.min<u64>(h.1, 1_000_000) }
+}
+
+/// Flips a switch that belongs to the site in front. `usual` is how it stands without a line in the settings.
+fn App.flip_guard(mut a: App, kind: str, usual: bool) {
+    let url = a.tabs[a.active].url.clone()
+    if !url.starts_with("http") { return }
+    let host = platelet.url.host(url)
+    let on = !a.decided(kind, host, usual)
+    if on == usual { a.forget_site_rule(host, kind) } else { a.set_site(host, kind, on) }
+    if a.status is .Web { a.tell("reload ${a.tabs[a.active].id}") }
+}
+
+fn App.set_guard(mut a: App, word: str) {
+    let level: u64 = match word { "off" => 0, "balanced" => 1, "strict" => 2, _ => { a.toast = "It is balanced, strict or off."; return } }
+    let fonts = (level == 2) != (a.guard.level == 2)
+    a.guard.level = level
+    a.save()
+    let line = a.guard_line()
+    a.guard_tell(line)
+    a.toast = match level { 0 => "Sites may see this computer as it is.", 2 => "Strict from the next page on.", _ => "Balanced from the next page on." }
+    // Which fonts there are is settled when an engine starts.
+    if fonts && (a.helper is .On || a.media is .On) { a.toast.push(" Fonts follow when Platelet starts again.") }
+}
+
+fn App.set_first(mut a: App) {
+    a.guard.first = !a.guard.first
+    a.save()
+    let line = a.guard_line()
+    a.guard_tell(line)
+}
+
+fn App.set_bad(mut a: App) {
+    a.guard.bad = !a.guard.bad
+    a.save()
+    if a.guard.bad { a.guard.bad_at = 0; a.want_bad_list() }
+    let line = "bad-hosts ${a.bad_file()}"
+    a.guard_tell(line)
+}
+
+/// Fetches the list of bad sites when it is wanted and two days old. It comes whole, so nobody learns which
+/// sites are looked up in it.
+pub fn App.want_bad_list(mut a: App) {
+    if !a.guard.bad || a.guard.bad_busy || a.cache.is_empty() || a.little || a.now < a.guard.bad_at + 2 * DAY { return }
+    a.guard.bad_busy = true
+    a.chore(.BadHosts { from: BAD_LIST, to: "${a.cache}/lists/bad-hosts" })
+}
+
+fn App.got_bad_list(mut a: App, count: u64) {
+    a.guard.bad_busy = false
+    // One that did not come is tried again in an hour, and the old one stays in use.
+    if count == 0 { a.guard.bad_at = if a.now > 2 * DAY { a.now - 2 * DAY + 3600 } else { 0 }; a.toast = "The list of bad sites did not come. The last one stays in use."; return }
+    a.guard.bad_at = a.now
+    a.save()
+    let line = "bad-hosts ${a.bad_file()}"
+    a.guard_tell(line)
+}
+
+/// Notes that a site was visited, which keeps what it may do from running out.
+fn App.still_used(mut a: App, url: str) {
+    let host = platelet.url.host(url)
+    let today = a.now / DAY
+    let fresh = false
+    for i in 0..a.allowed.len() { if a.allowed[i].host == host && a.allowed[i].day < today { a.allowed[i].day = today; fresh = true } }
+    if fresh { a.save() }
+}
+
+/// Takes back what sites may do that were not visited for long. What the reader refused stays refused.
+pub fn App.expire_allowed(mut a: App) {
+    let today = a.now / DAY
+    let i: u64 = 0
+    let gone = false
+    while i < a.allowed.len() {
+        let x = a.allowed[i].clone()
+        if x.day == 0 { a.allowed[i].day = today }
+        let lasts = !x.on || x.kind == "keep"
+        if !lasts && x.day > 0 && x.day + UNUSED < today { let _ = a.allowed.remove(i) ?? return; gone = true } else { i += 1 }
+    }
+    if gone { a.save() }
+}
+
+/// Forgets the site in front in every engine and in all that Platelet itself keeps. Bookmarks stay, as the
+/// reader made them.
+pub fn App.forget_here(mut a: App) {
+    let url = a.tabs[a.active].url.clone()
+    if !url.starts_with("http") { return }
+    let host = platelet.url.host(url)
+    let site = platelet.hosts.site(host)
+    a.push_forget(host)
+    // Its open pages would write their data anew.
+    for t in 0..a.tabs.len() {
+        a.tabs[t].back = a.elsewhere_than(site, a.tabs[t].back)
+        a.tabs[t].forward = a.elsewhere_than(site, a.tabs[t].forward)
+        if platelet.hosts.site(platelet.url.host(a.tabs[t].url)) != site { continue }
+        if a.tabs[t].live { a.tell("close ${a.tabs[t].id}"); a.tabs[t].live = false }
+        a.tabs[t].loud = false
+        a.tabs[t].full = false
+        a.tabs[t].url = platelet.url.HOME
+        a.tabs[t].title = "New tab"
+    }
+    a.drop_orphans()
+    a.past.visits = [v.clone() for v in a.past.visits if !within(site, platelet.url.host(v.url))]
+    a.past.closed = [o.clone() for o in a.past.closed if !within(site, platelet.url.host(o.url))]
+    a.past.fresh_visits = true
+    a.zooms = [z.clone() for z in a.zooms if !within(site, z.0)]
+    a.free = [f.clone() for f in a.free if !within(site, f)]
+    a.graphics = [g.clone() for g in a.graphics if !within(site, g)]
+    a.sites = [x.clone() for x in a.sites if !within(site, x.host)]
+    let i: u64 = 0
+    while i < a.allowed.len() {
+        if !within(site, a.allowed[i].host) { i += 1; continue }
+        let x = a.allowed.remove(i) ?? break
+        let line = "decided ${x.kind} ${x.host} -"
+        a.guard_tell(line)
+    }
+    if !(a.helper is .Missing) { a.tell_full("forget-site $host") }
+    if !(a.media is .Missing) { a.tell_media("forget-site $host") }
+    a.guard.card = false
+    a.save()
+    a.load(0)
+    a.toast = "$site is forgotten."
+}
+
+fn within(site: str, host: str) -> bool { platelet.hosts.site(host) == site }
+
+fn App.elsewhere_than(a: App, site: str, urls: Vec<str>) -> Vec<str> { [u.clone() for u in urls if platelet.hosts.site(platelet.url.host(u)) != site] }
+
+/// Says a line to the full engine that names no tab, and starts it if need be.
+fn App.tell_full(mut a: App, line: str) {
+    if a.helper is .Missing { return }
+    if a.helper is .Off { a.helper = .Starting; a.greet() }
+    a.out.push(line.clone())
+}
+
+/// Clears what sites stored. Chromium keeps the words in its files long after they are deleted, so that engine
+/// ends and takes its files along. Its tabs load again when they are looked at.
+fn App.clear_sites(mut a: App) {
+    a.push_forget_all()
+    a.tell_full("clear-data")
+    if a.media is .On { if a.tabs[a.active].media { a.again = a.tabs[a.active].id }; a.media_out.push("quit-sweep ") }
+    else if a.media is .Off && !a.past.folder.is_empty() { a.chore(.DropFolder { path: "${a.past.folder}/media" }) }
+}

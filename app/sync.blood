@@ -1,0 +1,260 @@
+/// Keeps several computers in step. Each writes one file: every bookmark, setting and tab of a group it
+/// ever knew, there or gone, and since when. The latest word on each one holds everywhere, so nothing
+/// is lost when two computers change different things at once, and no server has to decide.
+namespace platelet.sync
+
+/// Something that is here or not: `kind` is "m" for a bookmark, "s" for a setting, "g" for a tab in a
+/// named group. One that is `firm` is in use at this moment, and nobody else can take it away.
+pub struct Item { pub kind: str, pub key: str, pub value: str, pub firm: bool = false }
+
+/// What this computer has. `kinds` has a letter for everything that is shared: besides those of `Item`,
+/// "v" for history, "t" for the open tabs and "a" for the names of the extensions.
+pub struct State {
+    pub name: str, pub kinds: str, pub items: Vec<Item> = [], pub visits: Vec<platelet.keep.Visit> = [], pub cleared: u64 = 0
+    pub tabs: Vec<platelet.keep.Mark> = [], pub addons: Vec<platelet.borrow.Addon> = []
+}
+
+pub struct Change { pub kind: str, pub key: str, pub value: str, pub on: bool }
+/// Pages taken out of the history, and when.
+pub struct Gone { pub url: str, pub at: u64 }
+
+pub struct Out {
+    pub text: str = "", pub changes: Vec<Change> = [], pub far: Vec<platelet.keep.Far> = [], pub addons: Vec<platelet.borrow.Addon> = []
+    pub visits: Vec<platelet.keep.Visit> = [], pub gone: Vec<Gone> = [], pub cleared: u64 = 0
+}
+
+/// `held` says that this computer had it just so when the note was written. One that is not held came
+/// from elsewhere, and is brought in again until it is: its absence is no wish of the reader.
+struct Note { kind: str, key: str, value: str, on: bool, at: u64, held: bool }
+
+const GONE_MOST: u64 = 2000
+
+fn read_notes(text: str, kinds: str) -> Vec<Note> {
+    let out: Vec<Note> = []
+    for l in text.split("\n") {
+        let p = l.split("\t")
+        // Files from before they were sealed hold bookmarks alone, as sign, time, address and title.
+        if p.len() == 4 && (p[0] == "+" || p[0] == "-") && platelet.keep.on_web(p[2]) && kinds.contains("m") {
+            out.push(Note { kind: "m", key: p[2].clone(), value: mark_value(p[3], ""), on: p[0] == "+", at: std.num.parse_u64(p[1]) ?? 0, held: false })
+        }
+        if p.len() != 7 || p[0] != "note" || p[1].len() != 1 || !kinds.contains(p[1]) { continue }
+        out.push(Note { kind: p[1].clone(), on: p[2] == "+", at: std.num.parse_u64(p[3]) ?? 0, held: p[4] == "1", key: platelet.web.unescape(p[5]), value: platelet.web.unescape(p[6]) })
+    }
+    out
+}
+
+pub fn mark_value(title: str, folder: str) -> str { "${platelet.web.escape(title)}\t${platelet.web.escape(folder)}" }
+/// Title and folder of a bookmark.
+pub fn mark_parts(value: str) -> (str, str) {
+    let gap = value.find("\t") ?? return (platelet.web.unescape(value), "")
+    (platelet.web.unescape(value[0..gap]), platelet.web.unescape(value[gap + 1..value.len()]))
+}
+
+/// The title of a tab changes by itself all the time, so it counts for nothing.
+fn same(kind: str, a: str, b: str) -> bool { kind == "g" || a == b }
+fn later(now: u64, than: u64) -> u64 { std.num.max<u64>(now, than + 1) }
+
+/// Whether a word from elsewhere counts more than ours. Two words of the same second are settled in the
+/// same way everywhere: what is there beats what is gone, and then the greater value wins.
+fn beats(n: Note, when: u64, old: Note) -> bool {
+    if when != old.at { return when > old.at }
+    if n.on != old.on { return n.on }
+    n.value > old.value
+}
+
+/// Brings `here` in step with `others`, whose texts were written by this function too. `old` is what it
+/// wrote here the last time.
+pub fn merge(old: str, here: State, others: Vec<str>, now: u64) -> Out {
+    let out = Out {}
+    let notes = read_notes(old, here.kinds)
+    let at: std.Map<str, u64> = std.Map.new()
+    for i in 0..notes.len() { let _ = at.insert("${notes[i].kind}\t${notes[i].key}", i) }
+    let there: Vec<Note> = []
+    let on_there: std.Set<str> = std.Set.new()
+    for o in others { for n in move read_notes(o, here.kinds) { if n.on { let _ = on_there.insert("${n.kind}\t${n.key}") }; there.push(move n) } }
+    let mine: std.Map<str, u64> = std.Map.new()
+    // A whole kind that is gone at once was lost by accident, not thrown away.
+    for kind in ["m", "g"] {
+        let had: u64 = 0
+        let has: u64 = 0
+        for n in notes { if n.kind == kind && n.on && n.held { had += 1 } }
+        for x in here.items { if x.kind == kind { has += 1 } }
+        if had >= 5 && has == 0 { for i in 0..notes.len() { if notes[i].kind == kind { notes[i].held = false } } }
+    }
+    let first_setting = true
+    let settings_there = false
+    for n in notes { if n.kind == "s" { first_setting = false } }
+    for n in there { if n.kind == "s" { settings_there = true } }
+    for k in 0..here.items.len() {
+        let x = here.items[k]
+        if !here.kinds.contains(x.kind) { continue }
+        let id = "${x.kind}\t${x.key}"
+        let _ = mine.insert(id.clone(), k)
+        let i = at.get(id) catch { _ => notes.len() }
+        if i < notes.len() {
+            if notes[i].on && same(x.kind, notes[i].value, x.value) { continue }
+            // Changed here since, or thrown away elsewhere while it is in use here.
+            if notes[i].held || (x.firm && !notes[i].on) { notes[i].at = later(now, notes[i].at); notes[i].on = true; notes[i].value = x.value.clone() }
+            continue
+        }
+        // A computer that joins takes over how the others have things, and adds what they lack.
+        let when = if x.kind == "s" { if !first_setting { now } else if settings_there { 0 } else { 1 } } else if on_there.contains(id) { 0 } else { now }
+        let _ = at.insert(id, notes.len())
+        notes.push(Note { kind: x.kind.clone(), key: x.key.clone(), value: x.value.clone(), on: true, at: when, held: true })
+    }
+    for i in 0..notes.len() {
+        if notes[i].on && notes[i].held && !mine.contains("${notes[i].kind}\t${notes[i].key}") { notes[i].on = false; notes[i].at = later(now, notes[i].at) }
+    }
+    for n in there {
+        // A clock that runs ahead must not win for ever.
+        let when = std.num.min<u64>(n.at, now)
+        let id = "${n.kind}\t${n.key}"
+        let i = at.get(id) catch { _ => notes.len() }
+        if i == notes.len() { let _ = at.insert(id, i); notes.push(Note { kind: n.kind.clone(), key: n.key.clone(), value: n.value.clone(), on: n.on, at: when, held: false }); continue }
+        if !beats(n, when, notes[i]) { continue }
+        let k = mine.get(id) catch { _ => here.items.len() }
+        if !n.on && k < here.items.len() && here.items[k].firm { notes[i].at = later(now, when); notes[i].on = true; continue }
+        notes[i].on = n.on
+        notes[i].at = when
+        notes[i].value = n.value.clone()
+    }
+    let text = "name\t${platelet.web.escape(here.name)}\n"
+    for n in notes {
+        let id = "${n.kind}\t${n.key}"
+        let k = mine.get(id) catch { _ => here.items.len() }
+        let is = k < here.items.len()
+        let held = if n.on { is && same(n.kind, here.items[k].value, n.value) } else { !is }
+        if !held { out.changes.push(Change { kind: n.kind.clone(), key: n.key.clone(), value: n.value.clone(), on: n.on }) }
+        text.push("note\t${n.kind}\t${if n.on { "+" } else { "-" }}\t${n.at}\t${if held { "1" } else { "0" }}\t${platelet.web.escape(n.key)}\t${platelet.web.escape(n.value)}\n")
+    }
+    if here.kinds.contains("v") { history(old, here, others, now, mut out, mut text) }
+    if here.kinds.contains("t") { for t in here.tabs { text.push("open\t${platelet.web.escape(t.url)}\t${platelet.web.escape(t.title)}\n") } }
+    if here.kinds.contains("a") { for x in here.addons { text.push("addon\t${platelet.web.escape(x.slug)}\t${platelet.web.escape(x.name)}\n") } }
+    for o in others {
+        let place = "another computer"
+        for l in o.split("\n") {
+            let p = l.split("\t")
+            if p.len() == 2 && p[0] == "name" { place = platelet.web.unescape(p[1]) }
+            if p.len() == 3 && p[0] == "open" && here.kinds.contains("t") && out.far.len() < 2000 {
+                let url = platelet.web.unescape(p[1])
+                if platelet.keep.on_web(url) { out.far.push(platelet.keep.Far { place: place.clone(), url, title: platelet.web.unescape(p[2]) }) }
+            }
+            if p.len() == 3 && p[0] == "addon" && here.kinds.contains("a") {
+                let known = false
+                for x in here.addons { if x.slug == p[1] { known = true } }
+                for x in out.addons { if x.slug == p[1] { known = true } }
+                if !known && platelet.chores.addon_slug(p[1]) is .Some(_) { out.addons.push(platelet.borrow.Addon { slug: p[1].clone(), name: platelet.web.unescape(p[2]) }) }
+            }
+        }
+    }
+    out.text = move text
+    out
+}
+
+fn read_visit(l: str) -> Option<platelet.keep.Visit> {
+    let p = l.split("\t")
+    if p.len() != 5 || p[0] != "visit" { return .None }
+    let url = platelet.web.unescape(p[3])
+    if !platelet.keep.on_web(url) { return .None }
+    .Some(platelet.keep.Visit { at: std.num.parse_u64(p[1]) ?? 0, count: std.num.parse_u64(p[2]) ?? 1, url, title: platelet.web.unescape(p[4]) })
+}
+
+/// History: a page was last seen when the last computer saw it. Pages taken out are noted, and so is
+/// when all of it was cleared.
+fn history(old: str, here: State, others: Vec<str>, now: u64, mut out: Out, mut text: str) {
+    let gone: std.Map<str, u64> = std.Map.new()
+    let seen: std.Map<str, u64> = std.Map.new()
+    let oldest = now
+    out.cleared = here.cleared
+    for v in here.visits { let _ = seen.insert(v.url.clone(), v.at); oldest = std.num.min<u64>(oldest, v.at) }
+    let before: u64 = 0
+    for l in old.split("\n") { if l.starts_with("visit\t") { before += 1 } }
+    let lost = here.visits.is_empty() && before >= 5
+    let full = here.visits.len() + 50 >= platelet.keep.MOST
+    for l in old.split("\n") {
+        if l.starts_with("cleared\t") { out.cleared = std.num.max<u64>(out.cleared, std.num.parse_u64(l[8..l.len()]) ?? 0) }
+        if gone_of(l) is .Some(g) { let _ = gone.insert(g.url.clone(), g.at) }
+        if read_visit(l) is .Some(v) {
+            // What fell off the end of a full history was not taken out.
+            if !lost && !seen.contains(v.url) && v.at > here.cleared && !(full && v.at <= oldest) { let _ = gone.insert(v.url.clone(), now) }
+        }
+    }
+    for o in others {
+        for l in o.split("\n") {
+            if l.starts_with("cleared\t") { out.cleared = std.num.max<u64>(out.cleared, std.num.min<u64>(now, std.num.parse_u64(l[8..l.len()]) ?? 0)) }
+            if gone_of(l) is .Some(g) { let was = gone.get(g.url) catch { _ => 0 }; if g.at > was { let _ = gone.insert(g.url.clone(), std.num.min<u64>(g.at, now)) } }
+        }
+    }
+    for o in others {
+        for l in o.split("\n") {
+            if read_visit(l) is .Some(v) {
+                let when = std.num.min<u64>(v.at, now)
+                if when <= out.cleared || when <= (gone.get(v.url) catch { _ => 0 }) || when <= (seen.get(v.url) catch { _ => 0 }) { continue }
+                let _ = seen.insert(v.url.clone(), when)
+                out.visits.push(platelet.keep.Visit { url: v.url.clone(), title: v.title.clone(), at: when, count: v.count })
+            }
+        }
+    }
+    text.push("cleared\t${out.cleared}\n")
+    let list: Vec<Gone> = []
+    for url in gone.keys() { let when = gone.get(url) catch { _ => 0 }; if when > out.cleared { list.push(Gone { url: url.clone(), at: when }) } }
+    list.sort_by_key { g => g.at }
+    let from = if list.len() > GONE_MOST { list.len() - GONE_MOST } else { 0 }
+    for i in from..list.len() { text.push("gone\t${list[i].at}\t${platelet.web.escape(list[i].url)}\n") }
+    for v in here.visits {
+        if v.at <= out.cleared || v.at <= (gone.get(v.url) catch { _ => 0 }) { continue }
+        text.push("visit\t${v.at}\t${v.count}\t${platelet.web.escape(v.url)}\t${platelet.web.escape(v.title)}\n")
+    }
+    out.gone = move list
+}
+
+fn gone_of(l: str) -> Option<Gone> {
+    let p = l.split("\t")
+    if p.len() != 3 || p[0] != "gone" { return .None }
+    .Some(Gone { at: std.num.parse_u64(p[1]) ?? 0, url: platelet.web.unescape(p[2]) })
+}
+
+/// Settings by what each is about, so that two computers can change different ones. Lines of a kind
+/// that has many go by the site or name they are for, and the tiles go together, as their order counts.
+pub fn settings(text: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let tiles = ""
+    for l in text.split("\n") {
+        if l.is_empty() { continue }
+        let gap = l.find(" ") ?? l.len()
+        let word: str = l[0..gap].clone()
+        if word == "follow" || platelet.keep.stays(word) { continue }
+        if word == "tiles" || word == "tile" { tiles.push(l); tiles.push("\n"); continue }
+        let rest: str = l[std.num.min<u64>(gap + 1, l.len())..l.len()].clone()
+        let key = match word {
+            "zoom" => "zoom ${rest[0..rest.find(" ") ?? rest.len()]}"
+            "ads" => l.clone()
+            "engine" => "engine ${rest[0..rest.find("\t") ?? rest.len()]}"
+            "kept" => "kept ${rest[(rest.find("\t") ?? 0)..rest.len()]}"
+            "full" => "site $rest"
+            "light" => "site $rest"
+            "media" => "site $rest"
+            _ => word.clone()
+        }
+        out.push(Item { kind: "s", key, value: l.clone() })
+    }
+    if !tiles.is_empty() { out.push(Item { kind: "s", key: "tiles", value: tiles }) }
+    out
+}
+
+/// The settings with `changes` made to them, as the settings' file holds them.
+pub fn changed(text: str, changes: Vec<Change>) -> str {
+    let out = ""
+    let at: std.Map<str, u64> = std.Map.new()
+    for i in 0..changes.len() { if changes[i].kind == "s" { let _ = at.insert(changes[i].key.clone(), i) } }
+    let done: std.Set<str> = std.Set.new()
+    for x in settings(text) {
+        let i = at.get(x.key) catch { _ => changes.len() }
+        if i == changes.len() { out.push(x.value); out.push("\n"); continue }
+        let _ = done.insert(x.key.clone())
+        // Read once more, so that a value can never bring in what stays on each computer.
+        if changes[i].on { for y in settings(changes[i].value) { out.push(y.value); out.push("\n") } }
+    }
+    for c in changes { if c.kind == "s" && c.on && !done.contains(c.key) { for x in settings(c.value) { out.push(x.value); out.push("\n") } } }
+    out
+}

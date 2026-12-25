@@ -1,0 +1,14 @@
+namespace platelet.site
+
+test "a page is read, with cards kept in order" {
+    let l = read("title Hi\ncard \ncard \nbutton a\\tb\tGo\nstate k\tv\\nw\nfuture x\nend \nend \ncard \ntext é\n")
+    assert l.title == "Hi" && l.nodes.len() == 6
+    assert l.nodes[1].kind == .Button && l.nodes[1].id == "a\tb" && l.nodes[1].text == "Go"
+    assert l.nodes[3].kind == .Card && l.nodes[5].kind == .End
+    assert l.kept.len() == 1 && l.kept[0].value == "v\nw"
+}
+
+test "a program that is not one is refused" {
+    let why = run(std.bytes.of_str("<!doctype html>"), "") catch { e => e.why.clone() }
+    assert why == "this is not a WebAssembly program"
+}

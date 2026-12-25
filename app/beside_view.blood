@@ -1,0 +1,237 @@
+/// How the side panel looks.
+namespace platelet.view
+
+fn aside_say(move what: platelet.state.AsideDo) -> platelet.state.Msg { .Aside { what: move what } }
+
+/// The edge that is dragged to set the width.
+fn aside_grip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let held = a.aside.grip is .Some(_)
+    let st = v.style(ui.Style { bg: .Some(if held { s.primary } else { s.surface_container_high }) })
+    v.col("grip", ui.Box { w: .Fixed(platelet.state.ASIDE_GRIP), h: .Fill, style: st }) { mut v => v.spacer("s", .Fill, .Fill) }
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => if button is .Left { ui.Reply<platelet.state.Msg>.Send(aside_say(.Grip { x: e.x })) } else { .Pass }
+        .Move => ui.Reply<platelet.state.Msg>.Send(aside_say(.Drag { x: e.x }))
+        .Up { .. } => ui.Reply<platelet.state.Msg>.Send(aside_say(.Drop))
+        _ => .Pass
+    } }
+}
+
+fn aside(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let (w, over) = a.aside_fit()
+    let st = v.style(ui.Style { bg: .Some(s.surface), clip_children: true })
+    v.row("aside", ui.Box { w: .Fixed(w), h: .Fill, style: st }) { mut v =>
+        if !a.aside.left && !over { aside_grip(a, mut v, s) }
+        v.col("inner", ui.Box { w: .Fixed(a.aside_inner()), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            aside_head(a, mut v, s)
+            if a.aside.choosing { aside_choice(a, mut v, s) }
+            else if a.aside.notes { aside_notes(a, mut v, s) }
+            else { aside_page(a, mut v, s) }
+        }
+        if a.aside.left && !over { aside_grip(a, mut v, s) }
+    }
+}
+
+fn aside_head(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let inner = a.aside_inner()
+    let bar = v.style(ui.Style { bg: .Some(s.surface_container) })
+    v.col("head", ui.Box { h: .Fixed(platelet.state.ASIDE_HEAD), style: bar }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(48.0), gap: 3.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            let each = std.num.min<f32>((inner - 16.0 - 3.0 * 36.0 - 12.0) / 2.0, 140.0)
+            let name = if a.aside.url.is_empty() { "AI" } else { platelet.aside.name_of(a.aside.url) }
+            let label = fit(mut v, name, each - 16.0, ui.Font.sized(14.0, ui.FACE_MEDIUM))
+            choice(mut v, s, "page", 0, 2, label, each, !a.aside.notes, aside_say(.ShowPage))
+            choice(mut v, s, "notes", 1, 2, "Notes", each, a.aside.notes, aside_say(.ShowNotes))
+            v.space()
+            let bg = if a.aside.choosing { s.secondary_container } else { s.surface_container }
+            icon_button(mut v, s, "ai", .Globe, 36.0, true, bg, aside_say(.Choose))
+            icon_button(mut v, s, "flip", .Sidebar, 36.0, true, s.surface_container, aside_say(.Flip))
+            icon_button(mut v, s, "close", .Close, 36.0, true, s.surface_container, aside_say(.Close))
+        }
+        v.row("under", ui.Box { h: .Fixed(44.0), gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 4.0 } }) { mut v =>
+            if a.aside.notes { note_tabs(a, mut v, s, inner - 16.0); return }
+            let half = (inner - 22.0) / 2.0
+            tonal(mut v, s, "ask", if half < 148.0 { "Ask: page" } else { "Ask about page" }, half, aside_say(.Ask { picked: false }))
+            tonal(mut v, s, "ask-picked", if half < 148.0 { "Ask: picked" } else { "About picked text" }, half, aside_say(.Ask { picked: true }))
+        }
+    }
+}
+
+fn aside_choice(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let width = a.aside_inner() - 24.0
+    v.scroll("choice", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        heading(mut v, s, "h", "Which page goes here?")
+        // The last choice is the one on this computer, which has a line of its own for its address.
+        for i in 0..platelet.aside.CHOICES.len() / 2 - 1 {
+            let url: str = platelet.aside.CHOICES[i * 2 + 1].clone()
+            let here = a.aside.url == url
+            let bg = if here { s.secondary_container } else { s.surface_container }
+            let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)), radius: s.r(16.0) })
+            v.row_ix(i, ui.Box { w: .Fixed(width), h: .Fixed(52.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 0.0), style: st }) { mut v =>
+                picture(a, mut v, s, platelet.url.host(url))
+                v.text("n", platelet.aside.CHOICES[i * 2], v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
+                v.on_click(aside_say(.Pick { url }))
+            }
+        }
+        heading(mut v, s, "local-h", "One on this computer")
+        v.col("local-box", ui.Box { w: .Fixed(width) }) { mut v => field_box(mut v, s, "local", "Its address", a.aside.local, aside_say(.GoLocal)) { move change => aside_say(.Local { change: move change }) } }
+        tonal(mut v, s, "local-go", "Use this one", 140.0, aside_say(.GoLocal))
+        heading(mut v, s, "any-h", "Any other page")
+        v.col("any-box", ui.Box { w: .Fixed(width) }) { mut v => field_box(mut v, s, "any", "Web address", a.aside.address, aside_say(.GoAddress)) { move change => aside_say(.Address { change: move change }) } }
+        tonal(mut v, s, "any-go", "Use this one", 140.0, aside_say(.GoAddress))
+        if !a.aside.why.is_empty() { warning(mut v, s, a.aside.why, width) }
+    }
+}
+
+/// The panel's page takes the pointer and the keyboard as the page in front does. Gestures and swipes
+/// stay out of it, as they steer the tab.
+fn aside_input(e: ui.InputEvent, k: f32, move own: Vec<str>) -> ui.Reply<platelet.state.Msg> {
+    match web_input(e, k, own, Hands { gestures: false, drawing: false, swipe: false, autoscroll: false, scrolling: false, wheel: false }, 0) {
+        .Send(msg) => match move msg {
+            .Web { verb, rest } => .Send(aside_say(.Input { verb, rest }))
+            .PageFocus { on } => .Send(aside_say(.Focus { on }))
+            .Paste => .Send(aside_say(.Paste))
+            _ => .Pass
+        }
+        _ => .Pass
+    }
+}
+
+fn aside_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let width = a.aside_inner()
+    let tall = a.aside_body()
+    if a.helper is .Missing { notice(mut v, s, "No engine for this", "The full engine is not installed, so no page can be shown here. Notes still work.", ""); return }
+    if !a.aside.failed.is_empty() {
+        notice(mut v, s, "This page did not load", a.aside.failed, if a.steer_waits() { a.steer_name() } else { "" })
+        v.row("again", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v => tonal(mut v, s, "retry", "Try again", 120.0, aside_say(.Reload)) }
+        return
+    }
+    let k = std.num.max<f32>(a.scale, 1.0)
+    v.stack("side-web", ui.Box { h: .Fill }) { mut v =>
+        v.stack("side-page", ui.Box { h: .Fill }) { mut v =>
+            let slot = ui.ExternalSlot.new(ASIDE_SLOT)
+            if a.aside.framed && slot is .Some(s1) { v.image("s", ui.Size { w: width, h: tall }, ui.ImageId.external(s1)) }
+            else { v.col("wait", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.all(24.0) }) { mut v => note(mut v, s, "n", "Loading...") } }
+        }
+        let own: Vec<str> = []
+        for b in a.binds { if b.keys.contains("+") || b.keys.starts_with("f") { own.push(b.keys.clone()) } }
+        v.on_input { move e => aside_input(e, k, own) }
+        if a.aside.menu && a.menu is .Some(m) {
+            let left = std.num.min<f32>(m.x / k, std.num.max<f32>(width - 240.0, 0.0))
+            let high = std.num.min<f32>(m.items.len().to_f32() * 40.0 + 16.0, 340.0)
+            let y = std.num.max<f32>(std.num.min<f32>(m.y / k, tall - high), 0.0)
+            v.col("veil", ui.Box { h: .Fill, pad: ui.Insets { left, top: y, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+                v.on_click(aside_say(.Option { ix: -1 }))
+                let card = v.style(ui.Style { bg: .Some(s.surface_container_high), radius: s.r(8.0), clip_children: true, pad: ui.Insets.xy(0.0, 8.0) })
+                v.scroll("menu", ui.Box { w: .Fixed(std.num.min<f32>(std.num.max<f32>(m.w / k, 160.0), width)), h: .Fixed(high), style: card }) { mut v =>
+                    for it in m.items {
+                        let bg = if it.picked { s.secondary_container } else { s.surface_container_high }
+                        let ink = if it.on { s.on_surface } else { s.on_surface.with_alpha(0.38) }
+                        let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) })
+                        v.row_ix(it.ix.to_u64(), ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+                            v.text("t", it.label, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(14.0, ui.FACE_REGULAR) }))
+                        }
+                        if it.on { v.on_click(aside_say(.Option { ix: it.ix.to_i32() })) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn note_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let each = (width - 12.0) / 3.0
+    let t = a.tabs[a.active]
+    let host = if t.alone || !platelet.keep.on_web(t.url) { "" } else { platelet.url.host(t.url) }
+    let view = a.aside.view
+    let font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
+    choice(mut v, s, "general", 0, 3, "General", each, view is .General, aside_say(.NoteView { view: .General }))
+    let here = if host.is_empty() { "This site" } else { fit(mut v, if host.starts_with("www.") { host[4..host.len()].clone() } else { host.clone() }, each - 16.0, font) }
+    choice(mut v, s, "here", 1, 3, here, each, view is .Here, aside_say(.NoteView { view: .Here }))
+    choice(mut v, s, "all", 2, 3, "All notes", each, view is .List || view is .Site { .. }, aside_say(.NoteView { view: .List }))
+}
+
+fn aside_notes(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let width = a.aside_inner()
+    if a.aside.view is .List {
+        v.scroll("notes", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            if a.aside.book.len() == 0 { note(mut v, s, "none", "Nothing is written down yet.") }
+            for i in 0..a.aside.book.len() {
+                let site = a.aside.book[i].site.clone()
+                let st = v.style(ui.Style { bg: .Some(s.surface_container), hover_bg: .Some(platelet.theme.state(s.surface_container, s.on_surface, 0.08)), radius: s.r(16.0) })
+                v.col_ix(i, ui.Box { w: .Fixed(width - 24.0), h: .Fixed(60.0), gap: 2.0, pad: ui.Insets.xy(16.0, 10.0), style: st }) { mut v =>
+                    let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
+                    let text = a.aside.book[i].text
+                    let first = text[0..text.find("\n") ?? text.len()].clone()
+                    v.text("s", fit(mut v, if site.is_empty() { "General" } else { site }, width - 64.0, font), v.style(ui.Style { color: .Some(s.on_surface), font }))
+                    note(mut v, s, "f", fit(mut v, first, width - 64.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                    v.on_click(aside_say(.NoteView { view: if site.is_empty() { .General } else { .Site { site } } }))
+                }
+            }
+        }
+        return
+    }
+    let font = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    v.col("pad", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.col("lines", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.surface) }) }) { mut v =>
+            let (from, to) = a.aside.pad.span()
+            let rows = a.aside.rows
+            let at = a.aside.pad.caret
+            let on = platelet.aside.row_of(rows, at)
+            let text = a.aside.pad.text
+            if text.is_empty() {
+                let which = a.note_site()
+                note(mut v, s, "hint", fit(mut v, if which.is_empty() { "Write anything here." } else { "A note for $which." }, width - 24.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+            }
+            let last = std.num.min<u64>(rows.len(), a.aside.top + a.note_room())
+            for i in a.aside.top..last {
+                let (a0, b0) = rows[i]
+                // Rows are laid out a moment after the text changes.
+                if b0 > text.len() { continue }
+                v.row_ix(i, ui.Box { h: .Fixed(platelet.state.NOTE_LINE), align: .Center }) { mut v =>
+                    let cuts: Vec<u64> = [a0]
+                    for c in [from, at, to] { if c > a0 && c < b0 { cuts.push(c) } }
+                    cuts.push(b0)
+                    // Three numbers at most lie between the ends; put them in order.
+                    for x in 1..cuts.len() { let y = x; while y > 0 && cuts[y] < cuts[y - 1] { let low = cuts[y]; cuts[y] = cuts[y - 1]; cuts[y - 1] = low; y -= 1 } }
+                    for j in 0..cuts.len() {
+                        let c = cuts[j]
+                        if i == on && c == at && (j == 0 || cuts[j - 1] != c) { v.row("caret$j", ui.Box { w: .Fixed(1.5), h: .Fixed(18.0), style: v.style(ui.Style { bg: .Some(s.primary) }) }) { mut v => {} } }
+                        if j + 1 >= cuts.len() || cuts[j + 1] == c { continue }
+                        let d = cuts[j + 1]
+                        let picked = c >= from && d <= to && from != to
+                        let piece = text[c..d].clone()
+                        // Text paints no ground of its own, so what is picked sits in a box that does.
+                        // Exactly as wide as its letters, or the pieces would share the line out between them.
+                        let wide = v.measure_text(piece, font) + 0.5
+                        v.row("p$j", ui.Box { w: .Fixed(wide), style: v.style(ui.Style { bg: .Some(if picked { s.secondary_container } else { s.surface }) }) }) { mut v => v.text("t", piece, v.style(ui.Style { color: .Some(s.on_surface), font })) }
+                    }
+                }
+            }
+        }
+        v.on_input { move e => match e.kind {
+            .Down { button, .. } => if button is .Left { ui.Reply<platelet.state.Msg>.Send(aside_say(.NoteAt { x: e.x, y: e.y, extend: e.mods.shift })) } else { .Pass }
+            .Move => ui.Reply<platelet.state.Msg>.Send(aside_say(.NoteDrag { x: e.x, y: e.y }))
+            .Up { .. } => ui.Reply<platelet.state.Msg>.Send(aside_say(.NoteUp))
+            .Wheel { dy, .. } => ui.Reply<platelet.state.Msg>.Send(aside_say(.NoteWheel { dy }))
+            .Text { text } => ui.Reply<platelet.state.Msg>.Send(aside_say(.NoteText { text: text.clone() }))
+            .Key { key, .. } => {
+                let wanted = if e.mods.cmd { key is .Char { ch } && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'z') && !e.mods.shift }
+                    else { key is .Space || key is .Backspace || key is .Delete || key is .Enter || key is .Left || key is .Right || key is .Up || key is .Down || key is .Home || key is .End }
+                if wanted { ui.Reply<platelet.state.Msg>.Send(aside_say(.NoteKey { key, mods: e.mods })) } else { .Pass }
+            }
+            _ => .Pass
+        } }
+    }
+}
+
+/// The side panel's place on the settings page.
+fn aside_settings(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    heading(mut v, s, "side-h", "Side panel")
+    let name = if a.aside.url.is_empty() { "No AI chosen yet." } else { "It shows ${platelet.aside.name_of(a.aside.url)}." }
+    v.row("side-note", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => note(mut v, s, "n", fit(mut v, "A column beside the page, for an AI or your notes. $name", width - 32.0, ui.Font.sized(13.0, ui.FACE_REGULAR))) }
+    v.row("side-go", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        tonal(mut v, s, "side-ai", "Choose the AI", 144.0, .Do { text: "side-ai" })
+        tonal(mut v, s, "side-notes", "Open notes", 120.0, .Do { text: "side-notes" })
+        tonal(mut v, s, "side-flip", if a.aside.left { "Put it right" } else { "Put it left" }, 120.0, aside_say(.Flip))
+    }
+}

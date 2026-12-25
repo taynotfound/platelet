@@ -1,0 +1,82 @@
+namespace platelet.state
+
+fn with_page(url: str) -> App {
+    let a = App {}
+    a.visit(url)
+    a.accept_page(platelet.doc.parse("<title>A</title><p>otters hold hands</p>"), url, platelet.engine.Signals { text: 9000 })
+    a.aside.url = "https://claude.ai"
+    a
+}
+
+fn said(a: App, start: str) -> bool {
+    for line in a.out { if line.starts_with(start) { return true } }
+    false
+}
+
+test "asking about a page quotes it and private tabs are refused" {
+    let a = with_page("https://a.org/x")
+    a.aside_command("side-ask")
+    assert(a.aside.open)
+    assert(a.aside.hand.contains("otters hold hands"))
+    assert(a.aside.hand.contains("Address: https://a.org/x"))
+
+    let b = with_page("https://a.org/x")
+    b.tabs[0].alone = true
+    b.aside_command("side-ask")
+    assert(b.aside.hand.is_empty() && !b.aside.open)
+    assert(b.toast.contains("Private"))
+
+    let c = App {}
+    c.aside_command("side-ask")
+    assert(c.aside.hand.is_empty() && !c.toast.is_empty())
+}
+
+test "text goes to the chosen page once it is there, and nowhere else" {
+    let a = with_page("https://a.org/x")
+    a.aside_command("side-ask")
+    a.aside_sync()
+    assert(said(a, "load 2000000000 https://claude.ai"))
+    assert(said(a, "aside 2000000000 "))
+    assert(!said(a, "hand "))
+    a.accept_event(platelet.web.parse("url 2000000000 https://claude.ai/new"))
+    a.accept_event(platelet.web.parse("done 2000000000"))
+    a.aside_sync()
+    assert(said(a, "hand 2000000000 claude.ai\t"))
+    a.accept_event(platelet.web.parse("handed 2000000000 ok"))
+    assert(a.aside.hand.is_empty() && a.copy is .None)
+    assert(a.tabs.len() == 1 && a.tabs[0].url == "https://a.org/x")
+
+    let b = with_page("https://a.org/x")
+    b.aside_command("side-ask")
+    b.aside_sync()
+    b.accept_event(platelet.web.parse("url 2000000000 https://evil.example/"))
+    b.accept_event(platelet.web.parse("done 2000000000"))
+    b.aside_sync()
+    assert(!said(b, "hand "))
+    assert(b.copy is .Some(_) && b.aside.hand.is_empty())
+}
+
+test "a closed panel lets its page go after a while" {
+    let a = with_page("https://a.org/x")
+    a.now = 100
+    a.aside_command("side")
+    a.aside_sync()
+    assert(a.aside.live)
+    a.aside_command("side")
+    a.aside_sync()
+    assert(said(a, "aside 0") && a.aside.live)
+    a.now = 131
+    a.aside_sync()
+    assert(said(a, "close 2000000000") && !a.aside.live)
+}
+
+test "the page is narrower by the panel unless the panel covers it" {
+    let a = App {}
+    let whole = a.page_w()
+    a.aside_command("side")
+    assert(a.page_w() == whole - a.aside.width)
+    a.w = 500.0
+    let narrow = a.page_w()
+    a.aside_command("side")
+    assert(a.page_w() == narrow)
+}

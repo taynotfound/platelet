@@ -1,0 +1,12 @@
+/// `pkg/ui` and `pkg/abi` are Blood's own packages from v0.0.23, without their tests. `pkg/ui/linux` is
+/// changed: it can draw pictures shared by another process, passes on every mouse button, and on Wayland says when a scroll is a touchpad's and when its fingers lift, and on Linux finds a font for every script the system has one for.
+/// They are workspace members because the compiler only lets members read native headers outside /usr.
+Workspace {
+    members: ["app", "sites/hello", "pkg/page", "pkg/abi", "pkg/ui", "pkg/ui/*"]
+    toolchain: "0.0.23"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

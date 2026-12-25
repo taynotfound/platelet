@@ -1,0 +1,31 @@
+namespace platelet.web
+
+test "events are read back" {
+    if parse("frame 3 1 1000 640") is .Frame { id, buffer, w, h } { assert id == 3 && buffer == 1 && w == 1000 && h == 640 } else { assert false }
+    if parse("title 2 Hello  wide world") is .Title { id, text } { assert id == 2 && text == "Hello  wide world" } else { assert false }
+    if parse("item 1 4 1 0 New York") is .MenuItem { item, .. } { assert item.ix == 4 && item.on && !item.picked && item.label == "New York" } else { assert false }
+    if parse("hover 1 0 ") is .Hover { kind, link, .. } { assert kind == 0 && link.is_empty() } else { assert false }
+    if parse("ext-move 3 -1") is .AddonMoves { id, to } { assert id == 3 && to == -1 } else { assert false }
+    if parse("ext-close 7") is .AddonCloses { id } { assert id == 7 } else { assert false }
+    assert parse("") is .Unknown
+    assert parse("title") is .Title { .. }
+}
+
+test "copied text survives the trip" {
+    let text = "a\\n b\nc"
+    if parse("clip ${escape(text)}") is .Copied { text: got } { assert got == text } else { assert false }
+}
+
+test "browser shortcuts stay with the browser" {
+    assert ours(.Char { ch: 'l' }, ui.Mods { cmd: true })
+    assert !ours(.Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert !ours(.Char { ch: 'l' }, ui.Mods {})
+    assert keysym(.Char { ch: 'a' }) == 97
+}
+
+test "a click on a store's banner names the extension" {
+    let named = ""
+    if platelet.web.parse("store darkreader") is .Store { slug } { named = slug.clone() }
+    assert named == "darkreader"
+    assert platelet.web.parse("store ") is .Store { .. }
+}

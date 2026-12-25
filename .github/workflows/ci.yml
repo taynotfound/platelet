@@ -1,0 +1,143 @@
+# Written from pack/, engine/build.sh and the development setup.
+#
+# Checks and tests every push; packs the AppImage on a version tag, on demand, and for the benchmarks.
+# It publishes nothing: the AppImage is only kept as an artifact of the run. Before attaching it to a
+# release, read THIRD_PARTY_NOTICES: a public AppImage brings duties of its own.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      appimage:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.23"
+  BLOOD_INSTALLER_SHA256: "efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3"
+  BLOOD_CC: clang
+  WGPU_URL: "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip"
+  WGPU_SHA256: "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
+  APPIMAGETOOL_URL: "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+  APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+  RUNTIME_URL: "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+  RUNTIME_SHA256: "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld pkg-config file curl unzip python3-cryptography python3-gi libzbar0t64 dbus-daemon \
+            libwebkit2gtk-4.1-dev libssl-dev libgcrypt20-dev libsqlite3-dev libsoup-3.0-dev \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfontconfig-dev \
+            libfreetype-dev libharfbuzz-dev libdbus-1-dev \
+            libglib2.0-bin xdg-dbus-proxy glib-networking \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-alsa gstreamer1.0-pulseaudio gstreamer1.0-gl \
+            gstreamer1.0-fdkaac libfdk-aac2 enchant-2
+
+      - name: Blood compiler
+        run: |
+          curl -fsSL -o install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+          echo "$BLOOD_INSTALLER_SHA256  install.sh" | sha256sum -c
+          sh install.sh --version "$BLOOD_VERSION"
+          rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: wgpu-native
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" "$WGPU_URL"
+          echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/webgpu" /usr/local/include/
+          sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+          sudo ldconfig
+
+      - name: Check
+        run: blood check app --all-errors
+
+      - name: Tests
+        run: |
+          failed=0
+          for t in app/*_tests.blood; do
+            echo "::group::$t"
+            blood test "$t" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+
+      - name: Browser
+        run: |
+          mkdir -p out
+          blood build platelet.main -o out/platelet
+
+      # A copy of WebKitGTK that can be moved: engine/build.sh puts the cage inside it, and
+      # engine/relocate.py makes the library look for its helpers beside itself.
+      - name: Engine
+        run: |
+          arch=x86_64-linux-gnu
+          tree=$RUNNER_TEMP/webkit
+          mkdir -p "$tree/include" "$tree/lib/$arch/glib-2.0" "$tree/share/doc"
+          for d in webkitgtk-4.1 gtk-3.0 pango-1.0 glib-2.0 harfbuzz cairo atk-1.0 gdk-pixbuf-2.0 libsoup-3.0 freetype2 $arch; do
+            ln -s "/usr/include/$d" "$tree/include/$d"
+          done
+          ln -s "/usr/lib/$arch/glib-2.0/include" "$tree/lib/$arch/glib-2.0/include"
+          for lib in libwebkit2gtk-4.1 libjavascriptcoregtk-4.1; do
+            cp -L "/usr/lib/$arch/$lib.so.0" "$tree/lib/$arch/"
+            ln -s "$lib.so.0" "$tree/lib/$arch/$lib.so"
+          done
+          cp -r "/usr/lib/$arch/webkit2gtk-4.1" "$tree/lib/$arch/"
+          for p in libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0; do cp -rL "/usr/share/doc/$p" "$tree/share/doc/"; done
+          cp -L "/usr/lib/$arch/libenchant-2.so.2" "$tree/lib/$arch/"
+          cp -r "/usr/lib/$arch/enchant-2" "$tree/lib/$arch/"
+          python3 engine/relocate.py "$tree/lib/$arch/libwebkit2gtk-4.1.so.0"
+          python3 engine/relocate.py "$tree/lib/$arch/libenchant-2.so.2"
+          CC=clang WEBKIT_ROOT="$tree" engine/build.sh "$PWD/out"
+          cp engine/*.js engine/*.sh out/
+          mkdir -p out/media && cp engine/media/* out/media/
+          ln -s "$tree" out/usr
+
+      - name: Password client against the pretend server
+        run: |
+          python3 engine/tests/vault_test.py out/platelet-vault
+          python3 engine/tests/passkey_test.py out/platelet-vault
+
+      - name: Security keys in software, and nonsense for what reads their answers
+        run: engine/tests/run.sh 60
+
+      - name: AppImage
+        if: inputs.appimage || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o appimagetool "$APPIMAGETOOL_URL"
+          curl -fsSL -o runtime "$RUNTIME_URL"
+          echo "$APPIMAGETOOL_SHA256  appimagetool" | sha256sum -c
+          echo "$RUNTIME_SHA256  runtime" | sha256sum -c
+          chmod +x appimagetool
+          cd "$GITHUB_WORKSPACE"
+          pack/appimage.sh out/platelet out /usr/local/lib/libwgpu_native.so \
+            "$RUNNER_TEMP/appimagetool" "$RUNNER_TEMP/runtime" out/Platelet-x86_64.AppImage
+
+      - if: inputs.appimage || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: appimage
+          path: out/Platelet-x86_64.AppImage
+          if-no-files-found: error

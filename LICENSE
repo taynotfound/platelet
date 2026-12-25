@@ -1,0 +1,85 @@
+Platelet Source-Available Licence, version 0.1
+
+DRAFT. NOT IN FORCE UNTIL THE AUTHOR APPROVES IT. It has not been reviewed by a lawyer.
+
+Copyright (c) 2026 Tay März (https://taymaerz.de)
+
+1. What the words mean
+
+"The Author" is Tay März, https://taymaerz.de.
+
+"Platelet" is the source code, documentation and other material in this repository that the Author
+holds rights in, and programs built from it. Third Party Parts (section 6) are not included.
+
+"The Official Copy" is what the Author publishes at the place the Author names as official:
+OFFICIAL_ADDRESS.
+
+A "Changed Copy" is a copy of Platelet whose source code differs from every version of the Official
+Copy in a way that changes what the program does. Changing only its name, version number, packaging,
+build settings, formatting, comments or documentation does not make a Changed Copy.
+
+"Pass on" means to give or make available a copy to anybody else, in source or built form, including
+by offering it for download or by putting it into a product, image or device given to others.
+
+"Commercial" means primarily intended for, or directed towards, commercial advantage or payment.
+Selling a copy, charging for access to it, putting advertising or paid placement into it, and bundling
+it with something that is sold or paid for are Commercial.
+
+2. What everyone may do
+
+You may, free of charge, for any purpose, including at work: get Platelet from the Official Copy, build
+it, run it, read it, and change it for yourself.
+
+3. Passing on Changed Copies
+
+You may pass on a Changed Copy, if it is not Commercial and if all of this is true:
+
+a. Where its users can see it, it carries this credit, in exactly these words, and links to the Official
+   Copy:
+
+       Based on Platelet by Tay März (https://taymaerz.de)
+b. It says that it was changed, and lists what was changed and when.
+c. It does not use the name "Platelet" or its icon as its own, and does not suggest that it is the
+   official Platelet or that the Author endorses it. Saying that it is based on Platelet is welcome.
+d. Its complete source code, including your changes and what is needed to build it, comes with it or is
+   offered free of charge at the same place.
+e. All of it that comes from Platelet, and your changes to it, is under this licence, with this text
+   included.
+
+You may also pass on your changes alone, for example as a patch, under the same conditions.
+
+4. What you may not do
+
+You may not pass on a copy of Platelet that is not a Changed Copy. Send people to the Official Copy
+instead. You may not pass on any copy of Platelet for Commercial purposes.
+
+As exceptions, these are allowed: copies that a computer makes in passing while doing what this licence
+allows (caches, backups, build machines); and what the terms of the service that hosts the Official
+Copy give its users, such as viewing and forking a public repository on GitHub.
+
+5. Contributions
+
+What you send to the project for inclusion you give under the terms of this licence, and you confirm
+that you may give it.
+
+6. Third Party Parts
+
+Some parts of this repository and of programs built from it belong to others and have their own
+licences; THIRD_PARTY_NOTICES lists them. Those licences alone apply to those parts. Nothing here
+limits what they allow. In particular, where a program built from Platelet contains or uses a library
+under the GNU Lesser General Public License, you may change Platelet for your own use and reverse
+engineer it to debug those changes, as far as that licence requires, and may replace the library.
+
+The pictures in docs/pictures show other people's web pages, which stay theirs.
+
+7. Ending
+
+If you break these terms, your rights under them end. They come back if you put it right within 30 days
+of learning of it.
+
+8. No warranty
+
+Platelet is provided "as is", without warranty of any kind, express or implied, including but not
+limited to the warranties of merchantability, fitness for a particular purpose and non-infringement. In
+no event shall the Author be liable for any claim, damages or other liability, whether in contract,
+tort or otherwise, arising from, out of or in connection with Platelet or its use.

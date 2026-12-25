@@ -1,0 +1,302 @@
+/// The page for moving in from other browsers.
+namespace platelet.view
+
+/// A row to click on: a picture, a title and a line below it, and a tick if it is chosen.
+fn pick_row(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64, n: u64, icon: Icon, title: str, below: str, width: f32, here: bool, move msg: platelet.state.Msg) {
+    let bg = if here { s.secondary_container } else { s.surface_container }
+    let ink = if here { s.on_secondary_container } else { s.on_surface }
+    v.row_ix(i, ui.Box { h: .Fixed(64.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)) }) }) { mut v =>
+        badge(mut v, "b", icon, 4 + (i % 4) * 2, if here { s.primary } else { s.surface_container_highest }, if here { s.on_primary } else { s.on_surface_variant })
+        v.col("w", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("t", fit(mut v, title, width - 110.0, ui.Font.sized(16.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(16.0, ui.FACE_MEDIUM) }))
+            note(mut v, s, "n", fit(mut v, below, width - 110.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+        }
+    }
+    v.on_click(move msg)
+}
+
+/// What the letters of a profile stand for, in words.
+fn holds(what: str) -> str {
+    let out = ""
+    for i in 0..platelet.borrow.KINDS.len() / 3 { if what.contains(platelet.borrow.KINDS[i * 3]) { if !out.is_empty() { out.push(", ") }; out.push(if out.is_empty() { platelet.borrow.KINDS[i * 3 + 1].clone() } else { std.text.ascii_lower_str(platelet.borrow.KINDS[i * 3 + 1]) }) } }
+    out
+}
+
+/// What came the last time, on a card, and the extensions that wait for a yes.
+fn came(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let m = a.movein
+    if m.busy.is_empty() && m.came.is_empty() { return }
+    v.spacer("came-top", .Fixed(1.0), .Fixed(8.0))
+    v.col("came", ui.Box { gap: 6.0, pad: ui.Insets.all(20.0), style: v.style(ui.Style { bg: .Some(s.tertiary_container), radius: s.r(24.0) }) }) { mut v =>
+        let st = v.style(ui.Style { color: .Some(s.on_tertiary_container), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) })
+        if !m.busy.is_empty() { v.text("busy", m.busy, st); return }
+        for i in 0..m.came.len() { v.row_ix(i, ui.Box {}) { mut v => v.text("t", m.came[i], st) } }
+    }
+    if a.addons.offer is .Some(o) { offer_card(o, mut v, s, width) }
+    else if a.addons.busy { note(mut v, s, "fetching", "Looking an extension up…") }
+    else if !a.addons.why.is_empty() { note(mut v, s, "fault", a.addons.why) }
+}
+
+fn move_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let m = a.movein
+    v.spacer("air", .Fixed(1.0), .Fixed(4.0))
+    heading(mut v, s, "h1", "On this computer")
+    let n = m.found.places.len()
+    if m.looked && n == 0 { v.row("none", ui.Box { pad: ui.Insets.xy(16.0, 4.0) }) { mut v => note(mut v, s, "n", "No other browser was found.") } }
+    v.col("browsers", ui.Box { gap: 3.0 }) { mut v =>
+        for i in 0..n {
+            let p = m.found.places[i]
+            pick_row(mut v, s, i, n, .Globe, if p.name.is_empty() { p.browser.clone() } else { "${p.browser} · ${p.name}" }, holds(p.what), width, m.place == i + 1, .Move { act: .Place { ix: i } })
+        }
+    }
+    if m.place > 0 && m.place <= n {
+        let p = m.found.places[m.place - 1]
+        heading(mut v, s, "h2", "Bring from ${p.browser}")
+        let count: u64 = 0
+        for i in 0..platelet.borrow.KINDS.len() / 3 { if p.what.contains(platelet.borrow.KINDS[i * 3]) { count += 1 } }
+        v.col("kinds", ui.Box { gap: 3.0 }) { mut v =>
+            let k: u64 = 0
+            for i in 0..platelet.borrow.KINDS.len() / 3 {
+                let letter = platelet.borrow.KINDS[i * 3]
+                if !p.what.contains(letter) { continue }
+                let icon = match letter { "b" => Icon.Star, "h" => Icon.Clock, "t" => Icon.Sidebar, "d" => Icon.Open, "e" => Icon.Search, "x" => Icon.Puzzle, _ => Icon.Eye }
+                setting(mut v, s, letter, platelet.borrow.KINDS[i * 3 + 1], platelet.borrow.KINDS[i * 3 + 2], !m.skip.contains(letter), Row { icon: .Some(icon), petals: 4 + (i % 4) * 2, radii: .Some(joined(s, k, count)), room: width - 172.0 }, .Move { act: .Kind { letter: letter.clone() } })
+                k += 1
+            }
+        }
+        v.row("bring-row", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            filled(mut v, s, "bring", "Bring it over", 144.0, .Move { act: .Bring })
+            note(mut v, s, "twice", "Doing it again brings only what is new.")
+        }
+        came(a, mut v, s, width)
+        if p.what.contains("p") {
+            heading(mut v, s, "h-pass", "Passwords")
+            if m.rows.is_empty() && m.want != "primary" {
+                v.row("pass-row", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    tonal(mut v, s, "pass", "Show whose they are", 176.0, .Move { act: .Passwords { path: "" } })
+                    note(mut v, s, "pass-note", "They go into your Bitwarden vault, and nowhere else.")
+                }
+            }
+            if m.from_how == "place" { secrets(a, mut v, s, width) }
+        }
+        if p.what.contains("c") { signins(a, mut v, s, width) }
+    }
+    heading(mut v, s, "h3", "From a file")
+    v.row("file-row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.col("grow", ui.Box { w: .Fixed(width - 104.0) }) { mut v =>
+            field_box(mut v, s, "file", "Bookmarks, tab groups or passwords, such as ~/Downloads/bookmarks.html", m.file, .Move { act: .File { path: m.file.value.clone() } }) { move change => platelet.state.Msg.Move { act: .Path { change: move change } } }
+        }
+        tonal(mut v, s, "file-go", "Bring", 96.0, .Move { act: .File { path: m.file.value.clone() } })
+    }
+    let files: Vec<u64> = []
+    for i in 0..m.found.files.len() { files.push(i) }
+    if files.len() > 0 {
+        v.col("files", ui.Box { gap: 3.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for k in 0..files.len() {
+                let f = m.found.files[files[k]]
+                pick_row(mut v, s, k, files.len(), match f.kind { "marks" => Icon.Star, "groups" => Icon.Sidebar, _ => Icon.Lock }, platelet.keep.name_of(f.path), "${match f.kind { "marks" => "Bookmarks", "groups" => "Tab groups", _ => "Passwords" }}, found among your downloads", width, false, .Move { act: .File { path: f.path.clone() } })
+            }
+        }
+    }
+    if m.from_how == "file" { v.spacer("secrets-air", .Fixed(1.0), .Fixed(8.0)); secrets(a, mut v, s, width) }
+    // Below what was clicked, wherever that was.
+    if m.place == 0 || m.place > n { came(a, mut v, s, width) }
+    v.row("again", ui.Box { pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 } }) { mut v => tonal(mut v, s, "look", "Look again", 120.0, .Move { act: .Look }) }
+    heading(mut v, s, "h4", "Moving out")
+    note(mut v, s, "out-note", "Files in your home folder that other browsers read. Yours stay here too.")
+    v.row("out-row", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        tonal(mut v, s, "out-b", "Bookmarks", 128.0, .Move { act: .Give { what: "bookmarks" } })
+        tonal(mut v, s, "out-h", "History", 104.0, .Move { act: .Give { what: "history" } })
+        tonal(mut v, s, "out-t", "Tabs", 88.0, .Move { act: .Give { what: "tabs" } })
+        tonal(mut v, s, "out-p", "Passwords…", 128.0, .Move { act: .Give { what: "passwords" } })
+    }
+    if m.want == "master" {
+        warning(mut v, s, "The file will hold every password of your vault in the clear. Every program you run, and anyone who gets at your files, can read it until you delete it.", width)
+        v.spacer("out-air", .Fixed(1.0), .Fixed(6.0))
+        hidden_box(mut v, s, "secret", "Master password of your vault", m.typed, 9)
+        v.row("out-both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+            filled(mut v, s, "out-yes", "Write them down", 168.0, .Move { act: .Enter })
+            tonal(mut v, s, "out-no", "Never mind", 112.0, .Move { act: .EndCarry })
+        }
+    }
+    if !m.given.is_empty() { v.col("given", ui.Box { w: .Fixed(width) }) { mut v => note(mut v, s, "n", m.given) } }
+}
+
+/// A field for a password. Not a text field, so that what is typed is never drawn.
+/// `slot` is a field of the page for sharing, or 9 for the one here.
+fn hidden_box(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key: str, label: str, typed: str, slot: u64) {
+    v.row(key, ui.Box { h: .Fixed(56.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container_highest), radius: s.r(16.0) }) }) { mut v =>
+        v.text("t", if typed.is_empty() { label.clone() } else { "•".repeat(std.num.min<u64>(typed.len(), 24)) }, v.style(ui.Style { color: .Some(if typed.is_empty() { s.on_surface_variant } else { s.on_surface }), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+    }
+    v.on_input { move e => match e.kind {
+        .Down { .. } => ui.Reply<platelet.state.Msg>.Take
+        .Text { text } => .Send(if slot == 9 { .Move { act: .Key { text: text.clone() } } } else { .Sync { act: .Key { slot, text: text.clone() } } })
+        .Key { key, .. } => match key {
+            .Space => .Send(if slot == 9 { .Move { act: .Key { text: " " } } } else { .Sync { act: .Key { slot, text: " " } } })
+            .Backspace => .Send(if slot == 9 { .Move { act: .Erase } } else { .Sync { act: .Erase { slot } } })
+            .Enter => .Send(if slot == 9 { .Move { act: .Enter } } else { .Sync { act: .Join } })
+            _ => .Pass
+        }
+        _ => .Pass
+    } }
+}
+
+/// Rows drawn at once. A search field reaches the others.
+const SHOWN: u64 = 100
+
+/// The places in a list of `n` whose words, given by `text`, fit the search, as many as are drawn.
+fn hits(n: u64, want: Vec<str>, text: |u64| -> str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..n { if out.len() < SHOWN && platelet.keep.fits(want, text(i), "") { out.push(i) } }
+    out
+}
+
+fn sieve(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, n: u64, label: str) {
+    if n > 12 { field_box(mut v, s, "sieve", label, a.movein.sift, .MenusAway) { move change => platelet.state.Msg.Move { act: .Sift { change: move change } } } }
+}
+
+/// A row with a tick, for one of many.
+fn tick_row(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64, n: u64, title: str, below: str, width: f32, on: bool, may: bool, move msg: platelet.state.Msg) {
+    let bg = s.surface_container
+    v.row_ix(i, ui.Box { h: .Fixed(56.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, if may { 0.08 } else { 0.0 })) }) }) { mut v =>
+        let edge = if on { s.primary } else if may { s.outline } else { s.outline_variant }
+        v.row("tick", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { s.primary } else { bg }), border: .Some(edge), border_w: 2.0, radius: s.r(6.0) }) }) { mut v =>
+            if on { v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(s.on_primary), radius: s.r(2.0) }) }) }
+        }
+        v.col("w", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("t", fit(mut v, title, width - 80.0, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(if may { s.on_surface } else { s.on_surface_variant }), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+            if !below.is_empty() { note(mut v, s, "n", fit(mut v, below, width - 80.0, ui.Font.sized(13.0, ui.FACE_REGULAR))) }
+        }
+    }
+    if may { v.on_click(move msg) }
+}
+
+/// Passwords that could go into the vault, by site and name.
+fn secrets(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let m = a.movein
+    v.col("secrets", ui.Box { gap: 8.0 }) { mut v =>
+        if m.want == "primary" {
+            note(mut v, s, "primary", "This Firefox keeps its passwords behind a primary password.")
+            hidden_box(mut v, s, "secret", "Primary password", m.typed, 9)
+            filled(mut v, s, "primary-go", "Open", 104.0, .Move { act: .Enter })
+        }
+        if !m.rows_why.is_empty() { v.col("rows-why", ui.Box { w: .Fixed(width) }) { mut v => note(mut v, s, "n", m.rows_why) } }
+        if !(a.vault.state is .Open) && !m.rows_why.is_empty() { tonal(mut v, s, "unlock", "Unlock", 96.0, .Open { url: "platelet://vault" }) }
+        let n = m.rows.len()
+        if n == 0 { return }
+        let on: u64 = 0
+        let news: u64 = 0
+        for r in m.rows { if r.on { on += 1 }; if r.word == "new" { news += 1 } }
+        note(mut v, s, "sum", "$n found, $news of them not in your vault yet. Those with another password there stay as they are unless you tick them.")
+        sieve(a, mut v, s, n, "Search by site or name")
+        let some = hits(n, platelet.keep.words(m.sift.value)) { i => "${m.rows[i].site} ${m.rows[i].user}" }
+        v.col("rows", ui.Box { gap: 2.0 }) { mut v =>
+            for k in 0..some.len() {
+                let i = some[k]
+                let r = m.rows[i]
+                let word = match r.word { "new" => "", "known" => " · there already", _ => " · another password is there" }
+                tick_row(mut v, s, k, some.len(), r.site, "${if r.user.is_empty() { "No name" } else { r.user.clone() }}$word", width, r.on, r.word != "known", .Move { act: .Row { ix: i } })
+            }
+        }
+        if some.len() == SHOWN && n > SHOWN { note(mut v, s, "rest", "Search for the others.") }
+        v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if on > 0 { filled(mut v, s, "keep", if on == 1 { "Put 1 into the vault" } else { "Put $on into the vault" }, 208.0, .Move { act: .Keep }) }
+            tonal(mut v, s, "all", if on > 0 { "None" } else { "All" }, 80.0, .Move { act: .Rows { on: on == 0 } })
+            tonal(mut v, s, "end", "Never mind", 112.0, .Move { act: .EndCarry })
+        }
+    }
+}
+
+/// Sites the reader is signed in to over there.
+fn signins(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let m = a.movein
+    let here = m.place > 0 && m.place <= m.found.places.len() && m.found.places[m.place - 1].path == m.sites_of
+    heading(mut v, s, "h-sign", "Sign-ins")
+    v.col("signins", ui.Box { gap: 8.0 }) { mut v =>
+        note(mut v, s, "means", "A site's cookies let this browser in as you, without your password. Bring only the sites you want that for.")
+        if !here || m.sites.is_empty() { tonal(mut v, s, "sites-go", "Show the sites", 144.0, .Move { act: .Sites }) }
+        if !here { return }
+        if !m.sites_why.is_empty() { v.col("sites-why", ui.Box { w: .Fixed(width) }) { mut v => note(mut v, s, "n", m.sites_why) } }
+        if m.sites.is_empty() { return }
+        let on: u64 = 0
+        for x in m.sites { if x.on { on += 1 } }
+        sieve(a, mut v, s, m.sites.len(), "Search the sites")
+        let some = hits(m.sites.len(), platelet.keep.words(m.sift.value)) { i => m.sites[i].host.clone() }
+        v.col("sites", ui.Box { gap: 2.0 }) { mut v =>
+            for k in 0..some.len() { let i = some[k]; tick_row(mut v, s, k, some.len(), m.sites[i].host, if m.sites[i].count == "1" { "1 cookie" } else { "${m.sites[i].count} cookies" }, width, m.sites[i].on, true, .Move { act: .Site { ix: i } }) }
+        }
+        if some.len() == SHOWN { note(mut v, s, "sites-rest", "Search for the others.") }
+        if on > 0 { filled(mut v, s, "sites-take", if on == 1 { "Bring 1 site" } else { "Bring $on sites" }, 160.0, .Move { act: .TakeSites }) }
+    }
+}
+
+/// The folders of bookmarks at the open one, above the bookmarks in it.
+fn shelves(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let shelf = a.movein.shelf
+    let all = platelet.borrow.folders(a.past.marks, shelf)
+    let up = if shelf.is_empty() { 0 } else { 1 }
+    let n = all.len() + up
+    if n == 0 { return }
+    v.col("shelves", ui.Box { gap: 3.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
+        if up == 1 {
+            let above = ""
+            let parts = shelf.split(" / ")
+            for i in 0..parts.len() - 1 { if i > 0 { above.push(" / ") }; above.push(parts[i]) }
+            pick_row(mut v, s, 0, n, .Back, shelf, "Back to ${if above.is_empty() { "all bookmarks" } else { above }}", width, true, .Move { act: .Shelf { to: above } })
+        }
+        for i in 0..all.len() { pick_row(mut v, s, i + up, n, .Star, all[i].0, if all[i].1 == 1 { "1 bookmark" } else { "${all[i].1} bookmarks" }, width, false, .Move { act: .Shelf { to: if shelf.is_empty() { all[i].0.clone() } else { "$shelf / ${all[i].0}" } } }) }
+    }
+}
+
+/// The page for keeping several computers in step.
+fn sync_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let y = a.sync
+    let on = !a.shared.is_empty()
+    let to = a.form.shared.value
+    v.spacer("air", .Fixed(1.0), .Fixed(4.0))
+    if on {
+        v.row("state", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(24.0) }) }) { mut v =>
+            badge(mut v, "b", if y.need { .Lock } else { .Marked }, 8, s.primary_container, s.on_primary_container)
+            v.col("w", ui.Box { w: .Fixed(width - 300.0), gap: 2.0 }) { mut v =>
+                v.text("t", fit(mut v, a.shared, width - 300.0, ui.Font.sized(16.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(16.0, ui.FACE_MEDIUM) }))
+                note(mut v, s, "n", if y.need { "Waits for the passphrase" } else if y.busy { "Settling with the others…" } else if y.done == 0 { "Not done yet since Platelet started" } else if a.now < y.done + 90 { "Done just now" } else { "Done ${(a.now - y.done) / 60} minutes ago" })
+            }
+            v.space()
+            tonal(mut v, s, "now", "Now", 72.0, .Sync { act: .Now })
+            tonal(mut v, s, "leave", "Stop", 80.0, .Sync { act: .Leave })
+        }
+    }
+    if !y.why.is_empty() { v.col("why", ui.Box { w: .Fixed(width), pad: ui.Insets.xy(16.0, 6.0) }) { mut v => note(mut v, s, "n", y.why) } }
+    if !on || y.need {
+        heading(mut v, s, "h1", if on { "Passphrase" } else { "Where they meet" })
+        v.col("join", ui.Box { gap: 8.0 }) { mut v =>
+            typed(mut v, s, "place", "~/Sync/platelet, or https:// and the WebDAV address of your cloud", width, a.form.shared, .Shared, .Sync { act: .Join })
+            if to.trim().starts_with("http") {
+                field_box(mut v, s, "user", "Name on that server", y.user, .Sync { act: .Join }) { move change => platelet.state.Msg.Sync { act: .User { change: move change } } }
+                hidden_box(mut v, s, "pass", "Password there, best one made for this app alone", y.pass, 0)
+            }
+            hidden_box(mut v, s, "phrase", "Passphrase, the same on each computer", y.phrase, 1)
+            if y.busy { note(mut v, s, "busy", "One moment…") } else { filled(mut v, s, "go", if on { "Go on" } else { "Start" }, 120.0, .Sync { act: .Join }) }
+        }
+        v.col("words", ui.Box { w: .Fixed(width), gap: 6.0, pad: ui.Insets.xy(16.0, 10.0) }) { mut v =>
+            note(mut v, s, "1", "Any folder that reaches all your computers will do: Syncthing, Nextcloud, a network drive. Or a WebDAV address.")
+            note(mut v, s, "2", "Everything is sealed with the passphrase before it leaves. Nobody can help you if you forget it, but each computer keeps what it has.")
+        }
+    }
+    heading(mut v, s, "h2", "What is shared")
+    let n = platelet.state.SHARES.len() / 3
+    v.col("kinds", ui.Box { gap: 3.0 }) { mut v =>
+        for i in 0..n {
+            let letter = platelet.state.SHARES[i * 3]
+            let icon = match letter { "m" => Icon.Star, "t" => Icon.Open, "g" => Icon.Sidebar, "v" => Icon.Clock, "a" => Icon.Puzzle, _ => Icon.Tune }
+            setting(mut v, s, letter, platelet.state.SHARES[i * 3 + 1], platelet.state.SHARES[i * 3 + 2], y.kinds.contains(letter), Row { icon: .Some(icon), petals: 4 + (i % 4) * 2, radii: .Some(joined(s, i, n)), room: width - 172.0 }, .Sync { act: .Kind { letter: letter.clone() } })
+        }
+    }
+    if a.addons.offer is .Some(o) { v.spacer("offer-air", .Fixed(1.0), .Fixed(8.0)); offer_card(o, mut v, s, width) }
+    if y.addons.len() > 0 {
+        heading(mut v, s, "h3", "Extensions of your other computers")
+        let many = std.num.min<u64>(y.addons.len(), 30)
+        v.col("theirs", ui.Box { gap: 3.0 }) { mut v => for i in 0..many { pick_row(mut v, s, i, many, .Puzzle, y.addons[i].name, "Click to look it up and add it here", width, false, .AddonFind { slug: y.addons[i].slug.clone() }) } }
+    }
+    if !a.far.is_empty() { v.row("far-row", ui.Box { pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v => tonal(mut v, s, "far", "Their open tabs", 152.0, .Do { text: "far" }) } }
+}

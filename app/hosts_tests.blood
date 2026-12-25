@@ -1,0 +1,28 @@
+namespace platelet.hosts
+
+test "filters give the hosts that are blocked everywhere" {
+    let got = from_filters("! a comment\n||zeta.example^\n||ads.example^$$third-party\n||part.example^$$script\n||path.example/ad.js\n@@||fine.example^\n||ads.example^\nplain.example\n")
+    assert(got == "ads.example\nzeta.example\n")
+}
+
+test "lists lose what is no host and what many share" {
+    assert(from_lines("b.example\r\n# no\n10.0.0.1\nsites.google.com\na.example\nhttp://x.example/\n") == "a.example\nb.example\n")
+}
+
+test "a host is found by itself and by what it is part of" {
+    provide { std.sys.Host } {
+    let path = "/tmp/platelet-hosts-${std.sys.Process.pid()}"
+    let text = ""
+    for i in 100..400 { text.push("h$i.example.net\nh$i.test\n") }
+    text.push("short.io\n")
+    std.sys.Fs.write(path, std.bytes.of_str(from_lines(text))) catch { _ => {} }
+    for i in 100..400 { assert(listed(path, "h$i.test")) }
+    assert(listed(path, "deep.in.h100.example.net"))
+    assert(listed(path, "short.io"))
+    assert(!listed(path, "example.net"))
+    assert(!listed(path, "h99.test"))
+    assert(!listed(path, "xh100.test"))
+    assert(!listed("/nowhere", "h100.test"))
+    std.sys.Fs.remove(path) catch { _ => {} }
+}
+}

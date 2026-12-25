@@ -1,0 +1,2 @@
+/// For writing `blood://` sites, which Platelet shows.
+Package { name: "page", version: "0.1.0" }

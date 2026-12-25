@@ -1,0 +1,84 @@
+namespace platelet.doc
+
+fn block_text(p: Page, i: u64) -> str {
+    let out = ""
+    for k in p.blocks[i].first..p.blocks[i].end { out.push(p.text[p.spans[k].a..p.spans[k].b]) }
+    out
+}
+
+test "paragraphs collapse whitespace and drop scripts" {
+    let p = parse("<title>A &amp; B</title><script>if (a<b) x()</script><p>Hello\n   <b>big</b> world</p><p> </p>")
+    assert p.title == "A & B"
+    assert p.blocks.len() == 1
+    assert block_text(p, 0) == "Hello big world"
+    assert p.spans.len() == 3
+    assert p.spans[1].flags == BOLD
+}
+
+test "links keep their address and style" {
+    let p = parse("<p>see <a class=x href='/a?b=1&amp;c=2'>this</a> now")
+    assert p.links.len() == 1
+    assert p.links[0] == "/a?b=1&c=2"
+    assert p.spans[1].link == 1
+    assert p.spans[2].link == 0
+}
+
+test "lists number their items and nest" {
+    let p = parse("<ol><li>one<li>two<ul><li>in</ul></ol>")
+    assert p.blocks.len() == 3
+    assert p.blocks[0].marker == 2
+    assert p.blocks[1].marker == 3
+    assert p.blocks[2].marker == 1
+    assert p.blocks[2].indent == 2
+}
+
+test "pre keeps line breaks and headings keep their level" {
+    let p = parse("<h2>T</h2><pre>a\n  b</pre>")
+    assert p.blocks[0].kind == Kind.Heading { level: 2 }
+    assert p.blocks[1].kind == Kind.Pre
+    assert block_text(p, 1) == "a  b"
+}
+
+test "broken markup never traps" {
+    for s in ["<", "</", "<a href=", "<p <b>", "a < b", "<!--", "<img src='x", "</ul></ul>", "<title>x", "<script>", "&#x;", "é<b>ü", "<a =>x</a>", "<!DOCTYPE"] {
+        let _ = parse(s)
+    }
+}
+
+test "images are kept, tracking pixels are not" {
+    let p = parse("<img src=a.png alt=Cat><img src=t.gif width=1 height=1>")
+    assert p.pictures.len() == 1
+    assert p.pictures[0].alt == "Cat"
+}
+
+test "latin-1 bytes decode" {
+    assert decode([72, 233]) == "Hé"
+}
+
+test "paragraphs stand apart, boxes and nested lists do not" {
+    let p = parse("<div>a</div><div>b</div><p>c</p><ul><li>d<li>e</ul>f")
+    assert !p.blocks[1].loose
+    assert p.blocks[2].loose
+    assert p.blocks[3].loose
+    assert !p.blocks[4].loose
+    assert p.blocks[5].loose
+}
+
+test "a long menu comes after the content, a short one stays" {
+    let menu = ""
+    for i in 0..20 { menu.push("<li><a href=/m$i>Item $i</a></li>") }
+    let words = ""
+    for _ in 0..300 { words.push("content ") }
+    let long = platelet.doc.parse("<title>T</title><body><nav>$menu</nav><main><h1>Head</h1><p>$words</p></main><footer>Foot</footer></body>")
+    assert long.title == "T"
+    assert long.text.starts_with("Head")
+    assert long.text.contains("Item 19") && long.text.contains("Foot")
+    assert long.links.len() == 20
+    let tongues = platelet.doc.parse("<body><nav>$menu</nav><main><h1>Head</h1><ul>${menu.replace("Item", "Tongue")}</ul><p>$words</p></main></body>")
+    assert tongues.text.starts_with("Head") && tongues.links.len() == 40
+    assert (tongues.text.find("content") ?? 9999) < (tongues.text.find("Tongue") ?? 0)
+    let short = platelet.doc.parse("<body><a href=/>Home</a><main><h1>Head</h1><p>$words</p></main></body>")
+    assert short.text.starts_with("Home")
+    // Markup that breaks off inside must not trap.
+    let _ = platelet.doc.parse("<body>$menu<main><p>$words</main")
+}

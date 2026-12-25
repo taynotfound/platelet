@@ -1,0 +1,47 @@
+namespace platelet.borrow
+
+test "what is found in other browsers is read line by line" {
+    let f = read_found("place\tf\t/h/x\tFirefox\tEveryday\tbhtexzpc\nfile\tmarks\t/h/b.html\nplace\tshort\nnonsense")
+    assert f.places.len() == 1 && f.places[0].name == "Everyday" && f.places[0].what == "bhtexzpc"
+    assert f.files.len() == 1 && f.files[0].kind == "marks" && f.files[0].path == "/h/b.html"
+}
+
+test "a haul keeps folders, groups and pins, and leaves out what is no page" {
+    let h = read_haul("mark\tWork / Deep\thttps://a.org/\tA\nmark\t\tjavascript:1\tBad\ngroup\tReisen\ntab\t1\t0\thttps://t.org/\tT\ntab\t9\t1\thttps://p.org/\tP\ntab\t0\t0\tfile:///etc/passwd\tX\nvisit\t5\t2\thttps://v.org/\tV\nengine\tDocs\thttps://d.org/?q=%s\td\naddon\tfirefox\taddon@darkreader.org\tDark Reader\naddon\tchrome\tabc\tSponsorBlock for YouTube - Skip\naddon\tchrome\tabd\tOther\nzoom\tz.org\t150\nzoom\ta b\t150")
+    assert h.marks.len() == 1 && h.marks[0].folder == "Work / Deep" && h.marks[0].title == "A"
+    assert h.groups.len() == 1 && h.leaves.len() == 2 && h.leaves[0].group == 1
+    // A group nobody named is none.
+    assert h.leaves[1].group == 0 && h.leaves[1].pinned
+    assert h.visits.len() == 1 && h.visits[0].count == 2 && h.engines.len() == 1 && h.zooms.len() == 1
+    assert h.addons.len() == 3 && h.addons[0].slug == "darkreader" && h.addons[1].slug == "sponsorblock" && h.addons[2].slug == ""
+}
+
+fn leaf(g: u64, u: str) -> Leaf { Leaf { group: g, pinned: false, url: u.clone(), title: "" } }
+fn mark_in(f: str) -> platelet.keep.Mark { platelet.keep.Mark { url: "https://x/", title: "", folder: f.clone() } }
+
+test "tabs that are open already do not come again" {
+    let leaves: Vec<Leaf> = [leaf(1, "https://a/"), leaf(1, "https://a/"), leaf(0, "https://a/"), leaf(2, "https://b/")]
+    let all = fresh(leaves, ["G", "H"], [])
+    assert all.len() == 4
+    let some = fresh(leaves, ["G", "H"], ["G\thttps://a/", "H\thttps://b/"])
+    assert some.len() == 2 && some[0] == 1 && some[1] == 2
+}
+
+test "folders are listed one level at a time" {
+    let marks: Vec<platelet.keep.Mark> = [mark_in(""), mark_in("Work"), mark_in("Work / Deep"), mark_in("Play"), mark_in("Workshop")]
+    let top = folders(marks, "")
+    assert top.len() == 3 && top[0].0 == "Work" && top[0].1 == 2 && top[2].0 == "Workshop"
+    let in_work = folders(marks, "Work")
+    assert in_work.len() == 1 && in_work[0].0 == "Deep"
+}
+
+test "bookmarks and tabs leave in forms others read" {
+    let marks: Vec<platelet.keep.Mark> = [platelet.keep.Mark { url: "https://a/?x=1&y=2", title: "A <b>", folder: "Work / Deep" }, platelet.keep.Mark { url: "https://c/", title: "" }]
+    let h = marks_html(marks)
+    assert h.starts_with("<!DOCTYPE NETSCAPE-Bookmark-file-1>") && h.contains("<H3>Work</H3>") && h.contains("<H3>Deep</H3>")
+    assert h.contains("<A HREF=\"https://a/?x=1&amp;y=2\">A &lt;b&gt;</A>") && h.contains(">https://c/</A>")
+    let tabs: Vec<platelet.keep.Open> = [platelet.keep.Open { url: "https://p/", title: "P", full: false, pinned: true }, platelet.keep.Open { url: "https://t/", title: "a\"b\\", full: false, pinned: false, group: 3 }, platelet.keep.Open { url: "platelet://home", title: "", full: false, pinned: false }]
+    let j = tabs_json(tabs, [platelet.keep.Group { id: 0, name: "Tabs" }, platelet.keep.Group { id: 3, name: "Trip" }])
+    assert j == "{\"version\":\"5.5\",\"pinnedTabs\":[{\"url\":\"https://p/\",\"title\":\"P\"}],\"groups\":[{\"title\":\"Trip\",\"tabs\":[{\"url\":\"https://t/\",\"title\":\"a\\\"b\\\\\"}]}]}\n"
+    assert visits_csv([platelet.keep.Visit { url: "https://v/", title: "say \"hi\"", at: 5, count: 2 }]) == "last_visit,visits,url,title\n5,2,\"https://v/\",\"say \"\"hi\"\"\"\n"
+}

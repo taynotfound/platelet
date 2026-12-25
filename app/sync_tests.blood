@@ -1,0 +1,98 @@
+namespace platelet.sync
+
+fn mark(u: str, folder: str) -> Item { Item { kind: "m", key: u.clone(), value: mark_value("T", folder) } }
+fn with(items: Vec<Item>) -> State { let s = State { name: "one\ttwo", kinds: "mgsvta" }; for x in items { s.items.push(Item { kind: x.kind.clone(), key: x.key.clone(), value: x.value.clone(), firm: x.firm }) }; s }
+fn change(o: Out, key: str) -> str { for c in o.changes { if c.key == key { return if c.on { "+${c.value}" } else { "-" } } }; "" }
+fn visit(u: str, at: u64) -> platelet.keep.Visit { platelet.keep.Visit { url: u.clone(), title: "V", at } }
+
+test "bookmarks of two computers come in step, and the last word counts" {
+    let a = merge("", with([mark("https://a/", "Work"), mark("https://b/", "")]), [], 100)
+    assert a.changes.is_empty()
+    let b = merge("", with([mark("https://c/", ""), mark("https://b/", "Mine")]), [a.text.clone()], 110)
+    // One that joins adopts how the others have things, and adds what they lack.
+    assert b.changes.len() == 2 && change(b, "https://a/") == "+T\tWork" && change(b, "https://b/") == "+T\t"
+    let a2 = merge(a.text, with([mark("https://a/", "Work"), mark("https://b/", "")]), [b.text.clone()], 120)
+    assert a2.changes.len() == 1 && change(a2, "https://c/") == "+T\t"
+    // B throws one away while A moves another one: neither is lost.
+    let all_b = with([mark("https://b/", ""), mark("https://c/", "")])
+    let b1 = merge(b.text, with([mark("https://a/", "Work"), mark("https://b/", ""), mark("https://c/", "")]), [a2.text.clone()], 130)
+    let b2 = merge(b1.text, all_b, [a2.text.clone()], 200)
+    let a3 = merge(a2.text, with([mark("https://a/", "Work"), mark("https://b/", "New"), mark("https://c/", "")]), [b1.text.clone()], 200)
+    let a4 = merge(a3.text, with([mark("https://a/", "Work"), mark("https://b/", "New"), mark("https://c/", "")]), [b2.text.clone()], 210)
+    let b3 = merge(b2.text, all_b, [a3.text.clone()], 210)
+    assert a4.changes.len() == 1 && change(a4, "https://a/") == "-"
+    assert b3.changes.len() == 1 && change(b3, "https://b/") == "+T\tNew"
+}
+
+test "what came from elsewhere and never arrived is no wish to throw it away" {
+    let a = merge("", with([mark("https://a/", "")]), [], 100)
+    let b = merge("", with([]), [a.text.clone()], 110)
+    assert b.changes.len() == 1
+    // Platelet ended before it was saved: it is brought in again.
+    let b2 = merge(b.text, with([]), [a.text.clone()], 120)
+    assert change(b2, "https://a/") == "+T\t"
+    // Nor is a list that is empty all of a sudden.
+    let many = with([mark("https://1/", ""), mark("https://2/", ""), mark("https://3/", ""), mark("https://4/", ""), mark("https://5/", "")])
+    let c = merge("", many, [], 100)
+    assert merge(c.text, with([]), [], 200).changes.len() == 5
+}
+
+test "a clock ahead does not win for ever, and one behind can still change things" {
+    let fast = merge("", with([mark("https://a/", "Fast")]), [], 9000)
+    let b = merge("", with([]), [fast.text.clone()], 100)
+    let b2 = merge(b.text, with([mark("https://a/", "Fast")]), [fast.text.clone()], 101)
+    let b3 = merge(b2.text, with([mark("https://a/", "Slow")]), [fast.text.clone()], 9001)
+    assert b3.changes.is_empty() && b3.text.contains("Slow")
+}
+
+test "a tab in use stays when its group loses it elsewhere" {
+    let a = merge("", with([Item { kind: "g", key: "Trip\thttps://t/", value: "T" }]), [], 100)
+    let b = merge("", with([Item { kind: "g", key: "Trip\thttps://t/", value: "Other title" }]), [a.text.clone()], 110)
+    assert b.changes.is_empty()
+    let a2 = merge(a.text, with([]), [b.text.clone()], 200)
+    let firm = merge(b.text, with([Item { kind: "g", key: "Trip\thttps://t/", value: "T", firm: true }]), [a2.text.clone()], 210)
+    assert firm.changes.is_empty()
+    let loose = merge(b.text, with([Item { kind: "g", key: "Trip\thttps://t/", value: "T" }]), [a2.text.clone()], 210)
+    assert change(loose, "Trip\thttps://t/") == "-"
+    assert merge(a2.text, with([]), [firm.text.clone()], 220).changes.len() == 1
+}
+
+test "settings are settled one by one, and what opens doors is never among them" {
+    let old = "theme 1\nproxy socks5://x:1\nzoom a.org 150\nfollow 1 5\ntiles 1\ntile https://a/ A\nengine d\thttps://d/?q=%s\tD\n"
+    let items = settings(old)
+    assert items.len() == 4
+    let new = changed(old, [Change { kind: "s", key: "theme", value: "theme 0\nproxy http://evil:1", on: true }, Change { kind: "s", key: "zoom a.org", value: "", on: false }, Change { kind: "s", key: "size", value: "size 110", on: true }])
+    assert new.contains("theme 0\n") && !new.contains("proxy") && !new.contains("zoom") && new.contains("size 110\n") && new.contains("tiles 1\ntile https://a/ A\n")
+    // A computer that joins takes over what is there.
+    let a = merge("", with(settings("theme 1\n")), [], 100)
+    let b = merge("", with(settings("theme 0\n")), [a.text.clone()], 300)
+    assert change(b, "theme") == "+theme 1"
+}
+
+test "history comes together, and what was taken out stays out" {
+    let a = with([]); a.visits = [visit("https://a/", 10), visit("https://b/", 20)]
+    let one = merge("", a, [], 100)
+    let b = with([]); b.visits = [visit("https://b/", 50)]
+    let two = merge("", b, [one.text.clone()], 110)
+    assert two.visits.len() == 1 && two.visits[0].url == "https://a/" && two.gone.is_empty()
+    // Taken out on the first, and seen again later on the second.
+    let a2 = with([]); a2.visits = [visit("https://a/", 10)]
+    let three = merge(one.text, a2, [], 60)
+    assert three.gone.len() == 1 && three.gone[0].url == "https://b/"
+    let b2 = with([]); b2.visits = [visit("https://a/", 10), visit("https://b/", 50)]
+    let four = merge(two.text, b2, [three.text.clone()], 120)
+    assert four.gone.len() == 1 && !four.text.contains("visit\t50")
+    let b3 = with([]); b3.visits = [visit("https://b/", 130)]
+    assert merge(four.text, b3, [three.text.clone()], 140).text.contains("visit\t130")
+    let c = with([]); c.cleared = 200
+    let five = merge(one.text, c, [], 210)
+    assert merge(two.text, b2, [five.text.clone()], 220).cleared == 200
+}
+
+test "a file from before the sealing, a kind that is not shared, and the lists of the others" {
+    let b = with([]); b.kinds = "mta"
+    b.addons = [platelet.borrow.Addon { slug: "darkreader", name: "Dark Reader" }]
+    let o = merge("", b, ["+\t5\thttps://old/\tOld one\n-\t6\thttps://gone/\tX\ntab\thttps://t/\tT\n", "name\tden\nnote\tg\t+\t5\t1\tG\\thttps://t/\tT\nopen\thttps://far/\tFar\naddon\tsponsorblock\tSponsorBlock\naddon\tdarkreader\tDark Reader\naddon\t../x\tX\n"], 100)
+    assert o.changes.len() == 1 && change(o, "https://old/") == "+Old one\t"
+    assert o.far.len() == 1 && o.far[0].place == "den" && o.addons.len() == 1 && o.addons[0].slug == "sponsorblock"
+}

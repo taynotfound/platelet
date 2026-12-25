@@ -1,0 +1,320 @@
+/// Passkeys: what a page asks for, what the reader says to it, and what the vault does then. The engine
+/// has checked who is asking (`engine/keys.c`), and the vault holds the keys (`engine/passkeys.h`).
+///
+/// A passkey can also be on a security key. The reader chooses that on the card, and the engine then runs
+/// `platelet-key`, whose lines arrive here one by one (`engine/key.c` lists them).
+///
+/// Only a click on the card says yes. There is no command for it, so that no program that gives Platelet
+/// commands can sign the reader in.
+namespace platelet.state
+
+/// A passkey in the vault. `asks` is set when its login wants the master password each time.
+pub struct Passkey { pub id: str, pub user: str, pub shown: str, pub item: str, pub asks: bool }
+
+/// The request on the card. `seq` is 0 when there is none.
+pub struct PasskeyAsk {
+    pub seq: u64 = 0
+    pub tab: u64 = 0
+    /// Making a passkey rather than signing in with one.
+    pub make: bool = false
+    /// The site wants proof of who the reader is, which is the master password.
+    pub need: bool = false
+    pub site: str = ""
+    pub host: str = ""
+    /// The host of the page in the tab, when a frame of another site asks inside of it.
+    pub around: str = ""
+    pub hash: str = ""
+    pub list: str = ""
+    /// The account of a new passkey: as shown, and as the engine wrote it, for the vault.
+    pub user: str = ""
+    pub rest: str = ""
+    pub found: Vec<Passkey> = []
+    pub pick: u64 = 0
+    pub busy: bool = false
+    /// Whether the vault has been asked what fits. Until then `found` says nothing.
+    pub looked: bool = false
+    /// What has been typed of the master password. It is never drawn, and cleared when it is used.
+    pub typed: str = ""
+    pub why: str = ""
+    /// The tab the vault was opened in for this.
+    pub door: u64 = 0
+    /// Where the site wants the key: 1 in the vault, 2 outside of it, 0 anywhere.
+    pub place: u64 = 0
+    /// The site also wants to know the make of the key.
+    pub direct: bool = false
+    /// The page only wants passkeys offered beside its name field. Then the card comes when the reader goes
+    /// there and the vault has something that fits, and it goes away without a word to the page.
+    pub quiet: bool = false
+    /// The way the reader chose: empty for the vault, `usb` for a security key.
+    pub way: str = ""
+    /// The last word on that way, and the accounts it offered.
+    pub step: str = ""
+    pub names: Vec<str> = []
+    /// A new PIN, typed once. It is asked for twice, because nobody sees it.
+    pub first: str = ""
+}
+
+/// A quiet request while its card is not up, as the engine wrote it. `hushed` is one the reader has waved off.
+pub struct PasskeyQuiet { pub seq: u64, pub tab: u64, pub line: str, pub hushed: bool = false }
+
+/// Reads `ID USER DISPLAY ITEM ASKS`, parted by tabs.
+fn passkey_of(line: str) -> Option<Passkey> {
+    if !line.starts_with("passkey ") { return .None }
+    let rest: str = line[8..line.len()].clone()
+    let p = rest.split("\t")
+    if p.len() != 5 { return .None }
+    .Some(Passkey { id: p[0].clone(), user: platelet.web.unescape(p[1]), shown: platelet.web.unescape(p[2]), item: platelet.web.unescape(p[3]), asks: p[4] == "1" })
+}
+
+pub fn App.passkey_asked(mut a: App, tab: u64, line: str) {
+    let p = line.split("\t")
+    let seq = std.num.parse_u64(p[0]) ?? return
+    if p.len() == 2 && p[1] == "gone" { a.passkey_drop(seq); if a.passkey.seq == seq { a.passkey_return(); a.passkey = PasskeyAsk {} }; return }
+    if p.len() == 4 && p[1] == "field" { a.passkey_field(seq, p[2] == "1", p[3] == "1"); return }
+    if p.len() == 9 && p[1] == "quiet" { a.passkeys_quiet.push(PasskeyQuiet { seq, tab, line: line.clone() }); return }
+    if p.len() > 2 && p[1] == "key" { if a.passkey.seq == seq { a.passkey_step(p) }; return }
+    if p.len() > 2 && p[1] == "lend" { if a.passkey.seq == seq { a.passkey_lend(line[p[0].len() + 6..line.len()]) }; return }
+    let make = p.len() == 15 && p[1] == "new"
+    if !make && !(p.len() == 9 && p[1] == "get") { return }
+    a.passkey_open(seq, tab, make, p)
+    a.passkey_look()
+}
+
+fn App.passkey_drop(mut a: App, seq: u64) {
+    let rest: Vec<PasskeyQuiet> = []
+    for q in a.passkeys_quiet { if q.seq != seq { rest.push(PasskeyQuiet { seq: q.seq, tab: q.tab, line: q.line.clone(), hushed: q.hushed }) } }
+    a.passkeys_quiet = rest
+}
+
+/// The reader went into the name field that a quiet request belongs to, or out of it.
+fn App.passkey_field(mut a: App, seq: u64, inside: bool, touched: bool) {
+    // A card that is in use stays.
+    if a.passkey.seq != 0 && (!a.passkey.quiet || a.passkey.busy || !a.passkey.way.is_empty() || !a.passkey.typed.is_empty()) { return }
+    if !inside { if a.passkey.seq == seq { a.passkey = PasskeyAsk {} }; return }
+    if a.passkey.seq == seq { return }
+    for i in 0..a.passkeys_quiet.len() {
+        let q = a.passkeys_quiet[i]
+        if q.seq != seq || q.hushed || q.tab != a.tabs[a.active].id { continue }
+        // A locked vault is only worth a card when the reader went there by hand.
+        if !(a.vault.state is .Open) && !touched { return }
+        a.passkey_open(seq, q.tab, false, q.line.split("\t"))
+        a.passkey.quiet = true
+        a.passkey_look()
+        return
+    }
+}
+
+fn App.passkey_open(mut a: App, seq: u64, tab: u64, make: bool, p: Vec<str>) {
+    // Each engine lets go of its own older request; between the two it is up to us.
+    if a.passkey.seq != 0 && a.passkey.seq != seq && !a.passkey.quiet { a.passkey_tell("no") }
+    a.passkey = PasskeyAsk { seq, tab, make, need: p[2] == "1", site: p[3].clone(), host: p[4].clone(), hash: p[5].clone(), list: p[6].clone(), place: std.num.parse_u64(p[7]) ?? 0, around: p[p.len() - 1].clone() }
+    if make {
+        a.passkey.user = platelet.web.unescape(p[9])
+        a.passkey.rest = "${p[8]}\t${p[9]}\t${p[10]}\t${p[11]}\t${p[12]}"
+        a.passkey.direct = p[13] == "1"
+    }
+}
+
+/// Whether the vault can be used for this at all.
+pub fn App.passkey_inside(a: App) -> bool { a.passkey.place != 2 && !a.vault.email.value.is_empty() }
+
+/// What the way outside has to say. Results have gone to the page already, so they end the card.
+fn App.passkey_step(mut a: App, p: Vec<str>) {
+    let site = a.passkey.site.clone()
+    let word = p[2].split(" ")[0].clone()
+    if a.passkey_called() && (word == "made" || word == "signed" || word == "held") {
+        // The other engine only did the asking. The page waits in the engine for calls.
+        let all = "passkey-key ${a.passkey.seq}"
+        for i in 2..p.len() { all.push("\t${p[i]}") }
+        a.media_out.push(all)
+    }
+    match word {
+        "made" => { a.toast = if a.passkey.way == "phone" { "The passkey for $site is on your phone." } else { "The passkey for $site is on your key." }; a.passkey = PasskeyAsk {} }
+        "signed" => { a.passkey_drop(a.passkey.seq); a.passkey = PasskeyAsk {} }
+        "held" => { a.toast = if a.passkey.way == "phone" { "That phone already has a passkey for this account on $site." } else { "That key already has a passkey for this account on $site." }; a.passkey = PasskeyAsk {} }
+        _ => {
+            a.passkey.step = platelet.web.unescape(p[2])
+            a.passkey.typed = ""
+            a.passkey.first = ""
+            a.passkey.why = ""
+            a.passkey.pick = 0
+            a.passkey.names = []
+            for i in 3..p.len() { a.passkey.names.push(platelet.web.unescape(p[i])) }
+        }
+    }
+}
+
+/// Whether the page that asks runs in the engine for calls. The vault does not care which engine it is, but that one
+/// may not touch security keys or Bluetooth, so the full engine does that for it.
+fn App.passkey_called(a: App) -> bool { a.passkey.seq >= MEDIA_NUMBERS }
+
+/// Whether the full engine is at work for the other one, and has to stay.
+fn App.passkey_lent(a: App) -> bool { a.passkey_called() && !a.passkey.way.is_empty() }
+
+fn App.passkey_send(mut a: App, line: str) {
+    if a.passkey_called() { if a.media is .On { a.media_out.push(line.clone()) } }
+    else if a.helper is .On { a.out.push(line.clone()) }
+}
+
+fn App.passkey_lend(mut a: App, line: str) {
+    if a.passkey.way.is_empty() { return }
+    if a.helper is .Missing { a.passkey.step = "fail Security keys and phones need the full engine, which is not installed."; return }
+    if a.helper is .Off { a.helper = .Starting; a.greet() }
+    a.out.push("passkey-lend ${a.passkey.seq}\t$line")
+    a.out.push("passkey-way ${a.passkey.seq}\t${a.passkey.way}")
+}
+
+/// The full engine need not go on for a request of the other one.
+fn App.passkey_return(mut a: App) {
+    if a.passkey_lent() && a.helper is .On { a.out.push("passkey-way ${a.passkey.seq}\t") }
+}
+
+/// An engine ended or starts anew, and its requests are gone with it.
+fn App.passkeys_gone(mut a: App, calls: bool) {
+    if a.passkey_called() == calls { a.passkey_return(); a.passkey = PasskeyAsk {} }
+    else if !calls && a.passkey_lent() && !a.passkey.step.is_empty() { a.passkey.step = "fail The web engine stopped. Try again." }
+    let rest: Vec<PasskeyQuiet> = []
+    for q in a.passkeys_quiet { if (q.seq >= MEDIA_NUMBERS) != calls { rest.push(PasskeyQuiet { seq: q.seq, tab: q.tab, line: q.line.clone(), hushed: q.hushed }) } }
+    a.passkeys_quiet = rest
+}
+
+/// Goes another way, or with an empty one back to the vault.
+fn App.passkey_way(mut a: App, way: str) {
+    if a.passkey.seq == 0 || a.passkey.busy { return }
+    a.passkey.way = way.clone()
+    a.passkey.step = ""
+    a.passkey.typed = ""
+    a.passkey.why = ""
+    a.passkey.pick = 0
+    if !a.passkey_called() { a.passkey_send("passkey-way ${a.passkey.seq}\t$way") }
+    else if way.is_empty() { if a.helper is .On { a.out.push("passkey-way ${a.passkey.seq}\t") } }
+    else { a.passkey_send("passkey-way ${a.passkey.seq}\t$way") }
+}
+
+/// What the reader answers to the key: a PIN, a new PIN, or an account.
+fn App.passkey_reply(mut a: App) {
+    let step = a.passkey.step.clone()
+    if step.starts_with("fail") { let way = a.passkey.way.clone(); a.passkey_way(way); return }
+    let line = ""
+    if step == "accounts" { line = "pick ${a.passkey.pick}" }
+    else if step.starts_with("pin ") || step.starts_with("newpin ") {
+        if a.passkey.typed.is_empty() { a.passkey.why = "Type the PIN first."; return }
+        let typed = std.mem.replace(mut a.passkey.typed, "")
+        if step.starts_with("newpin ") {
+            if a.passkey.first.is_empty() { a.passkey.first = typed; a.passkey.why = ""; return }
+            if a.passkey.first != typed { a.passkey.first = ""; a.passkey.why = "The two were not the same. Start again."; return }
+            a.passkey.first = ""
+            line = "newpin ${platelet.web.escape(typed)}"
+        } else { line = "pin ${platelet.web.escape(typed)}" }
+    }
+    if line.is_empty() { return }
+    a.passkey.step = "work"
+    a.passkey.why = ""
+    if a.helper is .On { a.out.push("passkey-key ${a.passkey.seq}\t$line") }
+}
+
+/// The rule that lets the person at the computer use the key that is plugged in, and any other of its kind.
+pub fn App.passkey_rule(a: App) -> str {
+    let model = if a.passkey.step.starts_with("locked ") { a.passkey.step[7..a.passkey.step.len()].clone() } else { "".clone() }
+    let which = if model.is_empty() { "".clone() } else { "KERNELS==\"$model.*\", " }
+    "SUBSYSTEM==\"hidraw\", ${which}TAG+=\"uaccess\""
+}
+
+/// Whether the card is up: over the page that asked, and nowhere else.
+pub fn App.passkey_shown(a: App) -> bool {
+    let k = a.passkey
+    // What nobody asked for is shown only when there is something to choose.
+    if k.quiet && a.vault.state is .Open && k.way.is_empty() && k.found.len() == 0 { return false }
+    k.seq != 0 && a.tabs[a.active].id == k.tab && a.status is .Web
+}
+
+/// Whether the master password has to be typed for the choice as it stands.
+pub fn App.passkey_needs(a: App) -> bool {
+    if a.passkey.need { return true }
+    !a.passkey.make && a.passkey.pick < a.passkey.found.len() && a.passkey.found[a.passkey.pick].asks
+}
+
+/// Asks the vault which passkeys fit.
+fn App.passkey_look(mut a: App) {
+    if a.passkey.make || a.passkey.looked || a.passkey.busy || !(a.vault.state is .Open) || !a.passkey_inside() { return }
+    a.passkey.busy = true
+    a.ask(.Passkey { seq: a.passkey.seq, line: "passkeys ${a.passkey.site}\t${a.passkey.list}" })
+}
+
+/// Opens the vault's page beside the one that waits.
+fn App.passkey_unlock(mut a: App) {
+    if a.passkey.seq == 0 { return }
+    if a.tab_at(a.passkey.door) is .Some(ix) { a.pick(ix); return }
+    a.new_tab()
+    a.passkey.door = a.tabs[a.active].id
+    a.visit("platelet://vault")
+}
+
+/// The vault was opened or locked. Once it is open, the page that waits comes back.
+fn App.passkey_vault(mut a: App) {
+    if a.vault.state is .Open && a.helper is .On { a.out.push("passkeys 2") }
+    if a.vault.state is .Open && a.media is .On { a.media_out.push("passkeys 2") }
+    if a.passkey.seq == 0 { return }
+    if !(a.vault.state is .Open) { a.passkey.looked = false; a.passkey.busy = false; a.passkey.found = []; a.passkey.typed = ""; return }
+    if a.passkey.door != 0 {
+        if a.tab_at(a.passkey.tab) is .Some(ix) { a.pick(ix) }
+        if a.tab_at(a.passkey.door) is .Some(ix) { if ix != a.active { let _ = a.close_tab(ix) } }
+        a.passkey.door = 0
+    }
+    a.passkey_look()
+}
+
+fn App.passkey_tell(mut a: App, word: str) {
+    a.passkey_return()
+    a.passkey_send("passkey-done ${a.passkey.seq}\t$word")
+    a.passkey_drop(a.passkey.seq)
+    a.passkey = PasskeyAsk {}
+}
+
+fn App.passkey_no(mut a: App) {
+    if a.passkey.seq == 0 { return }
+    if !a.passkey.quiet { a.passkey_tell("no"); return }
+    // The page goes on waiting, as the standard wants it; only this card does not come back.
+    if !a.passkey.way.is_empty() { a.passkey_way("") }
+    let seq = a.passkey.seq
+    for i in 0..a.passkeys_quiet.len() { if a.passkeys_quiet[i].seq == seq { a.passkeys_quiet[i].hushed = true } }
+    a.passkey = PasskeyAsk {}
+}
+
+fn App.passkey_yes(mut a: App) {
+    if a.passkey.seq != 0 && !a.passkey.way.is_empty() { a.passkey_reply(); return }
+    if a.passkey.seq == 0 || a.passkey.busy || !(a.vault.state is .Open) || !a.passkey_inside() { return }
+    if !a.passkey.make && a.passkey.pick >= a.passkey.found.len() { return }
+    if a.passkey_needs() && a.passkey.typed.is_empty() { a.passkey.why = "Type your master password first."; return }
+    let word = platelet.web.escape(std.mem.replace(mut a.passkey.typed, ""))
+    let need = bit(a.passkey_needs())
+    let line = if a.passkey.make {
+        "passkey-new ${a.passkey.site}\t${a.passkey.host}\t${a.passkey.hash}\t${a.passkey.list}\t${a.passkey.rest}\t$need\t$word"
+    } else {
+        "passkey-use ${a.passkey.site}\t${a.passkey.hash}\t${a.passkey.found[a.passkey.pick].id}\t$need\t$word"
+    }
+    a.passkey.busy = true
+    a.passkey.why = ""
+    a.ask(.Passkey { seq: a.passkey.seq, line })
+}
+
+/// What the vault said. Of a request that is gone, only a key that was made all the same is worth a word.
+fn App.passkey_answer(mut a: App, seq: u64, lines: Vec<str>) {
+    if a.passkey.seq != seq {
+        if lines.len() > 0 && lines[0].starts_with("made ") { a.toast = "The page gave up before the passkey was saved. The new item in your Bitwarden vault is of no use." }
+        return
+    }
+    a.passkey.busy = false
+    // The reader may have gone another way in the meantime; the list is good for the way back.
+    if !a.passkey.make && !a.passkey.looked {
+        a.passkey.looked = true
+        for l in lines { if passkey_of(l) is .Some(k) { a.passkey.found.push(Passkey { id: k.id.clone(), user: k.user.clone(), shown: k.shown.clone(), item: k.item.clone(), asks: k.asks }) } }
+        return
+    }
+    let l = if lines.len() > 0 { lines[0].clone() } else { "error Bitwarden stopped working.".clone() }
+    let site = a.passkey.site.clone()
+    if l.starts_with("made ") { a.passkey_tell("made\t${l[5..l.len()]}"); a.toast = "The passkey for $site is in your Bitwarden vault."; return }
+    if l.starts_with("signed ") { a.passkey_tell("signed\t${l[7..l.len()]}"); return }
+    if l == "held" { a.passkey_tell("held"); a.toast = "Your vault already has a passkey for this account on $site."; return }
+    a.passkey.why = if l == "wrong" { "That is not your master password. Try again." } else if l.starts_with("error ") { platelet.web.unescape(l[6..l.len()]) } else { "Bitwarden did not take it." }
+}

@@ -1,0 +1,1 @@
+{"name":{"message":"Test extension"},"hello":{"message":"Hi $WHO$, $2","placeholders":{"who":{"content":"$1"}}}}

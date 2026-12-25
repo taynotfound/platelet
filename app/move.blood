@@ -1,0 +1,393 @@
+/// Moving in from other browsers, and out again: what the reader picks, and what becomes of it.
+namespace platelet.state
+
+/// What the page for moving is about to do, or has done.
+pub struct Moving {
+    /// Other browsers have been looked for.
+    pub looked: bool = false
+    /// What is under way, in words, or "".
+    pub busy: str = ""
+    pub found: platelet.borrow.Found = platelet.borrow.Found {}
+    /// The browser opened on the page, counted from one.
+    pub place: u64 = 0
+    /// Letters of the kinds of things to leave out.
+    pub skip: str = "d"
+    pub file: ui.TextField = ui.TextField {}
+    /// What came the last time, one line for each kind.
+    pub came: Vec<str> = []
+    /// Extensions still to be fetched, by their names in our list.
+    pub addons: Vec<str> = []
+    /// The folder of bookmarks being looked at.
+    pub shelf: str = ""
+
+    /// Passwords on their way into the vault, without the passwords: those never come here.
+    pub rows: Vec<Row> = []
+    pub rows_why: str = ""
+    /// Where they are from: "place" or "file", and its path.
+    pub from_how: str = ""
+    pub from_path: str = ""
+    /// The password asked for: "primary", which is Firefox's, "master", the vault's, or "".
+    pub want: str = ""
+    /// What the vault's process still owes an answer to, in order: "look", "bring", "out" or "drop".
+    pub asked: Vec<str> = []
+    /// What was typed of it. Never drawn.
+    pub typed: str = ""
+    /// Sites with sign-ins at `sites_of`.
+    pub sites: Vec<Site> = []
+    pub sites_of: str = ""
+    /// What the lists of passwords and sites are searched for.
+    pub sift: ui.TextField = ui.TextField {}
+    pub sites_why: str = ""
+    /// What was written for another browser, and where.
+    pub given: str = ""
+}
+
+/// A password that could come over. `word` is "new", "known" or "changed".
+pub struct Row { pub ix: str, pub word: str, pub site: str, pub user: str, pub on: bool }
+pub struct Site { pub host: str, pub count: str, pub on: bool = false }
+
+pub enum MoveAct {
+    Look
+    Place { ix: u64 }
+    /// Brings a kind of things, or leaves it out.
+    Kind { letter: str }
+    Bring
+    Path { change: ui.FieldChange }
+    File { path: str }
+    Shelf { to: str }
+    /// Passwords of the open browser, or of the file at `path`.
+    Passwords { path: str }
+    Key { text: str }
+    Erase
+    Enter
+    Row { ix: u64 }
+    Rows { on: bool }
+    Keep
+    EndCarry
+    Sift { change: ui.FieldChange }
+    Sites
+    Site { ix: u64 }
+    TakeSites
+    /// Writes "bookmarks", "history", "tabs" or "passwords" into the home folder.
+    Give { what: str }
+}
+
+fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// Whether an answer about other browsers is worth waiting for.
+fn App.can_move(mut a: App) -> bool {
+    if a.tint.home.is_empty() { return false }
+    if a.helper is .Missing { a.toast = "Platelet's engine is needed for this, and it is not installed."; return false }
+    a.movein.busy.is_empty()
+}
+
+pub fn App.look_around(mut a: App) {
+    if !a.can_move() { return }
+    a.movein.busy = "Looking for other browsers…"
+    a.chore(.Around { home: a.tint.home.clone(), config: a.tint.config.clone(), cache: a.cache.clone() })
+}
+
+fn App.move_act(mut a: App, act: MoveAct) {
+    match act {
+        .Look => a.look_around()
+        .Place { ix } => { if a.movein.busy.is_empty() { a.movein.place = if a.movein.place == ix + 1 { 0 } else { ix + 1 }; a.movein.skip = "d" } }
+        .Kind { letter } => { if a.movein.skip.contains(letter) { a.movein.skip = a.movein.skip.replace(letter, "") } else { a.movein.skip.push(letter) } }
+        .Bring => {
+            if a.movein.place == 0 || a.movein.place > a.movein.found.places.len() || !a.can_move() { return }
+            let p = a.movein.found.places[a.movein.place - 1]
+            let what = ""
+            for i in 0..platelet.borrow.KINDS.len() / 3 { let k = platelet.borrow.KINDS[i * 3]; if p.what.contains(k) && !a.movein.skip.contains(k) { what.push(k) } }
+            if what.is_empty() { a.movein.came = ["Nothing was chosen.".clone()]; return }
+            a.movein.came = []
+            a.movein.busy = "Reading ${p.browser}…"
+            a.chore(.Bring { home: a.tint.home.clone(), config: a.tint.config.clone(), cache: a.cache.clone(), path: p.path.clone(), what: move what, quiet: false })
+        }
+        .Path { change } => { let _ = a.movein.file.apply_change(change) }
+        .File { path } => {
+            let from = path.trim().clone()
+            if from.starts_with("~/") { from = "${a.tint.home}${from[1..from.len()]}" }
+            if from.starts_with("file://") { let bare: str = from[7..from.len()].clone(); from = bare.replace("%20", " ") }
+            if !from.starts_with("/") { a.movein.came = ["Give the whole path of the file, such as ~/Downloads/bookmarks.html".clone()]; return }
+            if std.text.ascii_lower_str(from).ends_with(".csv") { a.look_for_passwords("file", from, ""); return }
+            if !a.can_move() { return }
+            a.movein.came = []
+            a.movein.busy = "Reading the file…"
+            a.chore(.Bring { home: a.tint.home.clone(), config: "", cache: a.cache.clone(), path: move from, what: "", quiet: false })
+        }
+        .Shelf { to } => a.movein.shelf = to.clone()
+        .Passwords { path } => {
+            if !path.is_empty() { a.look_for_passwords("file", path, ""); return }
+            if a.movein.place == 0 || a.movein.place > a.movein.found.places.len() { return }
+            let at = a.movein.found.places[a.movein.place - 1].path.clone()
+            a.look_for_passwords("place", at, "")
+        }
+        .Key { text } => { if a.movein.typed.len() < 512 { a.movein.typed.push(text) } }
+        .Erase => { if !a.movein.typed.is_empty() { let end = a.movein.typed.floor_char_boundary(a.movein.typed.len() - 1); a.movein.typed = a.movein.typed[0..end].clone() } }
+        .Enter => {
+            if a.movein.typed.is_empty() || !a.movein.busy.is_empty() { return }
+            let typed = std.mem.replace(mut a.movein.typed, "")
+            if a.movein.want == "primary" { let how = a.movein.from_how.clone(); let path = a.movein.from_path.clone(); a.look_for_passwords(how, path, typed) }
+            else if a.movein.want == "master" {
+                a.movein.busy = "Asking the vault…"
+                a.carry("out", "carry out\t${platelet.web.escape("${a.tint.home}/platelet-passwords-${a.now}.csv")}\t${platelet.web.escape(typed)}")
+            }
+        }
+        .Row { ix } => { if ix < a.movein.rows.len() && a.movein.rows[ix].word != "known" { a.movein.rows[ix].on = !a.movein.rows[ix].on } }
+        .Rows { on } => { for i in 0..a.movein.rows.len() { a.movein.rows[i].on = on && a.movein.rows[i].word != "known" } }
+        .Keep => {
+            if !a.movein.busy.is_empty() { return }
+            let list = ""
+            for r in a.movein.rows { if r.on { if !list.is_empty() { list.push(",") }; list.push(r.ix) } }
+            if list.is_empty() { return }
+            a.movein.busy = "Putting them into the vault…"
+            a.carry("bring", "carry bring\t$list")
+        }
+        .EndCarry => a.end_carry()
+        .Sift { change } => { let _ = a.movein.sift.apply_change(change) }
+        .Sites => {
+            if a.movein.place == 0 || a.movein.place > a.movein.found.places.len() || !a.can_move() { return }
+            let at = a.movein.found.places[a.movein.place - 1].path.clone()
+            a.movein.sites = []
+            a.movein.sift.set("")
+            a.movein.sites_why = ""
+            a.movein.sites_of = at.clone()
+            a.movein.busy = "Looking for sign-ins…"
+            a.tell("signins-look $at")
+        }
+        .Site { ix } => { if ix < a.movein.sites.len() { a.movein.sites[ix].on = !a.movein.sites[ix].on } }
+        .TakeSites => {
+            if !a.can_move() { return }
+            let line = "signins-take ${a.movein.sites_of}"
+            let n: u64 = 0
+            for x in a.movein.sites { if x.on { line.push("\t"); line.push(x.host); n += 1 } }
+            if n == 0 { return }
+            a.movein.busy = "Bringing sign-ins…"
+            a.tell(line)
+        }
+        .Give { what } => a.give(what)
+    }
+}
+
+/// Lets the vault's process read passwords. They stay there; only sites and names are shown.
+fn App.look_for_passwords(mut a: App, how: str, path: str, primary: str) {
+    if !a.movein.busy.is_empty() { return }
+    a.movein.rows = []
+    a.movein.rows_why = ""
+    a.movein.sift.set("")
+    a.movein.want = ""
+    a.movein.from_how = how.clone()
+    a.movein.from_path = path.clone()
+    if !(a.vault.state is .Open) { a.movein.rows_why = "Unlock your Bitwarden vault first. Passwords go nowhere else."; return }
+    a.movein.busy = "Reading passwords…"
+    a.carry("look", "carry look\t$how\t${platelet.web.escape(path)}\t${platelet.web.escape(primary)}")
+}
+
+fn App.carry(mut a: App, kind: str, line: str) { a.movein.asked.push(kind.clone()); a.ask(.Carry { line: line.clone() }) }
+
+/// Forgets passwords that wait, here and in the vault's process.
+fn App.end_carry(mut a: App) {
+    a.movein.typed = ""
+    let waits = !a.movein.asked.is_empty() && !a.movein.asked.contains("drop")
+    if a.movein.rows.is_empty() && a.movein.want.is_empty() && !waits { return }
+    if waits { a.movein.busy = "" }
+    a.movein.rows = []
+    a.movein.want = ""
+    if a.vault.state is .Open { a.carry("drop", "carry drop") }
+}
+
+/// Takes in what the vault's process says about passwords.
+fn App.carried(mut a: App, lines: Vec<str>) {
+    let kind = if a.movein.asked.is_empty() { "drop" } else { a.movein.asked.remove(0) ?? "drop" }
+    // The reader may have gone away before the answer came.
+    if kind == "drop" || a.movein.asked.contains("drop") { return }
+    a.movein.busy = ""
+    let first = if lines.len() > 0 { lines[0].clone() } else { "" }
+    if first == "primary" { a.movein.want = "primary"; a.movein.rows_why = ""; return }
+    if first.starts_with("error ") {
+        let why = platelet.web.unescape(first[6..first.len()])
+        if kind == "out" { a.movein.given = why } else { a.movein.rows_why = why }
+        return
+    }
+    if first.starts_with("kept ") {
+        let n = std.num.parse_u64(first[5..first.len()]) ?? 0
+        if kind == "out" {
+            a.movein.want = ""
+            a.movein.given = if n == 0 { "The vault holds no passwords." } else { "${plural(n, "password is", "passwords are")} in your home folder, in the file that starts with platelet-passwords. Delete it as soon as the other browser has read it." }
+            return
+        }
+        a.movein.rows = []
+        a.movein.rows_why = "${plural(n, "password", "passwords")} put into your vault."
+        a.carry("drop", "carry drop")
+        return
+    }
+    let rows: Vec<Row> = []
+    let lost: u64 = 0
+    for l in lines {
+        if l.starts_with("lost ") { lost = std.num.parse_u64(l[5..l.len()]) ?? 0; continue }
+        if !l.starts_with("row ") { continue }
+        let rest: str = l[4..l.len()].clone()
+        let p = rest.split("\t")
+        if p.len() != 4 { continue }
+        rows.push(Row { ix: p[0].clone(), word: p[1].clone(), site: platelet.web.unescape(p[2]), user: platelet.web.unescape(p[3]), on: p[1] == "new" })
+    }
+    if rows.is_empty() { a.movein.rows_why = "There are no passwords in it." }
+    if lost > 0 { a.movein.rows_why = "${plural(lost, "password", "passwords")} could not be opened: the key in the keyring is another one, or the keyring stayed locked." }
+    a.movein.rows = move rows
+}
+
+fn App.signins_found(mut a: App, text: str) {
+    a.movein.busy = ""
+    let p = text.split("\t")
+    let i: u64 = 0
+    while i + 1 < p.len() { a.movein.sites.push(Site { host: p[i].clone(), count: p[i + 1].clone() }); i += 2 }
+    if a.movein.sites.is_empty() { a.movein.sites_why = "This browser holds no sign-ins." }
+}
+
+fn App.signins_in(mut a: App, count: u64) {
+    a.movein.busy = ""
+    a.movein.sites = []
+    a.movein.sites_why = if count == 0 { "Nothing came over. They may have run out." } else { "You are signed in to those sites here too. Pages that are open already need a reload." }
+}
+
+/// Writes what the reader takes along to another browser.
+fn App.give(mut a: App, what: str) {
+    if a.tint.home.is_empty() { return }
+    a.movein.given = ""
+    let files: Vec<(str, str)> = []
+    match what {
+        "bookmarks" => files.push(("platelet-bookmarks.html", platelet.borrow.marks_html(a.past.marks)))
+        "history" => files.push(("platelet-history.csv", platelet.borrow.visits_csv(a.past.visits)))
+        "tabs" => {
+            let list: Vec<platelet.keep.Open> = []
+            for t in a.tabs { if !t.alone { list.push(platelet.keep.Open { url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group }) } }
+            files.push(("platelet-tabs.html", platelet.borrow.tabs_html(list, a.groups)))
+            files.push(("platelet-tab-groups.json", platelet.borrow.tabs_json(list, a.groups)))
+        }
+        "passwords" => {
+            a.movein.typed = ""
+            if !(a.vault.state is .Open) { a.movein.given = "Unlock your Bitwarden vault first." } else { a.movein.want = if a.movein.want == "master" { "" } else { "master" } }
+            return
+        }
+        _ => return
+    }
+    a.chore(.Give { folder: a.tint.home.clone(), what: what.clone(), files: move files })
+}
+
+fn App.given(mut a: App, what: str, paths: Vec<str>) {
+    if paths.is_empty() { a.movein.given = "The file could not be written."; return }
+    let where = ""
+    for p in paths { if !where.is_empty() { where.push(" and ") }; where.push("~/${platelet.keep.name_of(p)}") }
+    a.movein.given = "Your $what: $where"
+}
+
+/// Takes in what another browser had. Nothing comes twice, and what the reader removed here stays away.
+/// `quiet` when nobody waits for it.
+fn App.take_haul(mut a: App, move h: platelet.borrow.Haul, quiet: bool) {
+    let said: Vec<str> = []
+    let marks: u64 = 0
+    let had = h.marks.len()
+    let have: std.Set<str> = std.Set.new()
+    for m in a.past.marks { let _ = have.insert(m.url.clone()) }
+    for g in a.past.gone { let _ = have.insert(g.clone()) }
+    for m in h.marks { if have.insert(m.url.clone()) { a.past.marks.push(platelet.keep.Mark { url: m.url.clone(), title: m.title.clone(), folder: m.folder.clone() }); marks += 1 } }
+    if marks > 0 { a.save_marks() }
+    if had > 0 { said.push(if marks == had { plural(marks, "bookmark", "bookmarks") } else if marks > 0 { "${plural(marks, "bookmark", "bookmarks")}, ${had - marks} were known" } else { "No new bookmarks, all $had were known" }) }
+    if h.visits.len() > 0 {
+        let more = a.past.history && platelet.keep.blend(mut a.past.visits, h.visits, a.past.since)
+        if more { a.past.fresh_visits = true }
+        said.push(if !a.past.history { "No history, because it is switched off here" } else if more { "History of ${plural(h.visits.len(), "page", "pages")}" } else { "No new history" })
+    }
+    if h.leaves.len() > 0 {
+        let came = a.take_leaves(h)
+        said.push(if came.0 == 0 { "No new tabs, all ${h.leaves.len()} were open" } else { "${plural(came.0, "tab", "tabs")}${if came.1 > 0 { " and ${plural(came.1, "new group", "new groups")}" } else { "" }}, asleep until you look at them" })
+    }
+    if h.engines.len() > 0 {
+        let n: u64 = 0
+        for e in h.engines {
+            let known = false
+            for o in a.search.own { if o.url == e.url { known = true } }
+            if known { continue }
+            // The same short name may mean another engine here; the site's name serves then.
+            if a.search.add(e.name, e.url, e.key).is_empty() || a.search.add(e.name, e.url, "").is_empty() { n += 1 }
+        }
+        said.push(if n > 0 { plural(n, "search engine", "search engines") } else { "No new search engines" })
+    }
+    if h.zooms.len() > 0 {
+        let n: u64 = 0
+        for z in h.zooms {
+            let known = z.1 < 30 || z.1 > 300
+            for o in a.zooms { if o.0 == z.0 { known = true } }
+            if !known { a.zooms.push((z.0.clone(), z.1.to_f32() / 100.0)); n += 1 }
+        }
+        if n > 0 { said.push("Zoom of ${plural(n, "site", "sites")}") }
+    }
+    let others = ""
+    let get: u64 = 0
+    for x in h.addons {
+        let known = false
+        for y in a.addons.list { if y.slug == x.slug { known = true } }
+        if known { continue }
+        if x.slug.is_empty() { if !others.is_empty() { others.push(", ") }; others.push(x.name) }
+        else if !a.movein.addons.contains(x.slug) { a.movein.addons.push(x.slug.clone()); get += 1 }
+    }
+    if get > 0 { said.push("${plural(get, "extension", "extensions")} to fetch, one after the other") }
+    if !others.is_empty() { said.push("Not on Platelet's list, so left behind: $others") }
+    if quiet { return }
+    a.movein.busy = ""
+    if said.is_empty() { said.push(if h.failed { "It could not be read." } else { "There was nothing in it." }) }
+    a.movein.came = move said
+    a.save()
+    a.next_addon()
+}
+
+/// Opens the tabs of another browser without loading them. Gives how many came, and the new groups.
+fn App.take_leaves(mut a: App, h: platelet.borrow.Haul) -> (u64, u64) {
+    let open: Vec<str> = []
+    for t in a.tabs {
+        if t.alone { continue }
+        let name = ""
+        if t.group > 0 { for g in a.groups { if g.id == t.group { name = g.name.clone() } } }
+        open.push("$name\t${t.url}")
+    }
+    let fresh = platelet.borrow.fresh(h.leaves, h.groups, open)
+    // Which of our groups each of theirs is; made only once a tab goes in.
+    let ids: Vec<u64> = []
+    for _ in h.groups { ids.push(0) }
+    let made: u64 = 0
+    let pins: u64 = 0
+    while pins < a.tabs.len() && a.tabs[pins].pinned { pins += 1 }
+    for i in fresh {
+        let l = h.leaves[i]
+        let group: u64 = 0
+        if l.group > 0 {
+            let at = l.group - 1
+            if ids[at] == 0 {
+                let next: u64 = 1
+                for g in a.groups { if g.id >= next { next = g.id + 1 }; if g.id > 0 && g.name == h.groups[at] { ids[at] = g.id } }
+                if ids[at] == 0 { ids[at] = next; made += 1; a.groups.push(platelet.keep.Group { id: next, name: h.groups[at].clone() }) }
+            }
+            group = ids[at]
+        }
+        let one = Tab { id: a.next_id, url: l.url.clone(), title: if l.title.is_empty() { platelet.keep.bare(l.url) } else { l.title.clone() }, pinned: l.pinned, group }
+        a.next_id += 1
+        if l.pinned { if pins <= a.active { a.active += 1 }; a.tabs.insert(pins, move one) catch { _ => continue }; pins += 1 } else { a.tabs.push(move one) }
+    }
+    if fresh.len() > 0 { a.tabs_moved = true }
+    (fresh.len(), made)
+}
+
+/// Looks up the next extension that was in the other browser. The reader agrees to each.
+fn App.next_addon(mut a: App) {
+    if a.addons.busy || a.addons.offer is .Some(_) || a.movein.addons.is_empty() { return }
+    let slug = a.movein.addons.remove(0) ?? return
+    a.addons.busy = true
+    a.addons.why = ""
+    a.chore(.FindAddon { slug })
+}
+
+/// Asks what other browsers on this computer know, for a reader who follows them. Never more than
+/// bookmarks and history.
+pub fn App.import(mut a: App, quiet: bool) {
+    if a.tint.home.is_empty() || a.helper is .Missing { return }
+    a.chore(.Bring { home: a.tint.home.clone(), config: a.tint.config.clone(), cache: a.cache.clone(), path: "*", what: if a.past.history { "bh" } else { "b" }, quiet })
+}

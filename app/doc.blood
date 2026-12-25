@@ -1,0 +1,510 @@
+/// Turns HTML into a compact page: one text buffer, plus spans and blocks that index into it.
+/// There is no DOM tree. Scripts and style sheets are skipped, never run or stored.
+namespace platelet.doc
+
+pub const BOLD: u8 = 1
+pub const ITALIC: u8 = 2
+pub const CODE: u8 = 4
+pub const BREAK: u8 = 8
+
+pub const NO_LINK: u32 = 0
+
+/// Pages stop growing here, so a hostile document cannot exhaust memory.
+const MAX_BLOCKS: u64 = 60_000
+const MAX_TEXT: u64 = 8_000_000
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Para
+    Heading { level: u8 }
+    Pre
+    Rule
+    Image { ix: u32 }
+}
+
+/// Text `a..b` of `Page.text` in one style. `link` is 0, or 1 + an index into `Page.links`.
+@derive(Copy, Eq, Show)
+pub struct Span { pub a: u64, pub b: u64, pub flags: u8, pub link: u32 }
+
+/// Spans `first..end` laid out as one paragraph. `marker` is 0 for none, 1 for a bullet,
+/// or 1 + the number of an ordered list item.
+@derive(Copy, Eq, Show)
+pub struct Block {
+    pub kind: Kind
+    pub indent: u8 = 0
+    pub quote: u8 = 0
+    pub marker: u32 = 0
+    /// Set apart from the block above by paragraph spacing; plain boxes and table rows sit close.
+    pub loose: bool = false
+    pub first: u64
+    pub end: u64
+}
+
+pub struct Picture { pub src: str, pub alt: str }
+
+pub struct Page {
+    pub title: str = ""
+    pub text: str = ""
+    pub spans: Vec<Span> = []
+    pub blocks: Vec<Block> = []
+    pub links: Vec<str> = []
+    pub pictures: Vec<Picture> = []
+    /// Value of `<base href>`, or empty.
+    pub base: str = ""
+    /// Set for Hacker News, which has a reader of its own.
+    pub board: Option<platelet.news.Board> = Option.None
+}
+
+@derive(Copy)
+struct ListLevel { ordered: bool, next: u32 }
+
+struct Builder {
+    page: Page = Page {}
+    lists: Vec<ListLevel> = []
+    link: u32 = 0
+    bold: u32 = 0
+    italic: u32 = 0
+    code: u32 = 0
+    pre: u32 = 0
+    quote: u32 = 0
+    kind: Kind = Kind.Para
+    marker: u32 = 0
+    first: u64 = 0
+    loose: bool = false
+    /// A collapsed space waits here until more text follows it.
+    space: bool = false
+}
+
+fn Builder.flags(b: Builder) -> u8 {
+    let f: u8 = 0
+    if b.bold > 0 { f = f | BOLD }
+    if b.italic > 0 { f = f | ITALIC }
+    if b.code > 0 || b.pre > 0 { f = f | CODE }
+    f
+}
+
+fn Builder.full(b: Builder) -> bool {
+    b.page.blocks.len() >= MAX_BLOCKS || b.page.text.len() >= MAX_TEXT
+}
+
+/// Ends the current paragraph. Empty ones leave no block behind.
+fn Builder.flush(mut b: Builder) {
+    let end = b.page.spans.len()
+    if end > b.first {
+        b.page.blocks.push(Block {
+            kind: b.kind, indent: std.num.min<u64>(b.lists.len(), 8).to_u8()
+            quote: std.num.min<u32>(b.quote, 4).to_u8(), marker: b.marker, loose: b.loose, first: b.first, end
+        })
+        b.marker = 0
+        b.loose = false
+    }
+    b.first = end
+    b.space = false
+}
+
+/// Adds a block that carries no text.
+fn Builder.leaf(mut b: Builder, kind: Kind) {
+    b.flush()
+    let at = b.page.spans.len()
+    b.page.blocks.push(Block { kind, indent: std.num.min<u64>(b.lists.len(), 8).to_u8(), first: at, end: at })
+}
+
+/// Appends `s` in the current style, joining it to the previous span when nothing changed.
+fn Builder.put(mut b: Builder, s: str) {
+    if s.is_empty() { return }
+    let a = b.page.text.len()
+    b.page.text.push(s)
+    let end = b.page.text.len()
+    let flags = b.flags()
+    let link = b.link
+    let n = b.page.spans.len()
+    if n > b.first {
+        let last = b.page.spans[n - 1]
+        if last.flags == flags && last.link == link && last.b == a {
+            b.page.spans[n - 1].b = end
+            return
+        }
+    }
+    b.page.spans.push(Span { a, b: end, flags, link })
+}
+
+fn Builder.line_break(mut b: Builder) {
+    let at = b.page.text.len()
+    b.page.spans.push(Span { a: at, b: at, flags: BREAK, link: 0 })
+    b.space = false
+}
+
+fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12 }
+
+/// Adds text between tags: whitespace runs collapse outside `<pre>`, and split lines inside it.
+fn Builder.text(mut b: Builder, raw: str) {
+    let owned = html.decode_entities(raw)
+    let n = owned.len()
+    if b.pre > 0 {
+        let from: u64 = 0
+        for i in 0..n {
+            if owned.byte(i) == '\n' {
+                if i > from { b.put(owned[from..i]) }
+                b.line_break()
+                from = i + 1
+            }
+        }
+        if from < n { b.put(owned[from..n]) }
+        return
+    }
+    let i: u64 = 0
+    while i < n {
+        if is_space(owned.byte(i)) {
+            if b.page.spans.len() > b.first { b.space = true }
+            i += 1
+        } else {
+            let from = i
+            while i < n && !is_space(owned.byte(i)) { i += 1 }
+            if b.space {
+                b.space = false
+                b.put(" ")
+            }
+            b.put(owned[from..i])
+        }
+    }
+}
+
+fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// The value of attribute `name` in the tag body `tag`, decoded, or `.None`.
+pub fn attr(tag: str, name: str) -> Option<str> {
+    let n = tag.len()
+    let i: u64 = 0
+    // Step over the tag name.
+    while i < n && !is_space(tag.byte(i)) { i += 1 }
+    while i < n {
+        while i < n && (is_space(tag.byte(i)) || tag.byte(i) == '/') { i += 1 }
+        let from = i
+        while i < n && !is_space(tag.byte(i)) && tag.byte(i) != '=' && tag.byte(i) != '/' { i += 1 }
+        let key_end = i
+        while i < n && is_space(tag.byte(i)) { i += 1 }
+        let v0 = i
+        let v1 = i
+        if i < n && tag.byte(i) == '=' {
+            i += 1
+            while i < n && is_space(tag.byte(i)) { i += 1 }
+            if i < n && (tag.byte(i) == '"' || tag.byte(i) == '\'') {
+                let q = tag.byte(i)
+                i += 1
+                v0 = i
+                while i < n && tag.byte(i) != q { i += 1 }
+                v1 = i
+                if i < n { i += 1 }
+            } else {
+                v0 = i
+                while i < n && !is_space(tag.byte(i)) { i += 1 }
+                v1 = i
+            }
+        } else if key_end == from {
+            // A stray byte that starts no attribute.
+            i += 1
+        }
+        if key_end > from && lower(tag[from..key_end]) == name {
+            let raw: str = tag[v0..v1].clone()
+            return .Some(html.decode_entities(raw).clone())
+        }
+    }
+    .None
+}
+
+/// Where the tag opened at `i` ends (its `>`), skipping `>` inside quoted values.
+fn tag_end(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let at = i
+    let quote: u8 = 0
+    while at < n {
+        let c = s.byte(at)
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if (c == '"' || c == '\'') && at > i && (s.byte(at - 1) == '=' || is_space(s.byte(at - 1))) {
+            quote = c
+        } else if c == '>' {
+            return at
+        }
+        at += 1
+    }
+    n
+}
+
+/// Whether `s` holds `word` (lower case) at `at`, in any case.
+fn matches_at(s: str, at: u64, word: str) -> bool {
+    if at + word.len() > s.len() { return false }
+    for k in 0..word.len() {
+        let c = s.byte(at + k)
+        let l = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if l != word.byte(k) { return false }
+    }
+    true
+}
+
+/// The position of `</name` at or after `at`, or the end of `s`.
+fn close_of(s: str, at: u64, name: str) -> u64 {
+    let i = at
+    while i + 1 < s.len() {
+        if s.byte(i) == '<' && s.byte(i + 1) == '/' && matches_at(s, i + 2, name) { return i }
+        i += 1
+    }
+    s.len()
+}
+
+fn is_raw(name: str) -> bool {
+    match name {
+        "script" | "style" | "template" | "svg" | "noscript" | "iframe" | "textarea" | "select" | "object" | "button" | "canvas" | "math" => true
+        _ => false
+    }
+}
+
+fn is_block(name: str) -> bool {
+    match name {
+        "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "nav" | "aside" | "form"
+        | "table" | "tr" | "ul" | "ol" | "dl" | "dt" | "dd" | "figure" | "figcaption" | "address"
+        | "fieldset" | "details" | "summary" | "center" | "caption" | "body" | "blockquote" | "li" | "pre" => true
+        _ => false
+    }
+}
+
+fn is_loose(name: str) -> bool {
+    match name {
+        "p" | "ul" | "ol" | "dl" | "table" | "blockquote" | "section" | "article" | "figure" | "form" | "nav" | "header" | "footer" | "pre" => true
+        _ => false
+    }
+}
+
+fn heading_level(name: str) -> u8 {
+    if name.len() == 2 && name.byte(0) == 'h' && name.byte(1) >= '1' && name.byte(1) <= '6' { name.byte(1) - '0' } else { 0 }
+}
+
+fn less(n: u32) -> u32 { if n > 0 { n - 1 } else { 0 } }
+
+fn Builder.open(mut b: Builder, name: str, tag: str) {
+    let level = heading_level(name)
+    if level > 0 {
+        b.flush()
+        b.kind = Kind.Heading { level }
+        return
+    }
+    if is_block(name) { b.flush() }
+    // Lists inside lists stay tight.
+    if is_loose(name) && b.lists.len() == 0 { b.loose = true }
+    match name {
+        "br" => b.line_break()
+        "hr" => b.leaf(.Rule)
+        "b" | "strong" | "th" => {
+            if name == "th" && b.page.spans.len() > b.first { b.put("   ") }
+            b.bold += 1
+        }
+        "td" => { if b.page.spans.len() > b.first { b.space = false; b.put("   ") } }
+        "i" | "em" | "cite" | "var" | "dfn" => b.italic += 1
+        "code" | "kbd" | "samp" | "tt" => b.code += 1
+        "pre" => { b.pre += 1; b.kind = .Pre }
+        "blockquote" => b.quote += 1
+        "ul" | "menu" => b.lists.push(ListLevel { ordered: false, next: 1 })
+        "ol" => b.lists.push(ListLevel { ordered: true, next: 1 })
+        "li" => {
+            let n = b.lists.len()
+            if n > 0 && b.lists[n - 1].ordered {
+                b.marker = b.lists[n - 1].next + 1
+                b.lists[n - 1].next += 1
+            } else {
+                b.marker = 1
+            }
+        }
+        "a" => {
+            b.link = 0
+            if attr(tag, "href") is .Some(href) {
+                if !href.trim().is_empty() {
+                    b.page.links.push(href.trim())
+                    b.link = b.page.links.len().to_u32()
+                }
+            }
+        }
+        "base" => { if attr(tag, "href") is .Some(href) { b.page.base = href.clone() } }
+        "img" => {
+            let src = attr(tag, "src") ?? ""
+            if src.is_empty() || src.starts_with("data:") { src = attr(tag, "data-src") ?? "" }
+            let alt = attr(tag, "alt") ?? ""
+            // One-pixel images are trackers.
+            let w = attr(tag, "width") ?? ""
+            let h = attr(tag, "height") ?? ""
+            let pixel = w == "1" || w == "0" || h == "1" || h == "0"
+            if !src.is_empty() && !pixel {
+                let ix = b.page.pictures.len().to_u32()
+                b.page.pictures.push(Picture { src: src.clone(), alt: alt.clone() })
+                let kind = b.kind
+                b.leaf(.Image { ix })
+                b.kind = kind
+            }
+        }
+        _ => {}
+    }
+}
+
+fn Builder.close(mut b: Builder, name: str) {
+    if heading_level(name) > 0 {
+        b.flush()
+        b.kind = .Para
+        b.loose = true
+        return
+    }
+    if is_block(name) { b.flush() }
+    match name {
+        "b" | "strong" | "th" => b.bold = less(b.bold)
+        "i" | "em" | "cite" | "var" | "dfn" => b.italic = less(b.italic)
+        "code" | "kbd" | "samp" | "tt" => b.code = less(b.code)
+        "pre" => { b.pre = less(b.pre); if b.pre == 0 { b.kind = .Para } }
+        "blockquote" => b.quote = less(b.quote)
+        "ul" | "ol" | "menu" => { let _ = b.lists.pop() ?? ListLevel { ordered: false, next: 0 } }
+        "li" => b.marker = 0
+        "a" => b.link = 0
+        _ => {}
+    }
+    if is_loose(name) && b.lists.len() == 0 { b.loose = true }
+}
+
+/// How many links may stand ahead of the content before they count as a menu.
+const MENU: u64 = 15
+
+/// The document with its `<main>` ahead of a long menu, or `None` when it is fine as it is. What stood
+/// before comes last, so nothing is lost.
+fn content_first(s: str) -> Option<str> {
+    let at = s.find("<main") ?? return .None
+    let close = s.find_from("</main", at) ?? return .None
+    let stop = std.num.min<u64>(s.len(), tag_end(s, close) + 1)
+    if stop - at < 2000 { return .None }
+    let body = s.find("<body") ?? 0
+    if body >= at { return .None }
+    if count_links(s, body, at) <= MENU { return .None }
+    // Links between the heading and the first words, table or picture are one more menu: a page's languages
+    // and tools.
+    let head = s.find_from("</h1>", at) ?? stop
+    if head < stop {
+        let words = stop
+        for tag in ["<p>", "<p ", "<table", "<figure", "<blockquote", "<pre"] { words = std.num.min<u64>(words, s.find_from(tag, head) ?? stop) }
+        if words < stop && count_links(s, head, words) > MENU {
+            return .Some("${s[0..body]}${s[at..head]}</h1>${s[words..stop]}<hr>${s[stop..s.len()]}<hr>${s[head..words]}<hr>${s[body..at]}")
+        }
+    }
+    .Some("${s[0..body]}${s[at..stop]}<hr>${s[stop..s.len()]}<hr>${s[body..at]}")
+}
+
+fn count_links(s: str, from: u64, to: u64) -> u64 {
+    let links: u64 = 0
+    let i = from
+    while i < to {
+        let next = s.find_from("<a ", i) ?? to
+        if next >= to { break }
+        links += 1
+        i = next + 3
+    }
+    links
+}
+
+/// Parses an HTML document. Any input gives a page; broken markup never fails.
+pub fn parse(s: str) -> Page {
+    if content_first(s) is .Some(turned) { return parse_through(turned) }
+    parse_through(s)
+}
+
+fn parse_through(s: str) -> Page {
+    let b = Builder {}
+    let n = s.len()
+    let i: u64 = 0
+    while i < n && !b.full() {
+        if s.byte(i) != '<' {
+            let from = i
+            while i < n && s.byte(i) != '<' { i += 1 }
+            b.text(s[from..i])
+            continue
+        }
+        if i + 1 >= n { break }
+        let c = s.byte(i + 1)
+        if c == '!' || c == '?' {
+            if matches_at(s, i, "<!--") {
+                let at = s.find_from("-->", i + 4) ?? n
+                i = std.num.min<u64>(n, at + 3)
+            } else {
+                i = std.num.min<u64>(n, tag_end(s, i) + 1)
+            }
+            continue
+        }
+        let closing = c == '/'
+        let start = if closing { i + 2 } else { i + 1 }
+        let letter = start < n && ((s.byte(start) >= 'a' && s.byte(start) <= 'z') || (s.byte(start) >= 'A' && s.byte(start) <= 'Z'))
+        if !letter {
+            b.text("<")
+            i += 1
+            continue
+        }
+        let end = tag_end(s, start)
+        let k = start
+        while k < end && !is_space(s.byte(k)) && s.byte(k) != '/' { k += 1 }
+        let name = lower(s[start..k])
+        let after = std.num.min<u64>(n, end + 1)
+        i = after
+        if closing {
+            b.close(name)
+        } else if name == "title" {
+            let stop = close_of(s, after, "title")
+            if b.page.title.is_empty() {
+                let raw: str = s[after..stop].clone()
+                b.page.title = html.decode_entities(raw).trim().clone()
+            }
+            i = std.num.min<u64>(n, tag_end(s, stop) + 1)
+        } else if is_raw(name) {
+            let self_closed = end > start && s.byte(end - 1) == '/'
+            if !self_closed {
+                let stop = close_of(s, after, name)
+                i = std.num.min<u64>(n, tag_end(s, stop) + 1)
+            }
+        } else {
+            b.open(name, s[start..end])
+        }
+    }
+    b.flush()
+    let Builder { page, .. } = move b
+    move page
+}
+
+/// A page of preformatted text, for `text/plain` and similar.
+pub fn plain(s: str) -> Page {
+    let b = Builder { pre: 1, kind: Kind.Pre }
+    let n = s.len()
+    let from: u64 = 0
+    for i in 0..n {
+        if s.byte(i) == '\n' {
+            if i > from { b.put(s[from..i]) }
+            b.line_break()
+            from = i + 1
+        }
+    }
+    if from < n { b.put(s[from..n]) }
+    b.flush()
+    let Builder { page, .. } = move b
+    move page
+}
+
+/// Text from bytes: UTF-8 when valid, otherwise read as Latin-1.
+pub fn decode(bytes: [u8]) -> str {
+    let utf8: Option<str> = try { .Some(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => .None }
+    if move utf8 is .Some(s) { return move s }
+    let out = std.bytes.Bytes.with_capacity(bytes.len + bytes.len / 8)
+    for c in bytes {
+        if c < 128 { out.push_byte(c) } else {
+            out.push_byte(192 | (c >> 6))
+            out.push_byte(128 | (c & 63))
+        }
+    }
+    out.to_str() ?? ""
+}

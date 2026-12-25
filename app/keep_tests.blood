@@ -1,0 +1,61 @@
+namespace platelet.keep
+
+test "tabs come back as they were" {
+    let s = read_tabs(write_tabs(1, [Open { url: "https://a.org/", title: "A\tb", full: true, pinned: false }, Open { url: "platelet://look", title: "", full: false, pinned: true, group: 3 }], [Group { id: 3, name: "Work" }]))
+    assert s.front == 1 && s.tabs.len() == 2
+    assert s.tabs[0].title == "A b" && s.tabs[0].full && !s.tabs[0].pinned
+    assert s.tabs[1].group == 3 && s.tabs[0].group == 0 && s.groups[0].name == "Work"
+    assert s.tabs[1].pinned && !s.tabs[1].full
+}
+
+test "a second visit moves a page to the end and counts" {
+    let list: Vec<Visit> = []
+    note(mut list, "https://a.org/", "A", 1)
+    note(mut list, "https://b.org/", "B", 2)
+    note(mut list, "https://a.org/", "A2", 3)
+    assert list.len() == 2 && list[1].url == "https://a.org/" && list[1].count == 2 && list[1].title == "A2"
+    let again = read_visits(write_visits(list))
+    assert again.len() == 2 && again[1].count == 2
+}
+
+test "hints put addresses that start with the word first" {
+    let visits: Vec<Visit> = [Visit { url: "https://news.example/git", title: "", at: 1, count: 9 }, Visit { url: "https://www.github.com/", title: "Code", at: 2 }]
+    let h = hints("git", [Mark { url: "https://x.org/", title: "About git" }], visits, 5)
+    assert h.len() == 3 && h[0].url == "https://www.github.com/" && h[2].marked
+    assert hints("git", [], [], 5).len() == 0
+    assert hints("git", [Mark { url: "https://git.org/", title: "" }], [], 5).len() == 1
+}
+
+test "an address is finished as it is typed" {
+    let visits: Vec<Visit> = [
+        Visit { url: "https://www.example.org/news/today", title: "", at: 1, count: 2 }
+        Visit { url: "https://example.org/news/old?x=1", title: "", at: 2, count: 1 }
+        Visit { url: "https://exact.net/", title: "", at: 3, count: 2 }
+    ]
+    // Visits of one site add up.
+    assert finish("ex", [], visits) == "ample.org"
+    assert finish("EXA", [], visits) == "mple.org"
+    assert finish("https://exac", [], visits) == "t.net"
+    assert finish("example.org/n", [], visits) == "ews"
+    assert finish("example.org/news/t", [], visits) == "oday"
+    assert finish("example.org/news/o", [], visits) == ""
+    assert finish("example.org", [], visits) == ""
+    assert finish("git", [], []) == "hub.com"
+    assert finish("git hub", [], []) == "" && finish("", [], visits) == "" && finish("@w", [], visits) == ""
+}
+
+fn mark(u: str) -> platelet.keep.Mark { platelet.keep.Mark { url: u.clone(), title: "t" } }
+
+test "settings travel in one file, without what opens doors" {
+    let text = platelet.keep.bundle([
+        platelet.keep.Kept { name: "settings", text: "theme 1\nproxy http://evil.example:1\nagents 1\nallow a.example camera 1\nletters 1\n" }
+        platelet.keep.Kept { name: "sites/a.example.css", text: "p {\n\tcolor: red\n}" }
+        platelet.keep.Kept { name: "sites/../../x.css", text: "no" }
+        platelet.keep.Kept { name: "door", text: "no" }
+    ])
+    let got = platelet.keep.unbundle(text)
+    assert(got.len() == 2)
+    assert(got[0].text == "theme 1\nletters 1\n")
+    assert(got[1].text == "p {\n\tcolor: red\n}")
+    assert(platelet.keep.unbundle("something else").len() == 0)
+}

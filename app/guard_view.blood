@@ -1,0 +1,123 @@
+/// What the reader sees of app/guard.blood: the card about a site, the pages in place of one that was stopped,
+/// what sites may do, and the levels.
+namespace platelet.view
+
+/// In place of a page that was not opened. Going back is the button that stands out where the page is a danger.
+fn stopped_page(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, x: platelet.state.Stopped, width: f32) {
+    let danger = x.why == "danger"
+    let host = platelet.url.host(x.url)
+    let w = std.num.min<f32>(width - 48.0, 520.0)
+    v.col("stopped", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.col("in", ui.Box { w: .Fixed(w), gap: 14.0, align: .Center }) { mut v =>
+            badge(mut v, "b", if danger { Icon.Shield } else { Icon.Lock }, 8, if danger { s.error_container } else { s.secondary_container }, if danger { s.on_error_container } else { s.on_secondary_container })
+            words(mut v, "t", if danger { "This site may steal passwords" } else { "This site has no safe connection" }, 26.0, ui.FACE_REGULAR, s.on_surface)
+            words(mut v, "h", fit(mut v, host, w, ui.Font.sized(15.0, ui.FACE_SEMIBOLD)), 15.0, ui.FACE_SEMIBOLD, s.on_surface_variant)
+            if danger {
+                note(mut v, s, "1", "It is on a list of sites that pretend to be another one. Nothing was opened.")
+                note(mut v, s, "2", "The list can be wrong. It was looked up on this computer, and nobody was told.")
+            } else {
+                note(mut v, s, "1", "Platelet asked for an encrypted page and got none.")
+                note(mut v, s, "2", "Without encryption, others on the way can read and change what you see and type.")
+            }
+            v.row("both", ui.Box { w: .Fixed(w), gap: 8.0, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                filled(mut v, s, "home", if danger { "Leave" } else { "Try again" }, 120.0, if danger { .Home } else { .Open { url: x.url.clone() } })
+                tonal(mut v, s, "on", if danger { "Open it anyway" } else { "Go on without encryption" }, if danger { 148.0 } else { 208.0 }, .Do { text: "go-on" })
+            }
+        }
+    }
+}
+
+/// The card about the site in front.
+fn site_sheet(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, top: f32, left: f32) {
+    let t = a.tabs[a.active]
+    let host = platelet.url.host(t.url)
+    let g = a.guard
+    let full = a.status is .Web
+    sheet(mut v, s, "site", top, left) { mut v =>
+        words(mut v, "t", fit(mut v, host, 396.0, ui.Font.sized(19.0, ui.FACE_SEMIBOLD)), 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+        note(mut v, s, "c", if t.url.starts_with("https://") && !t.mixed { "The connection is encrypted." } else if t.mixed { "Parts of this page came without encryption." } else if platelet.state.at_home(host) { "The page comes from this computer or your own network." } else { "The connection is not encrypted. Others on the way can read and change it." })
+        if full {
+            let some = if g.count == 0 { "Nothing was blocked here so far.".clone() } else { "${g.count} ${if g.count == 1 { "request" } else { "requests" }} blocked on this page" }
+            words(mut v, "n", some, 14.0, ui.FACE_MEDIUM, s.on_surface)
+            for i in 0..std.num.min<u64>(g.hosts.len(), 4) { note(mut v, s, "h$i", fit(mut v, "${g.hosts[i].0}  ${g.hosts[i].1}", 396.0, ui.Font.sized(13.0, ui.FACE_REGULAR))) }
+        } else { note(mut v, s, "n", "The light engine shows this page. It runs no scripts and keeps no cookies.") }
+        if full {
+            v.col("switches", ui.Box { gap: 3.0 }) { mut v =>
+                let room: f32 = 290.0
+                let n: u64 = 3
+                if a.extras.block { setting(mut v, s, "ads", "Block ads and trackers", "Turn off if the page asks for it", !a.ads_here(), Row { radii: .Some(joined(s, 0, n)), room }, .Do { text: "ads" }) }
+                setting(mut v, s, "traits", "Blur this computer's traits", "Turn off if drawings look wrong", g.level > 0 && a.decided("traits", host, true), Row { radii: .Some(joined(s, 1, n)), room }, .Do { text: if g.level > 0 { "traits" } else { "guard balanced" } })
+                setting(mut v, s, "cross", "Cookies of other sites", "Turn on if a sign-in fails here", a.decided("cross", host, false), Row { radii: .Some(joined(s, 2, n)), room }, .Do { text: "cross" })
+            }
+        }
+        if a.decided("http", host, false) { tonal(mut v, s, "plain", "Ask again before going without encryption", 320.0, .Do { text: "plain" }) }
+        v.row("acts", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            tonal(mut v, s, "forget", "Forget this site", 144.0, .Do { text: "forget-site" })
+            tonal(mut v, s, "all", "What sites may do", 160.0, .Do { text: "permissions" })
+            tonal(mut v, s, "x", "Close", 76.0, .Do { text: "site" })
+        }
+    }
+}
+
+/// Every site with what the reader allowed or refused. A cross takes one back.
+fn permissions_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let n = a.allowed.len()
+    note(mut v, s, "how", if n == 0 { "No site may do anything special. What you allow will be listed here." } else { "The cross takes one back, and the site has to ask again." })
+    note(mut v, s, "days", "What a site may do ends by itself after ${platelet.state.UNUSED} days without a visit.")
+    let order: Vec<(str, u64)> = []
+    for i in 0..n { order.push((a.allowed[i].host.clone(), i)) }
+    order.sort_by_key { o => o.0.clone() }
+    v.col("allowed", ui.Box { gap: 3.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        for k in 0..n {
+            let ix = order[k].1
+            let x = a.allowed[ix]
+            line(a, mut v, s, k, n, width, x.host, allowed_words(x.kind, x.on), .None, .DropAllowed { ix })
+        }
+    }
+}
+
+fn allowed_words(kind: str, on: bool) -> str {
+    match kind {
+        "http" => "Opens without encryption"
+        "danger" => "Opens although it is on the list of bad sites"
+        "keep" => "Stays when sites are forgotten"
+        "traits" => if on { "Sees a blurred picture of this computer" } else { "Sees this computer as it is" }
+        "cross" => if on { "Other sites may use their cookies here" } else { "Other sites get no cookies here" }
+        _ => if on { "May ${wants(kind)}" } else { "May not ${wants(kind)}" }
+    }
+}
+
+/// The levels, for the settings and for the first start.
+fn guard_levels(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let w = std.num.min<f32>((width - 8.0) / 3.0, 180.0)
+    let l = a.guard.level
+    v.row("levels", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        choice(mut v, s, "balanced", 0, 3, "Balanced", w, l == 1, .Do { text: "guard balanced" })
+        choice(mut v, s, "strict", 1, 3, "Strict", w, l == 2, .Do { text: "guard strict" })
+        choice(mut v, s, "off", 2, 3, "Off", w, l == 0, .Do { text: "guard off" })
+    }
+    note(mut v, s, "level-1", match l { 0 => "Sites can read the traits of this computer.", 2 => "Also blurs sound and every drawing, and hides your fonts and processor.", _ => "Blurs drawings that tell computers apart. Ordinary sites work as before." })
+    note(mut v, s, "level-2", match l { 0 => "Cookies of other sites on a page stay blocked.", 2 => "Some games, maps and drawing tools may look wrong. The lock has a switch for each site.", _ => "Makes it harder to follow you. It does not make you anonymous." })
+}
+
+fn bad_sites(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    setting(mut v, s, "bad", "Warn of sites that steal passwords", "Fetches a list of 11 MB from phish.co.za every two days, and looks sites up here", a.guard.bad, Row { icon: .Some(.Shield), petals: 6, radii: .None, room: width - 172.0 }, .Do { text: "bad-sites" })
+}
+
+/// The step of the first start about privacy.
+fn guard_step(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    banner(mut v, s, width, "Privacy", "Your business stays yours.", true)
+    v.spacer("air", .Fixed(1.0), .Fixed(4.0))
+    guard_levels(a, mut v, s, width)
+    heading(mut v, s, "h1", "Who looks up the names of sites?")
+    note(mut v, s, "d1", "Usually your internet provider can read every name. Recommended: encrypt them.")
+    note(mut v, s, "d2", "The company you pick then answers instead, and sees the names itself.")
+    v.row("dns", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        let w = std.num.min<f32>((width - 8.0) / 3.0, 180.0)
+        choice(mut v, s, "sys", 0, 3, "As now", w, a.dns.is_empty(), .Do { text: "dns off" })
+        choice(mut v, s, "cf", 1, 3, "Cloudflare", w, a.dns.contains("//1.1.1.1/"), .Do { text: "dns cloudflare" })
+        choice(mut v, s, "g", 2, 3, "Google", w, a.dns.contains("//8.8.8.8/"), .Do { text: "dns google" })
+    }
+    v.spacer("air2", .Fixed(1.0), .Fixed(4.0))
+    bad_sites(a, mut v, s, width)
+}

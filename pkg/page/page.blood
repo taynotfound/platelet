@@ -1,0 +1,158 @@
+/// Write a site in Blood. Platelet runs it and draws what it asks for in Material 3.
+///
+/// A site is one function that runs again after every click and describes the whole page:
+///
+///     fn site(mut p: page.Page) {
+///         let n = p.number("count")
+///         if p.pressed("more") { n += 1; p.set("count", "$n") }
+///         p.title("Counter")
+///         p.heading("Pressed $n times")
+///         p.button("more", "Again")
+///     }
+///
+///     @export("page_event")
+///     pub fn page_event(input: [u8], mut out: [u8]) -> i32 { let p = page.open(input); site(mut p); p.close(mut out) }
+///
+/// Nothing stays in the program between runs. What must last goes through `set` and `get`, and
+/// Platelet keeps it for as long as the tab is open.
+///
+/// Both ways, a line holds a word, a space, and values split by tabs, with `\n`, `\t` and `\\`
+/// written out.
+namespace page
+
+struct Pair { key: str, value: str }
+
+pub struct Page {
+    /// The address after the host, such as `/about`.
+    pub path: str = "/"
+    press: str = ""
+    kept: Vec<Pair> = []
+    fields: Vec<Pair> = []
+    out: str = ""
+}
+
+fn put(mut out: str, s: str) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c != '\n' && c != '\t' && c != '\\' { continue }
+        out.push(s[from..i])
+        out.push(if c == '\n' { "\\n" } else if c == '\t' { "\\t" } else { "\\\\" })
+        from = i + 1
+    }
+    out.push(s[from..s.len()])
+}
+
+fn plain(s: str) -> str {
+    if !s.contains("\\") { return s.clone() }
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' && i + 1 < s.len() {
+            i += 1
+            c = s.byte(i)
+            if c == 'n' { c = '\n' } else if c == 't' { c = '\t' }
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// Reads what Platelet sent: the address, what was pressed, and everything kept or typed.
+pub fn open(input: [u8]) -> Page {
+    let p = Page {}
+    let text = std.text.from_utf8(input.to_vec()) ?? ""
+    let lines = text.split("\n")
+    for line in lines {
+        let gap = line.find(" ") ?? continue
+        let word: str = line[0..gap].clone()
+        let rest: str = line[gap + 1..line.len()].clone()
+        let tab = rest.find("\t") ?? rest.len()
+        let key = plain(rest[0..tab].clone())
+        let value = if tab < rest.len() { plain(rest[tab + 1..rest.len()].clone()) } else { "" }
+        match word {
+            "path" => { p.path = key }
+            "press" => { p.press = key }
+            "state" => p.kept.push(Pair { key, value })
+            "field" => p.fields.push(Pair { key, value })
+            _ => {}
+        }
+    }
+    p
+}
+
+fn Page.say(mut p: Page, word: str, a: str) {
+    p.out.push(word)
+    p.out.push(" ")
+    put(mut p.out, a)
+    p.out.push("\n")
+}
+
+fn Page.say2(mut p: Page, word: str, a: str, b: str) {
+    p.out.push(word)
+    p.out.push(" ")
+    put(mut p.out, a)
+    p.out.push("\t")
+    put(mut p.out, b)
+    p.out.push("\n")
+}
+
+/// Whether the button `id` was just pressed, or Enter in the field `id`.
+pub fn Page.pressed(p: Page, id: str) -> bool { p.press == id }
+
+/// What is kept under `key`, or "".
+pub fn Page.get(p: Page, key: str) -> str {
+    for k in p.kept { if k.key == key { return k.value.clone() } }
+    ""
+}
+
+/// What is kept under `key` as a number, or 0.
+pub fn Page.number(p: Page, key: str) -> i64 { std.num.parse_i64(p.get(key)) ?? 0 }
+
+/// Keeps `value` under `key` until the tab closes. "" forgets it.
+pub fn Page.set(mut p: Page, key: str, value: str) {
+    for i in 0..p.kept.len() { if p.kept[i].key == key { p.kept[i].value = value.clone(); return } }
+    p.kept.push(Pair { key: key.clone(), value: value.clone() })
+}
+
+/// What the reader has typed into the field `id`.
+pub fn Page.typed(p: Page, id: str) -> str {
+    for f in p.fields { if f.key == id { return f.value.clone() } }
+    ""
+}
+
+/// The name on the tab.
+pub fn Page.title(mut p: Page, text: str) { p.say("title", text) }
+pub fn Page.display(mut p: Page, text: str) { p.say("display", text) }
+pub fn Page.heading(mut p: Page, text: str) { p.say("heading", text) }
+pub fn Page.text(mut p: Page, text: str) { p.say("text", text) }
+/// Small, quiet text.
+pub fn Page.note(mut p: Page, text: str) { p.say("note", text) }
+/// Text in a fixed-width face, such as source code.
+pub fn Page.code(mut p: Page, text: str) { p.say("code", text) }
+pub fn Page.rule(mut p: Page) { p.say("rule", "") }
+/// A button. Buttons that follow one another share a row.
+pub fn Page.button(mut p: Page, id: str, label: str) { p.say2("button", id, label) }
+/// A link to a path of this site, another `blood://` site, or the web.
+pub fn Page.link(mut p: Page, to: str, label: str) { p.say2("link", to, label) }
+/// A box to type in. Read it with `typed`.
+pub fn Page.field(mut p: Page, id: str, label: str) { p.say2("field", id, label) }
+/// Empties the field `id`.
+pub fn Page.clear(mut p: Page, id: str) { p.say("clear", id) }
+/// Everything up to `end` lies on a card.
+pub fn Page.card(mut p: Page) { p.say("card", "") }
+pub fn Page.end(mut p: Page) { p.say("end", "") }
+/// Leaves for another address. Only counts when something was pressed.
+pub fn Page.go(mut p: Page, to: str) { p.say("go", to) }
+
+/// Hands the page to Platelet. Returns its length, or -1 when it does not fit.
+pub fn Page.close(mut p: Page, mut out: [u8]) -> i32 {
+    let kept = std.mem.take(mut p.kept)
+    for k in kept { if !k.value.is_empty() { p.say2("state", k.key, k.value) } }
+    let b = std.bytes.of_str(p.out)
+    if b.len() > out.len() { return -1 }
+    for i in 0..b.len() { out[i] = b[i] }
+    b.len().to_i32()
+}

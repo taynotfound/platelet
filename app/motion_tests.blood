@@ -1,0 +1,41 @@
+namespace platelet.state
+
+fn swipe(steps: [f32; 4], room: u32, precise: bool) -> i32 {
+    let s = Swipe {}
+    for i in 0..4u64 {
+        let _ = s.feed(steps[i], 2.0, precise)
+        if i == 0 { s.room = room }
+    }
+    s.feed(0.0, 0.0, precise)
+}
+
+test "a swipe goes only when far enough and the page has no room" {
+    assert swipe([-40.0f32, -40.0, -40.0, -40.0], 1, true) == 0 - 1
+    assert swipe([40.0f32, 40.0, 40.0, 40.0], 1, true) == 1
+    assert swipe([-10.0f32, -20.0, -20.0, -20.0], 1, true) == 0
+    // Moved back before letting go.
+    assert swipe([-60.0f32, -60.0, 40.0, 50.0], 1, true) == 0
+    // The page can scroll, or has not said.
+    assert swipe([-40.0f32, -40.0, -40.0, -40.0], 2, true) == 0
+    assert swipe([-40.0f32, -40.0, -40.0, -40.0], 0, true) == 0
+    // A mouse wheel.
+    assert swipe([-120.0f32, -120.0, -120.0, -120.0], 1, false) == 0
+}
+
+test "a scroll up or down is no swipe" {
+    let s = Swipe {}
+    let _ = s.feed(1.0, 20.0, true)
+    s.room = 1
+    for i in 0..8u64 { let _ = s.feed(-40.0, 0.0, true) }
+    assert s.reach() == 0.0
+    assert s.feed(0.0, 0.0, true) == 0
+}
+
+test "the pointer's distance sets the speed of scrolling" {
+    assert auto_speed(0.0) == 0.0
+    assert auto_speed(10.0) == 0.0
+    assert auto_speed(50.0) > 0.0
+    assert auto_speed(300.0) > auto_speed(100.0)
+    assert auto_speed(-100.0) == 0.0 - auto_speed(100.0)
+    assert auto_speed(5000.0) == 80.0
+}

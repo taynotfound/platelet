@@ -1,0 +1,102 @@
+/// Mouse gestures: hold the right button and draw. Off until switched on in the settings.
+namespace platelet.state
+
+/// How far the mouse goes before a stroke counts, in points.
+const STRIDE: f32 = 24.0
+
+/// What each drawing does unless the reader's keys file says otherwise: the letters of the directions
+/// (l, r, u, d), then the command.
+pub const GESTURES: [str; 20] = [
+    "l", "back", "r", "forward", "d", "tab-new", "dr", "tab-close", "u", "top"
+    "du", "bottom", "ud", "reload", "ul", "tab-previous", "ur", "tab-next", "dl", "tab-undo"
+]
+
+/// The drawing being made while the right button is down.
+pub struct Trail {
+    pub held: bool = false
+    /// Whether it has left the spot where the button went down; if not, this is a plain right click.
+    pub moved: bool = false
+    pub xs: Vec<f32> = []
+    pub ys: Vec<f32> = []
+    /// What a plain click was meant for: the page of an engine (`x y mods` for it), or a menu of ours.
+    pub web: str = ""
+    pub menu: Option<Spot> = Option.None
+}
+
+/// The directions of a path, one letter for each straight run of it. A slanting stretch says nothing.
+pub fn directions(xs: Vec<f32>, ys: Vec<f32>) -> str {
+    let out = ""
+    let last = ""
+    let ax = 0.0f32
+    let ay = 0.0f32
+    for i in 0..xs.len() {
+        if i == 0 { ax = xs[0]; ay = ys[0]; continue }
+        let dx = xs[i] - ax
+        let dy = ys[i] - ay
+        let wide = if dx < 0.0 { 0.0 - dx } else { dx }
+        let tall = if dy < 0.0 { 0.0 - dy } else { dy }
+        if wide < STRIDE && tall < STRIDE { continue }
+        ax = xs[i]
+        ay = ys[i]
+        let way = if wide > tall * 1.4 { if dx < 0.0 { "l" } else { "r" } } else if tall > wide * 1.4 { if dy < 0.0 { "u" } else { "d" } } else { continue }
+        if last != way && out.len() < 8 { out.push(way) }
+        last = way.clone()
+    }
+    out
+}
+
+/// The command for a drawing, "" for none. A line `mouse:dr tab-close` in the keys file comes first.
+pub fn gesture_command(dirs: str, binds: Vec<Bind>) -> str {
+    if dirs.is_empty() { return "" }
+    let mine = "mouse:$dirs"
+    for b in binds { if b.keys == mine { return if b.act == "none" { "" } else { b.act.clone() } } }
+    for i in 0..GESTURES.len() / 2 { if GESTURES[i * 2] == dirs { return GESTURES[i * 2 + 1].clone() } }
+    ""
+}
+
+/// The word shown while drawing.
+pub fn gesture_word(command: str) -> str {
+    if command.is_empty() { return "Nothing" }
+    if command == "top" { return "To the top" }
+    if command == "bottom" { return "To the end" }
+    for i in 0..COMMANDS.len() / 3 { if COMMANDS[i * 3] == command { return COMMANDS[i * 3 + 1].clone() } }
+    command.clone()
+}
+
+pub fn App.trail_from(mut a: App, x: f32, y: f32, web: str, move menu: Option<Spot>) {
+    a.trail = Trail { held: true, web: web.clone(), menu: move menu }
+    a.trail.xs.push(x)
+    a.trail.ys.push(y)
+}
+
+pub fn App.trail_to(mut a: App, x: f32, y: f32) {
+    if !a.trail.held { return }
+    let dx = x - a.trail.xs[0]
+    let dy = y - a.trail.ys[0]
+    if dx * dx + dy * dy > STRIDE * STRIDE / 4.0 { a.trail.moved = true }
+    // A very long scribble is not kept point by point.
+    if a.trail.xs.len() < 2000 { a.trail.xs.push(x); a.trail.ys.push(y) }
+}
+
+/// The button was let go: do what was drawn, or, if nothing was, what a right click does.
+pub fn App.trail_end(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    if !a.trail.held { return }
+    let t = std.mem.replace(mut a.trail, Trail {})
+    if t.moved {
+        let command = gesture_command(directions(t.xs, t.ys), a.binds)
+        if !command.is_empty() { a.obey(command, mut cmds) }
+    } else if !t.web.is_empty() {
+        let id = a.tabs[a.active].id
+        a.tell("down $id ${t.web} 3 1")
+        a.tell("up $id ${t.web} 3")
+    } else if t.menu is .Some(m) {
+        a.spot = .Some(Spot { link: m.link.clone(), x: m.x, y: m.y })
+    }
+}
+
+/// A right click on a page of our own: its menu at once, or, with gestures on, when the button is let
+/// go without having drawn anything.
+pub fn App.ask_spot(mut a: App, link: str, x: f32, y: f32) {
+    let spot = Spot { link: link.clone(), x, y }
+    if a.gestures { a.trail_from(x, y, "", .Some(move spot)) } else { a.spot = .Some(move spot) }
+}

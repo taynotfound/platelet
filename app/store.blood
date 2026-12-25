@@ -1,0 +1,51 @@
+/// Platelet's own list of extensions, all of which start in it. EXTENSIONS.md has what was tried.
+namespace platelet.store
+
+/// Name in Firefox's catalogue, title, what it is for, and how far it was checked: 2 for its main
+/// job, 1 for part of it, 0 for starting without trouble.
+pub const LIST: [str; 128] = [
+    "return-youtube-dislikes", "Return YouTube Dislike", "Shows dislike counts again", "2"
+    "sponsorblock", "SponsorBlock", "Skips sponsors, and lets you mark them", "1"
+    "violentmonkey", "Violentmonkey", "Runs user scripts from the web", "2"
+    "styl-us", "Stylus", "Your own styles for any site", "2"
+    "darkreader", "Dark Reader", "Dark pages, with more to set than the built-in one", "2"
+    "traduzir-paginas-web", "Translate Web Pages", "Translates whole pages in place", "2"
+    "simple-translate", "Simple Translate", "Translates what you select", "2"
+    "onetab", "OneTab", "Turns all your tabs into one list", "2"
+    "cookie-editor", "Cookie-Editor", "See and change the cookies of a site", "2"
+    "foxyproxy-standard", "FoxyProxy", "Your own proxies, by address if you like", "2"
+    "proton-vpn-firefox-extension", "Proton VPN", "Sends Platelet through Proton's servers; needs an account", "0"
+    "windscribe", "Windscribe", "Sends Platelet through Windscribe's servers; needs an account", "0"
+    "nordvpn-proxy-extension", "NordVPN", "Sends Platelet through Nord's servers; needs an account", "0"
+    "easyscreenshot", "Easy Screenshot", "Pictures of what you see", "2"
+    "enhancer-for-youtube", "Enhancer for YouTube", "Loop, volume boost and more controls", "1"
+    "betterttv", "BetterTTV", "More emotes and options on Twitch", "1"
+    "7tv-extension", "7TV", "Emotes for Twitch and Kick", "0"
+    "youtube-recommended-videos", "Unhook", "A YouTube without its recommendations", "0"
+    "youtube-high-definition", "YouTube High Definition", "Always the best picture", "0"
+    "youtube-nonstop", "YouTube NonStop", "No more “Are you still watching?”", "0"
+    "reddit-enhancement-suite", "Reddit Enhancement Suite", "More comfort on old Reddit", "0"
+    "languagetool", "LanguageTool", "Checks grammar and spelling", "0"
+    "keepa", "Keepa", "Price history on Amazon", "0"
+    "private-relay", "Firefox Relay", "Mail addresses that hide yours", "0"
+    "consent-o-matic", "Consent-O-Matic", "Answers cookie questions for you", "0"
+    "wappalyzer", "Wappalyzer", "What a site is built with", "0"
+    "steam-database", "SteamDB", "Prices and figures on Steam", "0"
+    "auth-helper", "Authenticator", "Codes for signing in twice", "0"
+    "tab-session-manager", "Tab Session Manager", "Keeps and restores groups of tabs", "0"
+    "downthemall", "DownThemAll!", "Downloads everything on a page", "0"
+    "read-aloud", "Read Aloud", "Reads pages to you", "0"
+    "screenshot-capture-annotate", "Awesome Screenshot", "Pictures with notes on them", "0"
+]
+
+pub fn count() -> u64 { LIST.len() / 4 }
+
+/// Entries that have `words` in their title or purpose.
+pub fn search(words: str) -> Vec<u64> {
+    let want = std.text.ascii_lower_str(words.trim().clone())
+    let found: Vec<u64> = []
+    for i in 0..count() { if want.is_empty() || std.text.ascii_lower_str("${LIST[i * 4 + 1]} ${LIST[i * 4 + 2]}").contains(want) { found.push(i) } }
+    found
+}
+
+pub fn checked(i: u64) -> str { match LIST[i * 4 + 3] { "2" => "Works", "1" => "Mostly works", _ => "Starts" } }

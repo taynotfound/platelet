@@ -1,0 +1,240 @@
+/// The card that asks the reader about a passkey.
+namespace platelet.view
+
+/// Cuts `text` at its start. The end of an address is the part that says whose it is.
+fn fit_end(mut v: ui.View<platelet.state.Msg>, text: str, width: f32, font: ui.Font) -> str {
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let from: u64 = 0
+    while from + 1 < text.len() {
+        from += 1
+        let cut = "…${text[from..text.len()]}"
+        if v.measure_text(cut, font) <= width { return cut }
+    }
+    "…".clone()
+}
+
+fn passkey_card(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, top: f32, left: f32) {
+    let k = a.passkey
+    let small = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let open = a.vault.state is .Open
+    let none = open && !k.make && k.looked && k.found.len() == 0
+    let outside = !k.way.is_empty()
+    let inside = a.passkey_inside()
+    sheet(mut v, s, "passkey", top, left) { mut v =>
+        words(mut v, "t", if k.make { "Save a passkey?" } else if none && inside && !outside { "No passkey here" } else { "Sign in with a passkey?" }, 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+        words(mut v, "site", fit_end(mut v, k.site, 400.0, ui.Font.sized(15.0, ui.FACE_SEMIBOLD)), 15.0, ui.FACE_SEMIBOLD, s.on_surface)
+        if !k.around.is_empty() {
+            if k.host != k.site { note(mut v, s, "host", fit_end(mut v, "Asked by ${k.host}", 400.0, small)) }
+            note(mut v, s, "around", fit_end(mut v, "Inside a page of ${k.around}", 400.0, small))
+        } else if k.host != k.site { note(mut v, s, "host", fit_end(mut v, "This page is on ${k.host}", 400.0, small)) }
+        if k.make && !k.user.is_empty() { note(mut v, s, "user", fit(mut v, "For ${k.user}", 400.0, small)) }
+        if k.way == "phone" { passkey_phone(a, mut v, s); return }
+        if outside { passkey_key(a, mut v, s); return }
+        if !inside {
+            note(mut v, s, "outside", if k.place == 2 { "This site wants a key that is not in this browser." } else { "Passkeys can be kept on a security key or a phone. With a Bitwarden vault they can also be kept there." })
+            passkey_direct(k, mut v, s)
+            passkey_outside(mut v, s)
+            return
+        }
+        if !open {
+            note(mut v, s, "locked", "Passkeys are kept in your Bitwarden vault, and it is locked.")
+            passkey_buttons(mut v, s, "Unlock", .PasskeyUnlock)
+            passkey_others(k, mut v, s)
+            return
+        }
+        if none {
+            note(mut v, s, "none", "Your vault has none that fits.")
+            v.row("both", ui.Box { pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v => filled(mut v, s, "no", "OK", 96.0, .PasskeyNo) }
+            passkey_others(k, mut v, s)
+            return
+        }
+        if k.busy { note(mut v, s, "busy", "Talking to Bitwarden…"); return }
+        if k.make { note(mut v, s, "w", "It goes into your Bitwarden vault and signs you in without a password.") }
+        else {
+            v.scroll("list", ui.Box { h: .Fixed(std.num.min<u64>(k.found.len(), 4).to_f32() * 60.0 - 4.0), gap: 4.0 }) { mut v =>
+                for i in 0..k.found.len() { passkey_row(mut v, s, i, i == k.pick, if k.found[i].user.is_empty() { k.found[i].shown.clone() } else { k.found[i].user.clone() }, k.found[i].item) }
+            }
+        }
+        if a.passkey_needs() {
+            note(mut v, s, "need", if k.need { "This site wants proof that it is you. Type your master password." } else { "This login asks for your master password." })
+            passkey_secret(a, mut v, s, "Master password")
+        }
+        if !k.why.is_empty() { warning(mut v, s, k.why, 400.0) }
+        passkey_buttons(mut v, s, if k.make { "Save" } else { "Sign in" }, .PasskeyYes)
+        passkey_others(k, mut v, s)
+    }
+}
+
+/// One account to choose.
+fn passkey_row(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64, on: bool, name: str, under: str) {
+    let bg = if on { s.secondary_container } else { s.surface_container }
+    let ink = if on { s.on_secondary_container } else { s.on_surface }
+    v.col_ix(i, ui.Box { h: .Fixed(56.0), justify: .Center, gap: 2.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), radius: s.r(16.0), hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)) }) }) { mut v =>
+        words(mut v, "n", fit(mut v, name, 360.0, ui.Font.sized(15.0, ui.FACE_REGULAR)), 15.0, ui.FACE_REGULAR, ink)
+        if !under.is_empty() { words(mut v, "u", fit(mut v, under, 360.0, ui.Font.sized(12.0, ui.FACE_REGULAR)), 12.0, ui.FACE_REGULAR, ink) }
+    }
+    v.on_click(.PasskeyPick { ix: i })
+}
+
+/// The ways of a site or a reader that has no use for the vault.
+fn passkey_outside(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        filled(mut v, s, "usb", "Security key", 144.0, .PasskeyWay { way: "usb" })
+        tonal(mut v, s, "phone", "Phone", 80.0, .PasskeyWay { way: "phone" })
+        tonal(mut v, s, "no", "Not now", 88.0, .PasskeyNo)
+    }
+}
+
+/// The ways besides the vault, unless the site insists on it.
+fn passkey_others(k: platelet.state.PasskeyAsk, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    if k.place == 1 { return }
+    v.row("others", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        tonal(mut v, s, "usb", "Use a security key", 168.0, .PasskeyWay { way: "usb" })
+        tonal(mut v, s, "phone", "Use a phone", 120.0, .PasskeyWay { way: "phone" })
+    }
+}
+
+fn passkey_direct(k: platelet.state.PasskeyAsk, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    if k.direct { note(mut v, s, "direct", "The site also asks for the make of your key.") }
+}
+
+/// What a security key wants from the reader, word by word as it asks.
+fn passkey_key(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let k = a.passkey
+    let word = k.step.split(" ")[0].clone()
+    let more = if k.step.len() > word.len() { k.step[word.len() + 1..k.step.len()].clone() } else { "".clone() }
+    let told = word == "fail"
+    let pin = word == "pin" || word == "newpin"
+    let text: str = match word {
+        "none" => "Plug in your security key.".clone()
+        "locked" => "Your key is plugged in, but Linux does not let you use it yet. Put this line into the file /etc/udev/rules.d/70-security-key.rules, then plug the key in again.".clone()
+        "choose" => "Touch the key you want to use.".clone()
+        "touch" => "Touch your key now.".clone()
+        "finger" => if more.is_empty() { "Put your finger on the key.".clone() } else { "The key did not know that finger. Try again.".clone() }
+        "pin" => pin_text(more)
+        "newpin" => new_pin_text(more, !k.first.is_empty())
+        "accounts" => "Your key has more than one account here. Choose one.".clone()
+        "empty" => "This key has no passkey for the site. You can plug in another one.".clone()
+        "fail" => more.clone()
+        _ => "Talking to your key…".clone()
+    }
+    if told { warning(mut v, s, text, 400.0) } else { note(mut v, s, "step", text) }
+    if word == "locked" { note(mut v, s, "rule", a.passkey_rule()) }
+    if pin { passkey_secret(a, mut v, s, if word == "pin" { "PIN of the key" } else if k.first.is_empty() { "New PIN" } else { "New PIN again" }) }
+    if word == "accounts" {
+        v.scroll("list", ui.Box { h: .Fixed(std.num.min<u64>(k.names.len(), 4).to_f32() * 60.0 - 4.0), gap: 4.0 }) { mut v =>
+            for i in 0..k.names.len() { passkey_row(mut v, s, i, i == k.pick, k.names[i], "") }
+        }
+    }
+    if !k.why.is_empty() { warning(mut v, s, k.why, 400.0) }
+    passkey_direct(k, mut v, s)
+    v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if pin { filled(mut v, s, "yes", "Go on", 104.0, .PasskeyYes) }
+        else if word == "accounts" { filled(mut v, s, "yes", "Sign in", 104.0, .PasskeyYes) }
+        else if told { filled(mut v, s, "yes", "Try again", 112.0, .PasskeyYes) }
+        else if word == "locked" { filled(mut v, s, "yes", "Copy the line", 136.0, .PasskeyRule) }
+        if a.passkey_inside() { tonal(mut v, s, "back", "Use the vault", 128.0, .PasskeyWay { way: "" }) }
+        tonal(mut v, s, "no", "Not now", 88.0, .PasskeyNo)
+    }
+}
+
+/// What goes on between here and a phone: the code for its camera, and then mostly waiting.
+fn passkey_phone(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let k = a.passkey
+    let word = k.step.split(" ")[0].clone()
+    let more = if k.step.len() > word.len() { k.step[word.len() + 1..k.step.len()].clone() } else { "".clone() }
+    match word {
+        "qr" => {
+            note(mut v, s, "step", "Scan this with the camera of your phone. Bluetooth has to be on there too, and shows that the phone is near.")
+            qr_code(mut v, more, if a.h < 720.0 { 4.0 } else { 6.0 })
+            note(mut v, s, "server", "Phones answer through a server of Google or Apple, or of the maker of your passkey app. It sees your internet address and passes on what it cannot read. Nothing is sent before you scan.")
+        }
+        "near" => note(mut v, s, "step", "Your phone is here. Connecting through $more…")
+        "accounts" => {
+            note(mut v, s, "step", "Your phone has more than one account here. Choose one.")
+            v.scroll("list", ui.Box { h: .Fixed(std.num.min<u64>(k.names.len(), 4).to_f32() * 60.0 - 4.0), gap: 4.0 }) { mut v =>
+                for i in 0..k.names.len() { passkey_row(mut v, s, i, i == k.pick, k.names[i], "") }
+            }
+        }
+        "empty" => note(mut v, s, "step", "Your phone has no passkey for the site.")
+        "fail" => warning(mut v, s, more, 400.0)
+        "" => note(mut v, s, "step", "Looking for Bluetooth…")
+        _ => note(mut v, s, "step", "Now go on with your phone.")
+    }
+    passkey_direct(k, mut v, s)
+    v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if word == "accounts" { filled(mut v, s, "yes", "Sign in", 104.0, .PasskeyYes) }
+        else if word == "fail" { filled(mut v, s, "yes", "Try again", 112.0, .PasskeyYes) }
+        if a.passkey_inside() { tonal(mut v, s, "back", "Use the vault", 128.0, .PasskeyWay { way: "" }) }
+        tonal(mut v, s, "no", "Not now", 88.0, .PasskeyNo)
+    }
+}
+
+/// Draws `WIDTH CELLS`, each `one` wide, always black on white, as cameras want it, with the white edge that belongs to it.
+fn qr_code(mut v: ui.View<platelet.state.Msg>, code: str, one: f32) {
+    let p = code.split(" ")
+    let n = std.num.parse_u64(p[0]) ?? 0
+    if p.len() != 2 || n == 0 || n > 60 || p[1].len() != n * n { return }
+    let cells = p[1].clone()
+    let side = n.to_f32() * one
+    let black = ui.Color.from_rgb(0x000000, 1.0)
+    v.col("qr", ui.Box { w: .Fixed(side + 8.0 * one), h: .Fixed(side + 8.0 * one), pad: ui.Insets.all(4.0 * one), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), radius: 12.0 }) }) { mut v =>
+        // One drawing holds only so many strokes, so each row is its own.
+        for y in 0..n {
+            v.canvas_static("$y", ui.Size { w: side, h: one }) { mut c =>
+                let x: u64 = 0
+                while x < n {
+                    let from = x
+                    while x < n && cells.byte(y * n + x) == 49u8 { x += 1 }
+                    if x > from { c.line(pt(from.to_f32() * one, one / 2.0), pt(x.to_f32() * one, one / 2.0), ui.canvas.StrokeStyle { width: one, ink: black }) }
+                    x += 1
+                }
+            }
+        }
+    }
+}
+
+/// `TRIES [wrong|length]`
+fn pin_text(more: str) -> str {
+    let p = more.split(" ")
+    let left = std.num.parse_u64(p[0]) ?? 8
+    let tries = if left == 1 { "One try is left before the key locks itself.".clone() } else { "$left tries are left before the key locks itself.".clone() }
+    if p.len() > 1 && p[1] == "wrong" { return "That was not the PIN. $tries" }
+    if p.len() > 1 { return "A PIN has at least 4 characters." }
+    if left < 4 { "Your key wants its PIN. $tries" } else { "Your key wants its PIN. It goes to the key and is not kept." }
+}
+
+/// `LEAST [length|rules]`
+fn new_pin_text(more: str, twice: bool) -> str {
+    let p = more.split(" ")
+    if twice { return "Type the new PIN once more, so that it has no slip in it." }
+    if p.len() > 1 && p[1] == "rules" { return "The key finds that PIN too simple. Choose another one." }
+    if p.len() > 1 { return "This key wants at least ${p[0]} characters." }
+    "This site wants proof that it is you, and your key has no PIN yet. Choose one with at least ${p[0]} characters. You will need it again, and nobody can look it up."
+}
+
+fn passkey_buttons(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, yes: str, move msg: platelet.state.Msg) {
+    v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        filled(mut v, s, "yes", yes, 104.0, move msg)
+        tonal(mut v, s, "no", "Not now", 88.0, .PasskeyNo)
+    }
+}
+
+/// Where the master password or a PIN goes. Not a text field, so that it is never drawn.
+fn passkey_secret(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, label: str) {
+    let empty = a.passkey.typed.is_empty()
+    v.row("password", ui.Box { h: .Fixed(56.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container_highest), radius: s.r(16.0) }) }) { mut v =>
+        words(mut v, "t", if empty { label.clone() } else { "•".repeat(std.num.min<u64>(a.passkey.typed.len(), 24)) }, 15.0, ui.FACE_REGULAR, if empty { s.on_surface_variant } else { s.on_surface })
+    }
+    v.on_input { move e => match e.kind {
+        .Down { .. } => ui.Reply<platelet.state.Msg>.Take
+        .Text { text } => .Send(.PasskeyKey { text: text.clone() })
+        .Key { key, .. } => match key {
+            .Space => .Send(.PasskeyKey { text: " " })
+            .Backspace => .Send(.PasskeyErase)
+            .Enter => .Send(.PasskeyYes)
+            _ => .Pass
+        }
+        _ => .Pass
+    } }
+}

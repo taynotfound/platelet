@@ -1,0 +1,81 @@
+namespace platelet.push_tests
+
+fn ready() -> platelet.state.App {
+    let a = platelet.state.App {}
+    a.media = .On
+    a.past.folder = "/nowhere"
+    a.push.service = "https://push.example/"
+    a
+}
+
+test "a push service is off, one by name, or a safe address" {
+    assert((platelet.state.push_service("off") ?? "x") == "")
+    assert((platelet.state.push_service("mozilla") ?? "") == platelet.state.MOZILLA_PUSH)
+    assert((platelet.state.push_service("https://ntfy.example.com") ?? "") == "https://ntfy.example.com/")
+    assert((platelet.state.push_service("ws://127.0.0.1:8080/") ?? "") == "ws://127.0.0.1:8080/")
+    assert(platelet.state.push_service("ws://push.example.com/") is .None)
+    assert(platelet.state.push_service("http://ntfy.example.com/") is .None)
+    assert(platelet.state.push_service("https://a.example/ service b") is .None)
+    assert(platelet.state.push_service("nonsense") is .None)
+}
+
+test "nothing waits while no site is subscribed" {
+    let a = ready()
+    assert(!a.push_due())
+    a.read_push("service https://push.example/\nchan upx https://chat.example https://push.example/upx?up=1\n")
+    assert(a.push.live.len() == 1)
+    assert(a.push_due())
+    a.push.service = ""
+    assert(!a.push_due())
+}
+
+test "a site's wish starts the program, which hears the service first" {
+    let a = ready()
+    a.accept_event(platelet.web.parse("push-ask 3 https://chat.example KEY"))
+    assert(a.push_due())
+    a.push_greet()
+    assert(a.push.out[0] == "home /nowhere/push")
+    assert(a.push.out[1] == "service https://push.example/")
+    assert(a.push.out[2] == "push-ask 3 https://chat.example KEY")
+}
+
+test "a message starts the engine for calls and keeps it for a while" {
+    let a = ready()
+    a.media = .Off
+    a.now = 100
+    a.accept_event(platelet.web.parse("push-live upx https://chat.example"))
+    a.accept_event(platelet.web.parse("push-msg upx m1 aes128gcm AAAA"))
+    assert(a.media is .Starting)
+    assert(a.media_out.contains("push 1"))
+    assert(a.media_out.contains("push-live upx https://chat.example"))
+    assert(a.media_out[a.media_out.len() - 1] == "push-msg upx m1 aes128gcm AAAA")
+    assert(a.push.busy > 100)
+}
+
+test "a subscription ends with the permission" {
+    let a = ready()
+    a.accept_event(platelet.web.parse("push-live upx https://chat.example"))
+    a.allowed.push(platelet.state.Allowed { host: "chat.example", kind: "notifications", on: true })
+    let cmds: ui.Cmds<platelet.state.Msg> = ui.Cmds.new()
+    a.update(.DropAllowed { ix: 0 }, mut cmds)
+    assert(a.push.out.contains("push-drop-host chat.example"))
+}
+
+test "another service ends what stood with the old one" {
+    let a = ready()
+    a.push.state = .On
+    a.accept_event(platelet.web.parse("push-live upx https://chat.example"))
+    let cmds: ui.Cmds<platelet.state.Msg> = ui.Cmds.new()
+    a.update(.Do { text: "push off" }, mut cmds)
+    assert(a.push.out.contains("push-drop-all"))
+    assert(a.push.live.len() == 0)
+    assert(a.media_out.contains("push 0"))
+}
+
+test "only pages of the web are opened after a click" {
+    let a = ready()
+    a.accept_event(platelet.web.parse("push-open platelet://settings"))
+    assert(a.tabs.len() == 1)
+    a.accept_event(platelet.web.parse("push-open https://chat.example/room"))
+    assert(a.tabs[a.active].url == "https://chat.example/room")
+}

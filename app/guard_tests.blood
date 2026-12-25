@@ -1,0 +1,146 @@
+namespace platelet.state
+
+fn guarded() -> App {
+    let a = App {}
+    a.helper = .On
+    a.now = 100 * 86400
+    a.config = "/tmp/none"
+    a.past.folder = "/tmp/none"
+    a.cache = "/tmp/none"
+    a
+}
+
+fn guard_heard(a: App, line: str) -> bool { for l in a.out { if l == line { return true } }; false }
+fn hear(mut a: App, line: str) { a.accept_event(platelet.web.parse(line)) }
+
+test "http is tried as https, and the reader asked when that fails" {
+    let a = guarded()
+    a.visit("http://old.example/page?x=1")
+    assert(a.tabs[0].url == "https://old.example/page?x=1")
+    a.load_in_full()
+    hear(mut a, "fail ${a.tabs[0].id} no answer")
+    assert(a.guard.stopped is .Some(_))
+    assert(a.tabs[0].url == "http://old.example/page?x=1")
+    a.go_on()
+    assert(guard_heard(a, "decided http old.example 1"))
+    assert(a.tabs[0].url == "http://old.example/page?x=1")
+    a.visit("http://old.example/two")
+    assert(a.tabs[0].url == "http://old.example/two")
+}
+
+test "home, onion and odd ports are left as they are" {
+    let a = guarded()
+    for url in ["http://localhost/", "http://192.168.1.2/", "http://printer.lan/", "http://abc.onion/", "http://dev.example:8080/"] {
+        a.visit(url)
+        assert(a.tabs[0].url == url)
+    }
+}
+
+test "a page that fails for another reason says so" {
+    let a = guarded()
+    a.visit("https://fine.example/")
+    a.load_in_full()
+    hear(mut a, "fail ${a.tabs[0].id} no answer")
+    assert(a.guard.stopped is .None)
+    assert(a.status is .Failed { .. })
+}
+
+test "an engine that stops a page is believed about its address only" {
+    let a = guarded()
+    a.visit("https://fine.example/")
+    a.load_in_full()
+    hear(mut a, "stopped ${a.tabs[0].id} danger https://bad.example/login")
+    assert(a.tabs[0].url == "https://bad.example/login")
+    assert(guard_heard(a, "close ${a.tabs[0].id}"))
+    a.go_on()
+    assert(a.decided("danger", "bad.example", false))
+}
+
+test "what a site may do ends when nobody goes there" {
+    let a = guarded()
+    a.restore_settings("allow new.example camera 1 99\nallow old.example camera 1 5\nallow old.example microphone 0 5\nallow old.example keep 1 5\nallow unknown.example camera 1\n")
+    a.expire_allowed()
+    assert(a.allowed.len() == 4)
+    assert(!a.decided("camera", "old.example", false))
+    assert(!a.decided("microphone", "old.example", true))
+    assert(a.decided("camera", "unknown.example", false))
+    assert(a.allowed[3].day == 100)
+}
+
+test "a visit keeps it" {
+    let a = guarded()
+    a.restore_settings("allow site.example camera 1 20\n")
+    a.still_used("https://site.example/x")
+    assert(a.allowed[0].day == 100)
+}
+
+test "forgetting a site leaves nothing of it, and nothing else out" {
+    let a = guarded()
+    a.media = .Missing
+    a.restore_settings("allow www.gone.example camera 1 99\nallow keep.example camera 1 99\nzoom gone.example 150\nads shop.gone.example\n")
+    a.past.visits = [platelet.keep.Visit { url: "https://www.gone.example/a", title: "", at: 1 }, platelet.keep.Visit { url: "https://keep.example/", title: "", at: 1 }]
+    a.visit("https://keep.example/")
+    a.visit("https://www.gone.example/a")
+    a.load_in_full()
+    a.forget_here()
+    assert(a.allowed.len() == 1 && a.zooms.is_empty() && a.free.is_empty() && a.past.visits.len() == 1)
+    assert(guard_heard(a, "forget-site www.gone.example"))
+    assert(guard_heard(a, "decided camera www.gone.example -"))
+    assert(a.tabs[0].url == platelet.url.HOME)
+    for b in a.tabs[0].back { assert(!b.contains("gone.example")) }
+}
+
+test "the switches of a site go to the engine and back to what is usual" {
+    let a = guarded()
+    a.visit("https://site.example/")
+    a.load_in_full()
+    a.flip_guard("traits", true)
+    assert(guard_heard(a, "decided traits site.example 0"))
+    a.flip_guard("traits", true)
+    assert(a.allowed.is_empty() && guard_heard(a, "decided traits site.example -"))
+}
+
+fn written(a: App) -> str {
+    let last = ""
+    for c in a.chores { if c is .Save { path, text } { if path == a.config { last = text.clone() } } }
+    last
+}
+
+test "choices in a private tab hold, but are not written down" {
+    let a = guarded()
+    a.visit("https://site.example/")
+    a.load_in_full()
+    a.tabs[0].alone = true
+    a.flip_guard("cross", false)
+    a.toggle_ads()
+    a.learn("site.example", .Full, true)
+    a.flip_site("sound")
+    assert(a.decided("cross", "site.example", false) && a.ads_here() && !a.site_may("sound"))
+    assert(guard_heard(a, "decided cross site.example 1"))
+    assert(!written(a).is_empty() && !written(a).contains("site.example"))
+    a.tabs[0].alone = false
+    a.toggle_ads()
+    a.toggle_ads()
+    assert(written(a).contains("ads site.example"))
+    assert(!written(a).contains("allow site.example"))
+}
+
+test "an engine hears of the levels before anything loads" {
+    let a = guarded()
+    a.helper = .Off
+    a.scripts = "/e"
+    a.set_guard("strict")
+    a.visit("https://site.example/")
+    a.load_in_full()
+    let guard: u64 = 0
+    let load: u64 = 0
+    for i in 0..a.out.len() { if a.out[i] == "guard 2 1" { guard = i }; if a.out[i].starts_with("load ") { load = i } }
+    assert(guard > 0 && load > guard)
+}
+
+test "sites are named by what can be registered" {
+    assert(platelet.hosts.site("www.shop.example.com") == "example.com")
+    assert(platelet.hosts.site("a.b.co.uk") == "b.co.uk")
+    assert(platelet.hosts.site("me.github.io") == "me.github.io")
+    assert(platelet.hosts.site("localhost") == "localhost")
+}

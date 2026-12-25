@@ -1,0 +1,213 @@
+/// The way to the web, single sites' rules, profiles, and other computers of the reader's.
+namespace platelet.state
+
+/// Whether a profile may be called that: small letters, digits and dashes.
+pub fn good_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 30 || name.starts_with("-") { return false }
+    for i in 0..name.len() { let c = name.byte(i); if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false } }
+    true
+}
+
+/// What is wrong with a proxy's address, or "".
+pub fn proxy_fault(to: str) -> str {
+    if to.is_empty() { return "" }
+    let gap = to.find("://") ?? return "It looks like socks5://127.0.0.1:9050 or http://10.0.0.1:3128"
+    let way: str = to[0..gap].clone()
+    if way != "socks5" && way != "socks4" && way != "http" && way != "https" { return "Proxies start with socks5://, socks4://, http:// or https://" }
+    let rest: str = to[gap + 3..to.len()].clone()
+    if rest.contains("@") { return "Proxies with a name and password are not supported." }
+    let colon = rest.find(":") ?? return "The port is missing, as in :9050"
+    if colon == 0 || rest.contains(" ") || rest.contains("/") || rest.contains("\"") || rest.contains("'") { return "That address cannot be used." }
+    let port = std.num.parse_u64(rest[colon + 1..rest.len()]) ?? return "The port has to be a number."
+    if port == 0 || port > 65535 { return "The port has to be a number up to 65535." }
+    ""
+}
+
+/// Tells the tasks beside the window how they may reach the web.
+pub fn App.use_way(mut a: App) { a.chore(.Way { folder: if a.routed() { a.cache.clone() } else { "" }, door: if a.steered() { a.steer.door.clone() } else { "" } }) }
+
+pub fn App.set_proxy(mut a: App, text: str) {
+    let to = text.trim().clone()
+    a.form.net_why = proxy_fault(to)
+    if !a.form.net_why.is_empty() { a.toast = a.form.net_why.clone(); return }
+    a.proxy = to.clone()
+    a.form.proxy.set(to)
+    a.save()
+    a.steer.on = false
+    if a.helper is .On || a.helper is .Starting { a.out.push("proxy $to") }
+    a.spread_way()
+    a.toast = if to.is_empty() { if a.steered() { "${a.steer_name()} handles your connection." } else { "Pages load without a proxy." } } else { "Everything goes through $to now." }
+}
+
+/// What the reader decided for this site, or yes.
+pub fn App.site_may(a: App, kind: str) -> bool {
+    let host = platelet.url.host(a.tabs[a.active].url)
+    for x in a.allowed { if x.host == host && x.kind == kind { return x.on } }
+    true
+}
+
+/// Turns scripts or sound off for the site in front, or on again.
+pub fn App.flip_site(mut a: App, kind: str) {
+    if !a.in_full() { return }
+    let host = platelet.url.host(a.tabs[a.active].url)
+    if host.is_empty() { return }
+    let on = !a.site_may(kind)
+    a.set_site(host, kind, on)
+    if on { a.forget_site_rule(host, kind) }
+    a.toast = match kind { "scripts" => if on { "$host runs scripts again." } else { "$host runs no scripts." }, _ => if on { "$host can be heard again." } else { "$host stays silent." } }
+    a.tell("reload ${a.tabs[a.active].id}")
+}
+
+/// What is usual needs no line in the settings.
+fn App.forget_site_rule(mut a: App, host: str, kind: str) {
+    let i: u64 = 0
+    while i < a.allowed.len() { if a.allowed[i].host == host && a.allowed[i].kind == kind { let _ = a.allowed.remove(i) ?? return } else { i += 1 } }
+    let line = "decided $kind $host -"
+    if a.helper is .On { a.out.push(line.clone()) }
+    if a.media is .On { a.media_out.push(line) }
+    a.save()
+}
+
+fn App.show_source(mut a: App) {
+    if a.reading { a.reading = false; a.reopen(); return }
+    if a.status is .Ready { a.chore(.Source { url: a.tabs[a.active].url.clone() }); return }
+    if a.in_full() { a.tell("source ${a.tabs[a.active].id}") }
+}
+
+/// Takes the way a site is searched into the reader's own engines.
+pub fn App.take_search(mut a: App, text: str) {
+    let gap = text.find("\t") ?? { a.toast = "No search was found on this page."; return }
+    let name: str = text[0..gap].clone()
+    let why = a.search.add(name, text[gap + 1..text.len()], "")
+    if !why.is_empty() { a.toast = why; return }
+    let e = a.search.own[a.search.own.len() - 1].key.clone()
+    a.toast = "Search ${name} from the address bar: @$e words"
+    a.save()
+}
+
+pub fn App.add_list(mut a: App, text: str) {
+    let url = text.trim().clone()
+    if !url.starts_with("https://") || url.contains(" ") || url.contains("\n") { a.form.net_why = "A list's address starts with https://"; a.toast = a.form.net_why.clone(); return }
+    for l in a.lists { if l == url { a.toast = "That list is there already."; return } }
+    a.form.net_why = ""
+    a.form.list.set("")
+    a.lists.push(url)
+    a.save()
+    a.update_lists()
+}
+
+pub fn App.open_profile(mut a: App, text: str) {
+    let name = std.text.ascii_lower_str(text.trim())
+    if !good_name(name) { a.toast = "A profile's name has small letters, digits and dashes."; return }
+    a.form.profile.set("")
+    let known = false
+    for p in a.profiles { if p == name { known = true } }
+    if !known { a.profiles.push(name.clone()) }
+    a.chore(.Profile { program: a.self_path.clone(), name })
+}
+
+// Other computers
+
+fn App.bundle_path(a: App) -> str { "${a.tint.home}/platelet-settings.txt" }
+
+/// Puts settings from another computer in place of these. Extensions, sign-ins and whatever opens a
+/// door stay as they are here.
+fn App.unpack(mut a: App, move files: Vec<platelet.keep.Kept>) {
+    let n: u64 = 0
+    for f in files {
+        if f.name == "settings" {
+            a.free = []
+            a.zooms = []
+            a.kept = []
+            a.search.own = []
+            a.sites = []
+            let server = a.vault.server.value.clone()
+            a.restore_settings(f.text)
+            a.vault.server.set(server)
+            n += 1
+        } else if f.name == "bookmarks" { a.take_haul(platelet.borrow.Haul { marks: platelet.keep.read_marks(f.text) }, true); n += 1 }
+        else if f.name.starts_with("sites/") { a.write(f.name, f.text.clone()) }
+        else {
+            if f.name == "keys" { a.binds = read_binds(f.text) }
+            a.chore(.Save { path: "${platelet.url.folder(a.config)}/${f.name}", text: f.text.clone() })
+        }
+    }
+    a.first = false
+    a.restyle()
+    if a.helper is .On { a.out.push("block ${bit(a.extras.block)}"); a.out.push("dark ${bit(a.extras.dark)}"); a.out.push("sponsor ${bit(a.extras.sponsor)}"); a.out.push(a.tube_line()); a.out.push(a.free_line()); a.out.push("vim ${bit(a.letters)}") }
+    a.toast = if n > 0 { "Your settings are here. Extensions have to be added again." } else { "There was nothing in that file." }
+}
+
+/// Asks for the picture behind the start page when it is needed and not here yet.
+pub fn App.want_backdrop(mut a: App) {
+    if a.backdrop.is_empty() || !(a.status is .Home) { return }
+    let path = if a.backdrop == "wallpaper" { a.tint.found.path.clone() } else { a.backdrop.clone() }
+    if path.is_empty() || path == a.backdrop_path { return }
+    a.backdrop_path = path.clone()
+    a.chore(.Backdrop { path, max_w: 1920 })
+}
+
+fn App.set_backdrop(mut a: App, text: str) {
+    let to = text.trim().clone()
+    if to.starts_with("~/") { to = "${a.tint.home}${to[1..to.len()]}" }
+    if to == "wallpaper" && a.tint.found.path.is_empty() { a.toast = "This desktop does not say which picture it shows. Give a path instead."; return }
+    if !to.is_empty() && to != "wallpaper" && !to.starts_with("/") { a.toast = "Give the whole path of the picture, such as ~/Pictures/sea.jpg"; return }
+    a.backdrop = to
+    a.backdrop_path = ""
+    if !a.backdrop_id.is_none() { a.dead.push(a.backdrop_id) }
+    a.backdrop_id = ui.ImageId.none()
+    a.save()
+}
+
+/// A sign-in was sent on a page. The vault says whether it has it.
+pub fn App.typed_login(mut a: App, line: str) {
+    if !(a.vault.state is .Open) { return }
+    let p = line.split("\t")
+    if p.len() != 3 { return }
+    let host = platelet.web.unescape(p[0])
+    let pass = platelet.web.unescape(p[2])
+    if host.is_empty() || pass.is_empty() { return }
+    for x in a.allowed { if x.host == host && x.kind == "passwords" && !x.on { return } }
+    a.ask(.Offer { login: platelet.chores.Login { name: host, user: platelet.web.unescape(p[1]), pass } })
+}
+
+/// The reader's answer to "Save this password?": "yes", "no" or "never".
+fn App.keep_login(mut a: App, word: str) {
+    let l = std.mem.replace(mut a.vault.fresh, Option<platelet.chores.Login>.None) ?? return
+    if word == "never" { a.allow(l.name, "passwords", false) }
+    if word == "yes" { a.ask(.Keep { login: move l }) }
+}
+
+/// The size asked for, in percent, held to what the window can do.
+pub fn good_size(text: str) -> u64 {
+    let n = std.num.parse_u64(text.trim()) catch { _ => return 100 }
+    std.num.min<u64>(std.num.max<u64>(n, 80), 160)
+}
+
+/// Chooses who looks names up: "cloudflare", "google", "off", or a server's address.
+pub fn App.set_dns(mut a: App, text: str) {
+    let to = platelet.names.server_of(text) ?? { a.toast = "It looks like https://1.1.1.1/dns-query, with a number and not a name."; return }
+    a.dns = to.clone()
+    a.save()
+    if a.helper is .On { a.out.push("dns $to") }
+    if a.media is .On { a.media_out.push("dns $to") }
+    a.push_again()
+    a.toast = if to.is_empty() { "Names are looked up the system's way." } else { "Names are looked up over HTTPS now. If the server does not answer, pages do not load." }
+}
+
+/// The sites that a start leaves alone, with a space between them.
+pub fn App.kept_sites(a: App) -> str {
+    let out = ""
+    for x in a.allowed { if x.kind == "keep" && x.on { if !out.is_empty() { out.push(" ") }; out.push(x.host) } }
+    out
+}
+
+/// Marks the site in front to be kept when a start forgets the others, or takes that back.
+pub fn App.flip_keep(mut a: App) {
+    let host = platelet.url.host(a.tabs[a.active].url)
+    if host.is_empty() || platelet.url.own(a.tabs[a.active].url) is .Some(_) { return }
+    let was = false
+    for x in a.allowed { if x.host == host && x.kind == "keep" { was = x.on } }
+    if was { a.forget_site_rule(host, "keep") } else { a.set_site(host, "keep", true) }
+    a.toast = if was { "$host is forgotten at the next start." } else { "$host stays, sign-in and all." }
+}

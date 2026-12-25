@@ -1,0 +1,2027 @@
+/// The browser's state and every change to it. Nothing here draws or does I/O.
+namespace platelet.state
+
+pub const MAX_PICTURES: u64 = 40
+/// Tabs the full engine keeps running. Older ones are closed there and load again when picked.
+const MAX_LIVE: u64 = 6
+/// Height of the progress line above the page.
+const LINE: f32 = 3.0
+pub const PANEL: f32 = 360.0
+/// Steps of the setup.
+pub const STEPS: u64 = 6
+const WEEK: u64 = 7 * 24 * 3600
+
+pub enum Status {
+    Home
+    /// A page of the browser itself, by name: `platelet://name`.
+    Own { page: str }
+    Loading
+    Ready
+    /// The full engine shows this page.
+    Web
+    /// A site written in Blood, held by the tab.
+    Site
+    Failed { why: str }
+}
+
+@derive(Copy, Eq)
+pub enum Helper { Off, Starting, On, Missing }
+
+/// One tab. A tab in the background keeps only its address, history and scroll position.
+pub struct Tab {
+    pub id: u64
+    pub url: str = "platelet://home"
+    pub title: str = "New tab"
+    pub back: Vec<str> = []
+    pub forward: Vec<str> = []
+    pub scroll: i64 = 0
+    /// Shown by the full engine.
+    pub full: bool = false
+    /// The full engine holds this tab's page, ready to show.
+    pub live: bool = false
+    /// That page's own history can be walked.
+    pub can_back: bool = false
+    pub can_forward: bool = false
+    pub percent: u32 = 100
+    pub site: platelet.site.Site = platelet.site.Site {}
+    /// When the tab was last looked at, as a count of looks.
+    pub used: u64 = 0
+    /// Shown by the engine for calls and protected video, if `full`.
+    pub media: bool = false
+    /// When it was last in front, in seconds since 1970.
+    pub seen: u64 = 0
+    /// Nothing of this tab is kept.
+    pub alone: bool = false
+    pub pinned: bool = false
+    /// The group it is in; 0 is the one that is always there.
+    pub group: u64 = 0
+    pub muted: bool = false
+    pub loud: bool = false
+    /// A safe page with something unsafe in it.
+    pub mixed: bool = false
+}
+
+/// Built-in extensions, as the user left them.
+pub struct Extras {
+    pub block: bool = true
+    pub dark: bool = true
+    pub clean: bool = true
+    pub sponsor: bool = true
+    /// The calmer YouTube, and the Hacker News reader.
+    pub tube: bool = true
+    /// Parts of the calmer YouTube.
+    pub tube_shorts: bool = true
+    pub tube_promos: bool = true
+    pub tube_ends: bool = true
+    pub tube_autoplay: bool = false
+    pub news: bool = true
+    /// Rules in the ad filter, and when it was fetched in seconds since 1970.
+    pub rules: u64 = 0
+    pub fetched: u64 = 0
+    pub updating: bool = false
+    pub why: str = ""
+}
+
+/// One installed extension.
+/// `why` is what went wrong now, `doubt` what was known to be missing when it was installed.
+pub struct Addon { pub slug: str, pub name: str, pub on: bool = true, pub why: str = "", pub doubt: str = "" }
+
+/// Where Platelet's colours come from.
+pub struct Tint {
+    pub want: platelet.tint.Source = platelet.tint.Source.Wallpaper
+    pub found: platelet.tint.Found = platelet.tint.Found { rgb: 0, from: .Platelet, path: "" }
+    pub light: platelet.theme.Scheme = platelet.theme.light()
+    pub dark: platelet.theme.Scheme = platelet.theme.dark()
+    /// The desktop's settings folder, the home folder and the desktop's name. Empty in tests.
+    pub config: str = ""
+    pub home: str = ""
+    pub desktop: str = ""
+    /// When the desktop was last asked, in seconds.
+    pub asked: u64 = 0
+}
+
+/// A part of the calmer YouTube that has a switch of its own.
+@derive(Copy)
+pub enum TubePart { Shorts, Promos, Ends, Autoplay }
+
+/// An extension that wants more than it was installed with.
+pub struct Ask { pub slug: str, pub name: str, pub wants: Vec<str> }
+
+/// The fields of the look, search and setup pages.
+@derive(Copy)
+pub enum Slot { GroupName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop }
+
+/// Pixels on their way to the screen.
+pub struct Raster { pub w: u32, pub h: u32, pub rgba: Vec<u8> }
+
+pub struct Form {
+    pub colour: ui.TextField = ui.TextField {}
+    pub look_name: ui.TextField = ui.TextField {}
+    pub engine_name: ui.TextField = ui.TextField {}
+    pub engine_url: ui.TextField = ui.TextField {}
+    pub engine_key: ui.TextField = ui.TextField {}
+    pub tile_name: ui.TextField = ui.TextField {}
+    pub tile_url: ui.TextField = ui.TextField {}
+    pub group: ui.TextField = ui.TextField {}
+    pub proxy: ui.TextField = ui.TextField {}
+    pub push: ui.TextField = ui.TextField {}
+    pub shared: ui.TextField = ui.TextField {}
+    pub list: ui.TextField = ui.TextField {}
+    pub profile: ui.TextField = ui.TextField {}
+    pub backdrop: ui.TextField = ui.TextField {}
+    /// What was wrong with the last thing typed on each page.
+    pub look_why: str = ""
+    pub engine_why: str = ""
+    pub tile_why: str = ""
+    pub net_why: str = ""
+}
+
+/// A look the reader kept, as one line.
+pub struct Kept { pub name: str, pub line: str }
+
+pub struct Addons {
+    pub list: Vec<Addon> = []
+    pub field: ui.TextField = ui.TextField {}
+    /// Found in the catalogue, waiting for a yes to what it wants.
+    pub offer: Option<platelet.chores.Addon> = Option.None
+    /// Questions from installed extensions, oldest first.
+    pub asks: Vec<Ask> = []
+    pub busy: bool = false
+    pub why: str = ""
+    /// Folder with the packages. Empty in tests.
+    pub folder: str = ""
+}
+
+pub struct Vault {
+    pub state: platelet.chores.Vault = platelet.chores.Vault.SignedOut
+    pub server: ui.TextField = ui.TextField {}
+    pub email: ui.TextField = ui.TextField {}
+    pub code: ui.TextField = ui.TextField {}
+    /// Kept only while a sign-in waits for its code.
+    pub password: str = ""
+    pub busy: bool = false
+    pub why: str = ""
+    /// What has been typed of the master password. Cleared when it is used.
+    pub typed: str = ""
+    pub host: str = ""
+    pub found: Vec<platelet.chores.Login> = []
+    /// A sign-in that could be saved, and whether one with another password is there.
+    pub fresh: Option<platelet.chores.Login> = Option<platelet.chores.Login>.None
+    pub changed: bool = false
+}
+
+@derive(Copy)
+pub struct Shown { pub id: ui.ImageId, pub size: platelet.layout.PictureSize }
+
+pub struct App {
+    pub tabs: Vec<Tab> = [Tab { id: 1 }]
+    pub active: u64 = 0
+    pub next_id: u64 = 2
+    /// The active tab's page; the only one in memory.
+    pub page: platelet.doc.Page = platelet.doc.Page {}
+    pub status: Status = Status.Home
+    pub seq: u64 = 0
+    pub pending: u64 = 0
+    pub omni: ui.TextField = ui.TextField {}
+    /// Whether the address bar is being typed in. Until then it is a plain line that a click opens.
+    pub editing: bool = false
+    pub dark: bool = true
+    pub layout: platelet.layout.Layout = platelet.layout.Layout {}
+    pub list: ui.VList = ui.VList.from(1, 0, [], [], 1.0, 0.0)
+    pub sizes: Vec<platelet.layout.PictureSize> = []
+    pub images: Vec<ui.ImageId> = []
+    /// Set when the page must be laid out again.
+    pub stale: bool = false
+    pub restore: i64 = 0
+    pub w: f32 = 1100.0
+    pub h: f32 = 760.0
+    pub scale: f32 = 1.0
+    /// Work for the network tasks, and textures to free; the main loop drains both.
+    pub jobs: Vec<platelet.net.Job> = []
+    pub dead: Vec<ui.ImageId> = []
+
+    pub helper: Helper = Helper.Off
+    /// Lines for the full engine, sent once it is connected.
+    pub out: Vec<str> = []
+    /// Whether the engine's picture on screen belongs to the active tab.
+    pub framed: bool = false
+    pub zoom: f32 = 1.0
+    pub looks: u64 = 0
+    pub menu: Option<platelet.web.Menu> = Option.None
+    /// The list of tabs the engine was last given.
+    pub tabs_told: str = ""
+    pub hover: u32 = 0
+    /// The tab whose video is in the small window; 0 for none.
+    pub pip: u64 = 0
+    pub link: str = ""
+    pub copy: Option<str> = Option.None
+    pub paste: bool = false
+    pub sites: Vec<platelet.engine.Site> = []
+    pub panel: bool = false
+    pub extras: Extras = Extras {}
+    pub vault: Vault = Vault {}
+    pub passkey: PasskeyAsk = PasskeyAsk {}
+    pub movein: Moving = Moving {}
+    pub sync: Together = Together {}
+    pub passkeys_quiet: Vec<PasskeyQuiet> = []
+    pub addons: Addons = Addons {}
+    pub steer: Steer = Steer {}
+    pub tint: Tint = Tint {}
+    pub style: platelet.look.Look = platelet.look.Look {}
+    pub kept: Vec<Kept> = []
+    pub search: platelet.search.Search = platelet.search.Search {}
+    pub tiles: Vec<platelet.look.Tile> = usual_tiles()
+    pub form: Form = Form {}
+    /// Setup has not been finished yet, and the step it is at.
+    pub first: bool = false
+    pub step: u64 = 0
+    /// The clipboard is to be read as a look.
+    pub paste_look: bool = false
+    pub chores: Vec<platelet.chores.Chore> = []
+    pub asks: Vec<platelet.chores.Ask> = []
+    pub chores_due: u64 = 0
+    /// Folder for the converted ad filter, and the settings file. Empty in tests.
+    pub cache: str = ""
+    pub config: str = ""
+    pub now: u64 = 0
+    pub toast: str = ""
+    /// The load under way is a new step in history, taken from a page in the full engine.
+    pub fresh_step: bool = false
+    pub was_full: bool = false
+    /// A converted ad filter waits for the engine to start.
+    pub new_filter: bool = false
+    /// The file descriptor whose input wakes the window, or -1.
+    pub wake_fd: i32 = -1
+    /// Something can be read from it.
+    pub ready: bool = false
+    /// Run by a test script instead of a person.
+    pub scripted: bool = false
+    /// Folder with the scripts the engine puts into pages.
+    pub scripts: str = ""
+
+    /// The engine for calls and protected video. `.Missing` until it has been fetched.
+    pub media: Helper = Helper.Missing
+    pub media_out: Vec<str> = []
+    pub media_wake: i32 = -1
+    pub media_ready: bool = false
+    /// Sites to open with WebGPU, and whether the engine for calls was started for them.
+    pub graphics: Vec<str> = []
+    pub graphics_on: bool = false
+    /// Sites already asked about it, and the tab that waits for the engine to start anew.
+    pub gpu_asked: Vec<str> = []
+    pub push: Push = Push {}
+    pub again: u64 = 0
+    pub offer: MediaOffer = MediaOffer.None
+    /// Folder it is fetched to. Empty in tests.
+    pub media_folder: str = ""
+    pub questions: Vec<Question> = []
+    /// What a question's answer looks like so far. `secret` is never drawn.
+    pub reply: ui.TextField = ui.TextField {}
+    pub secret: str = ""
+    pub allowed: Vec<Allowed> = []
+    /// A link that waits for a yes before another program gets it.
+    pub outside: str = ""
+    /// The page fills the screen, and whether the window does.
+    pub page_full: bool = false
+    pub window_full: bool = false
+    /// What the window was last told.
+    pub window_is: bool = false
+    pub find: Finder = Finder {}
+    pub fetches: Vec<Fetch> = []
+    pub past: Past = Past {}
+    pub tab_menu: Option<TabMenu> = Option.None
+    pub spot: Option<Spot> = Option.None
+    pub faces: Vec<Face> = []
+    /// Site pictures to hand to the window: the site, and the pixels as base64.
+    pub new_faces: Vec<(str, str)> = []
+    pub hints: Vec<platelet.keep.Hint> = []
+    /// The hint chosen with the arrow keys, counted from one.
+    pub hint_at: u64 = 0
+    /// Search field of the bookmarks and history pages.
+    pub sift: ui.TextField = ui.TextField {}
+    pub guard: Guard = Guard {}
+    pub groups: Vec<platelet.keep.Group> = []
+    /// The group in front.
+    pub group: u64 = 0
+    /// The list of groups is open, to move tab `mover` if that is not 0.
+    pub sorting: bool = false
+    pub mover: u64 = 0
+    /// A small window for one link from another program.
+    pub little: bool = false
+    /// The site this window is an app for, or "". Its bar shows only while another site is on.
+    pub app: str = ""
+    /// Where programs keep their menu entries and icons.
+    pub data_home: str = ""
+    /// Window manager mode: the page and at most one line, with everything else a key away.
+    pub wm: bool = false
+    pub status_line: bool = true
+    /// Mouse gestures, and the one being drawn.
+    pub gestures: bool = false
+    pub trail: Trail = Trail {}
+    /// Back and forward by touchpad, and scrolling by a middle click.
+    pub swipe_on: bool = true
+    pub swipe: Swipe = Swipe {}
+    pub autoscroll: bool = false
+    pub auto: Auto = Auto {}
+    /// Letters are commands where nothing is being written.
+    pub letters: bool = false
+    pub insert: bool = false
+    pub chord: str = ""
+    pub binds: Vec<Bind> = []
+    pub keys_path: str = ""
+    pub deck: Deck = Deck {}
+    /// Text picked with the mouse in the light engine: where it began and where the pointer is.
+    pub picked: Span = Span {}
+    pub pick: Option<Pick> = .None
+    pub picking: bool = false
+    pub pick_ns: u64 = 0
+    /// Commands from outside, done at the next tick.
+    pub todo: Vec<str> = []
+    /// What happens with the link whose letters are typed: "go", "behind" or "copy".
+    pub hinting: str = ""
+    pub hint_wait: str = ""
+    pub zapping: bool = false
+    pub zapped: bool = false
+    /// The tabs shown side by side.
+    pub left_id: u64 = 0
+    pub right_id: u64 = 0
+    /// The page in front is shown as its bare text.
+    pub reading: bool = false
+    pub zooms: Vec<(str, f32)> = []
+    /// Sites that may show ads.
+    pub free: Vec<str> = []
+    pub suggest_on: bool = false
+    /// Addresses are finished while they are typed.
+    pub finish_on: bool = true
+    /// Misspelled words in text fields are marked, by the dictionaries of the system.
+    pub spell_on: bool = true
+    /// Every start forgets all sites but those marked to be kept. Each engine is told once in a run.
+    pub sweep_on: bool = false
+    pub swept: bool = false
+    pub swept_media: bool = false
+    /// Sites are told that the reader's data is not for sale.
+    pub signal_on: bool = true
+    /// Everything goes through this one, such as `socks5://127.0.0.1:9050`. "" for none.
+    pub proxy: str = ""
+    /// The server that looks names up over HTTPS, or "" for the system's own way.
+    pub dns: str = ""
+    pub dns_told: str = ""
+    /// Addresses of filter lists the reader added.
+    pub lists: Vec<str> = []
+    /// This profile's name, "" for the usual one, and those there are.
+    pub profile: str = ""
+    pub profiles: Vec<str> = []
+    /// What is behind the start page: "", "wallpaper", or a picture's path.
+    pub backdrop: str = ""
+    /// How large Platelet itself is drawn, in percent, and what the window was last told.
+    pub size: u64 = 100
+    pub size_told: u64 = 100
+    /// The picture that was asked for last, and the one on hand.
+    pub backdrop_path: str = ""
+    pub backdrop_id: ui.ImageId = ui.ImageId.none()
+    pub backdrop_w: f32 = 0.0
+    pub backdrop_h: f32 = 0.0
+    pub new_backdrop: Option<Raster> = Option<Raster>.None
+    /// The page is to have the keyboard once it is there.
+    pub to_page: bool = false
+    /// The language pages are translated into.
+    pub tongue: str = "en"
+    /// A folder the reader's computers share, and what this one is called there.
+    pub shared: str = ""
+    pub computer: str = ""
+    pub own_id: str = ""
+    pub shared_at: u64 = 0
+    /// Tabs open on the others.
+    pub far: Vec<platelet.keep.Far> = []
+    pub guessing: bool = false
+    pub guesses: Vec<str> = []
+    /// AI tools may press and fill in things, not only read.
+    pub act: bool = false
+    /// A tab that waits for its sign-ins before the engine for calls loads it, and since when.
+    pub moving: u64 = 0
+    pub moving_at: u64 = 0
+    /// Such links get one.
+    pub little_links: bool = true
+    /// The little window becomes a whole browser, as none was running.
+    pub grow: bool = false
+    /// Something changed that extensions may want to know about tabs.
+    pub tabs_moved: bool = true
+    /// Where other starts of Platelet hand over their links.
+    pub door: i32 = -1
+    pub knock: bool = false
+    /// AI tools may ask for tabs through that door.
+    pub agents: bool = false
+    /// Those waiting for the text of a page, and answers ready to go.
+    pub readers: Vec<Reader> = []
+    pub told: Vec<Told> = []
+    /// How to start this program.
+    pub self_path: str = ""
+    /// Pages nobody has looked at for a while leave memory.
+    pub sleep: bool = true
+    /// The side panel.
+    pub aside: Aside = Aside {}
+}
+
+pub enum Msg {
+    Aside { what: AsideDo }
+    /// A command by its name, as in `COMMANDS`.
+    Do { text: str }
+    Press { key: str }
+    DeckMove { down: bool }
+    DeckGo
+    DeckAway
+    /// An answer to the question in front.
+    Answer { yes: bool }
+    /// The answer, kept for this site.
+    AnswerAlways { yes: bool }
+    Hush
+    SecretKey { text: str }
+    SecretErase
+    /// Moves the page in front to the engine for calls.
+    ToMedia
+    ToGraphics
+    GetMedia
+    SkipMedia
+    Outside { yes: bool }
+    LeaveFull
+    FullWindow
+    TabMenu { ix: u64, x: f32, y: f32 }
+    /// The right button went down in a page, the mouse moves with it, and it is let go.
+    TrailFrom { x: f32, y: f32, web: str }
+    TrailTo { x: f32, y: f32 }
+    TrailEnd
+    TrailDrop
+    /// Fingers on a touchpad; `web` is the wheel line for an engine, "" on our own pages.
+    Swiped { dx: f32, dy: f32, precise: bool, web: str }
+    /// A middle click on an empty spot, the mouse after it, and what ends it.
+    AutoFrom { x: f32, y: f32, web: str }
+    AutoTo { x: f32, y: f32 }
+    AutoUp
+    AutoStop
+    AutoTick
+    MenusAway
+    Pin { ix: u64 }
+    Mute { ix: u64 }
+    Twin { ix: u64 }
+    CloseOthers { ix: u64 }
+    MoveTab { ix: u64, by: i64 }
+    NewPrivate
+    Undo
+    PickNumber { n: u64 }
+    PreviousTab
+    FindOpen
+    FindNext
+    FindPrevious
+    FindClose
+    Mark
+    DropMark { url: str }
+    DropVisit { url: str }
+    /// Opens the page for moving in from another browser.
+    Import
+    Move { act: MoveAct }
+    Sync { act: SyncAct }
+    ClearHistory
+    ClearData
+    ForgetData
+    StopFetch { seq: u64 }
+    OpenFile { path: str }
+    ClearFetches
+    Print
+    Inspect
+    KeepPart { part: KeepPart }
+    HttpsOnly
+    /// Shows the groups, to move tab `mover` if that is not 0.
+    Groups { mover: u64 }
+    GroupsAway
+    ToGroup { id: u64 }
+    NewGroup
+    NameGroup
+    DropGroup { id: u64 }
+    PickId { id: u64 }
+    KeepLittle
+    LittleLinks
+    Agents
+    Knock
+    Sleep
+    DropAllowed { ix: u64 }
+    OpenBehind { url: str }
+    FollowBehind { link: u32, front: bool }
+    SpotAt { link: str, x: f32, y: f32 }
+    SpotLink { link: u32, x: f32, y: f32 }
+    CopyText { text: str }
+    /// The pointer over line `line`, `x` from the left of the column and `y` from the line's top.
+    Picks { line: u64, x: f32, y: f32, start: bool, ns: u64 }
+    PickEnd
+    CopyPicked
+    HintMove { down: bool }
+    Default
+    Edit { change: ui.FieldChange }
+    Go
+    Open { url: str }
+    Follow { link: u32 }
+    /// Open an address as the page on screen writes it.
+    OpenHere { to: str }
+    Back
+    Forward
+    Reload
+    Stop
+    Home
+    FocusBar
+    NewTab
+    CloseTab { ix: u64 }
+    CloseActive
+    Pick { ix: u64 }
+    NextTab
+    Scroll { dy: f32 }
+    Top
+    Bottom
+    Theme
+    Resized { info: ui.WindowInfo }
+    Tick
+    /// Input for the page in the full engine: a line without its tab number.
+    Web { verb: str, rest: str }
+    PageFocus { on: bool }
+    Paste
+    Choose { ix: i32 }
+    Zoom { by: f32 }
+    SwitchEngine
+    Panel
+    Block
+    DarkPages
+    Clean
+    Sponsor
+    Tube
+    TubePart { part: TubePart }
+    News
+    UpdateLists
+    VaultKey { text: str }
+    VaultErase
+    VaultUnlock
+    VaultLock
+    PasskeyYes
+    PasskeyNo
+    PasskeyUnlock
+    PasskeyPick { ix: u64 }
+    PasskeyKey { text: str }
+    PasskeyErase
+    /// Goes another way than the vault, or with an empty one back to it.
+    PasskeyWay { way: str }
+    PasskeyRule
+    ForgetSite { host: str }
+    TintFrom { want: platelet.tint.Source }
+    Strip { to: platelet.look.Strip }
+    Shape { to: platelet.look.Shape }
+    LookPart { part: platelet.look.Part }
+    /// "" goes back to the desktop's colours.
+    UseTheme { key: str }
+    Seed { rgb: u32 }
+    SeedTyped
+    UseSkin { ix: u64 }
+    KeepLook
+    UseKept { ix: u64 }
+    DropKept { ix: u64 }
+    CopyLook
+    PasteLook
+    UseEngine { key: str }
+    AddEngine
+    DropEngine { key: str }
+    AddTile
+    DropTile { ix: u64 }
+    /// Goes to a step of the setup; past the last one, it is done.
+    Step { to: u64 }
+    Type { slot: Slot, change: ui.FieldChange }
+    AddonField { change: ui.FieldChange }
+    /// Look up `slug`, or what is typed when it is empty.
+    AddonFind { slug: str }
+    AddonAllow
+    AddonAnswer { yes: bool }
+    AddonCancel
+    AddonSwitch { ix: u64 }
+    AddonDrop { ix: u64 }
+    AddonOpen { ix: u64 }
+    /// A button of a Blood site.
+    PressButton { id: str }
+    SiteField { ix: u64, change: ui.FieldChange }
+    SiteLink { to: str }
+    VaultServer { change: ui.FieldChange }
+    VaultEmail { change: ui.FieldChange }
+    VaultCode { change: ui.FieldChange }
+    Fill { ix: u64 }
+    Idle
+    ToastGone
+    Wire
+    MediaWire
+    PushWire
+    FullTick
+}
+
+fn usual_tiles() -> Vec<platelet.look.Tile> {
+    [
+        platelet.look.Tile { name: "Blood", url: "https://blood-lang.org/" }
+        platelet.look.Tile { name: "Hacker News", url: "https://news.ycombinator.com/" }
+        platelet.look.Tile { name: "Wikipedia", url: "https://en.wikipedia.org/wiki/Main_Page" }
+        platelet.look.Tile { name: "Extensions", url: "platelet://extensions" }
+    ]
+}
+
+/// The page of the full engine.
+pub fn page_id() -> ui.Id { ui.key("all").child("root").child("middle").child("body").child("web").child("page") }
+pub fn omni_id() -> ui.Id { ui.key("all").child("root").child("bar").child("pill").child("line").child("omni") }
+
+fn App.show_address(mut a: App) {
+    let url = a.tabs[a.active].url.clone()
+    a.omni.set(if url == platelet.url.HOME { "" } else { url })
+}
+
+/// Frees everything the visible page holds.
+fn App.drop_page(mut a: App) {
+    a.reading = false
+    a.guard.card = false
+    a.guard.stopped = .None
+    a.hinting = ""
+    a.zapping = false
+    for id in a.images { if !id.is_none() { a.dead.push(id) } }
+    a.images = []
+    a.sizes = []
+    a.page = platelet.doc.Page {}
+    a.layout = platelet.layout.Layout {}
+    a.list = ui.VList.from(1, 0, [], [], 1.0, 0.0)
+    a.jobs = []
+    a.pending = 0
+    a.seq += 1
+    a.menu = .None
+    a.framed = false
+    a.hover = 0
+    a.link = ""
+    a.spot = .None
+    a.tab_menu = .None
+    a.hints = []
+    a.hint_at = 0
+    if a.find.open { a.find = Finder {} }
+    a.page_full = false
+}
+
+/// A switch as the engine and the settings file write it.
+fn bit(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// Tells the engine which tabs there are, for extensions that ask. Goes ahead of what else is
+/// waiting, so that a tab is known before it loads.
+pub fn App.tell_tabs(mut a: App) {
+    if !(a.helper is .On) || !a.tabs_moved { return }
+    a.tabs_moved = false
+    // Extensions are not told about private tabs.
+    let line = "tabs ${if a.tabs[a.active].alone { 0 } else { a.tabs[a.active].id }}"
+    for t in a.tabs { if t.alone { continue }; line.push("\t${t.id}\t${flat(t.url)}\t${flat(t.title)}") }
+    if line == a.tabs_told { return }
+    a.tabs_told = line.clone()
+    a.out.insert(0, line) catch { _ => {} }
+}
+
+/// Puts rights over many sites ahead, where a long list cannot hide them.
+fn widest_first(wants: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in wants { if w == "<all_urls>" || w.contains("://*/") { out.push(w.clone()) } }
+    for w in wants { if !(w == "<all_urls>" || w.contains("://*/")) { out.push(w.clone()) } }
+    out
+}
+
+fn flat(s: str) -> str { s.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+
+fn App.tab_at(a: App, id: u64) -> Option<u64> {
+    for i in 0..a.tabs.len() { if a.tabs[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn App.tell(mut a: App, line: str) {
+    if a.for_media(line) { a.tell_media(line); return }
+    if a.helper is .Missing { return }
+    if a.helper is .Off { a.helper = .Starting; a.greet() }
+    a.out.push(line.clone())
+}
+
+/// Brings a new engine process up to date.
+fn App.greet(mut a: App) {
+    a.out = []
+    a.tabs_moved = true
+    a.tabs_told = ""
+    a.addons.asks = []
+    // Before anything else, so that not even the first connection goes around them.
+    a.out.push("proxy ${a.proxy}")
+    a.steer.on = false
+    if !a.steer.id.is_empty() { a.out.push("steer ${a.steer.id}") }
+    a.out.push("dns ${a.dns}")
+    if a.sweep_on && !a.swept { a.out.push("sweep ${a.kept_sites()}") }
+    a.swept = true
+    a.out.push(if a.spell_on { "spell on" } else { "spell off" })
+    a.out.push("signal ${bit(a.signal_on)}")
+    for l in a.guard_greeting(false) { a.out.push(l.clone()) }
+    a.out.push("vault-open ${bit(a.vault.state is .Open)}")
+    a.passkeys_gone(false)
+    a.out.push("passkeys ${if a.vault.email.value.is_empty() { "1" } else { "2" }}")
+    a.out.push("block ${bit(a.extras.block)}")
+    if !a.scripts.is_empty() { a.out.push("tools ${a.scripts}/tools.js") }
+    if !a.past.folder.is_empty() { a.out.push("styles ${a.past.folder}/sites") }
+    a.out.push("vim ${bit(a.letters && !a.insert)}")
+    a.out.push(a.free_line())
+    a.out.push("dark ${bit(a.extras.dark)}")
+    a.out.push("sponsor ${bit(a.extras.sponsor)}")
+    a.out.push(a.tube_line())
+    a.push_size()
+    a.push_light_sites()
+    for x in a.allowed { a.out.push(x.line()) }
+    if !a.scripts.is_empty() {
+        a.out.push("ext-shim ${a.scripts}/ext.js")
+        for x in a.addons.list { if x.on { a.out.push("ext-add ${x.slug} ${a.addons.folder}/${x.slug}.xpi") } }
+    }
+}
+
+/// Turns an extension on or off.
+fn App.update_switch(mut a: App, ix: u64) {
+    let on = !a.addons.list[ix].on
+    a.addons.list[ix].on = on
+    a.addons.list[ix].why = ""
+    let slug = a.addons.list[ix].slug.clone()
+    if a.helper is .On || a.helper is .Starting { a.out.push(if on { "ext-add $slug ${a.addons.folder}/$slug.xpi" } else { "ext-off $slug" }) }
+    if !on { a.steer_lost(slug) }
+    a.save()
+}
+
+pub fn App.push_size(mut a: App) {
+    let k = std.num.max<f32>(a.scale, 1.0)
+    let size = "size ${(a.page_w() * k).to_u32()} ${(a.page_h() * k).to_u32()}"
+    let zoom = "zoom ${k * a.zoom}"
+    if a.helper is .On || a.helper is .Starting { a.out.push(size.clone()); a.out.push(zoom.clone()) }
+    if a.media is .On || a.media is .Starting { a.media_out.push(size); a.media_out.push(zoom) }
+}
+
+fn App.push_light_sites(mut a: App) {
+    let names = ""
+    for s in a.sites { if s.engine == .Light { names.push(s.host); names.push(" ") } }
+    a.out.push("light-sites $names")
+    a.out.push(if a.media is .Missing { "media-sites " } else { "media-sites ${platelet.engine.call_sites()}" })
+}
+
+/// The page area, in points.
+pub fn App.page_w(a: App) -> f32 { if a.bare() { return a.w }; std.num.max<f32>(a.w - a.side_w() - a.aside_taken() - if a.panel { PANEL } else { 0.0 }, 200.0) }
+pub fn App.page_h(a: App) -> f32 { if a.bare() { return a.h }; std.num.max<f32>(a.h - a.top_h() - a.bar_h() - if a.wm { a.foot_h() } else { LINE }, 50.0) }
+
+fn App.tab_of(a: App, id: u64) -> Option<u64> {
+    for i in 0..a.tabs.len() { if a.tabs[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Notes which engine a site needs. `mine` is a choice the user made.
+fn App.learn(mut a: App, host: str, engine: platelet.engine.Engine, mine: bool) {
+    let i: u64 = 0
+    let known = false
+    while i < a.sites.len() {
+        if a.sites[i].host == host {
+            known = known || a.sites[i].mine
+            if a.sites[i].mine && !mine { return }
+            if a.sites[i].engine == engine && a.sites[i].mine == mine { return }
+            let _ = a.sites.remove(i) ?? return
+        } else { i += 1 }
+    }
+    a.sites.push(platelet.engine.Site { host: host.clone(), engine, mine })
+    if mine { a.off_record("engine $host", known); a.save() }
+    if a.helper is .On { a.push_light_sites() }
+}
+
+fn App.live_count(a: App) -> u64 {
+    let n: u64 = 0
+    for t in a.tabs { if t.live && !t.media { n += 1 } }
+    n
+}
+
+/// Shows the active tab in the full engine, loading its page there unless it is waiting already.
+fn App.go_full(mut a: App) {
+    let t = a.active
+    a.status = .Web
+    a.tabs[t].full = true
+    a.looks += 1
+    a.tabs[t].used = a.looks
+    let id = a.tabs[t].id
+    if !a.tabs[t].live {
+        if !a.tabs[t].media && a.live_count() >= MAX_LIVE {
+            let old: u64 = a.tabs.len()
+            for i in 0..a.tabs.len() { if a.tabs[i].live && !a.tabs[i].media && !a.tabs[i].loud && (old == a.tabs.len() || a.tabs[i].used < a.tabs[old].used) { old = i } }
+            if old < a.tabs.len() { a.tell("close ${a.tabs[old].id}"); a.tabs[old].live = false }
+        }
+        a.tabs[t].live = true
+        a.tabs[t].percent = 5
+        // The sign-ins of the site come along to the engine for calls, and the page after them.
+        if a.tabs[t].media && !a.tabs[t].alone && a.helper is .On { a.moving = id; a.moving_at = a.now; a.out.push("move-cookies ${a.tabs[t].url}") }
+        else { a.tell("${a.load_verb(t)} $id ${a.tabs[t].url}") }
+        if a.tabs[t].muted { a.tell("mute $id 1") }
+    }
+    // Only one of the two draws at a time.
+    if a.tabs[t].media { if a.helper is .On { a.out.push("show 0") } } else if a.media is .On { a.media_out.push("show 0") }
+    let line = a.show_line()
+    a.tell(line)
+    a.use_zoom()
+}
+
+fn App.load_in_full(mut a: App) {
+    let t = a.active
+    if a.tabs[t].live { a.tell("${a.load_verb(t)} ${a.tabs[t].id} ${a.tabs[t].url}"); a.tabs[t].percent = 5 }
+    a.go_full()
+}
+
+/// Whether the browser itself may still pick an engine for the active tab.
+fn App.undecided(a: App) -> bool {
+    let host = platelet.url.host(a.tabs[a.active].url)
+    for s in a.sites { if s.mine && s.host == host { return false } }
+    !(a.helper is .Missing)
+}
+
+fn App.use_tint(mut a: App, move found: platelet.tint.Found) {
+    a.tint.found = move found
+    a.paint()
+}
+
+/// Mixes the colours anew, from the chosen theme or from what the desktop named.
+fn App.paint(mut a: App) {
+    let rgb = a.tint.found.rgb
+    if a.style.theme == "own" {
+        a.tint.light = platelet.theme.light_of(a.style.seed)
+        a.tint.dark = platelet.theme.dark_of(a.style.seed)
+    } else if platelet.look.theme_named(a.style.theme) is .Some(t) {
+        a.tint.light = platelet.theme.themed(t.seed, t.light, false)
+        a.tint.dark = platelet.theme.themed(t.seed, t.dark, true)
+    } else if a.tint.found.from == .Platelet {
+        a.tint.light = platelet.theme.light()
+        a.tint.dark = platelet.theme.dark()
+    } else {
+        a.tint.light = platelet.theme.light_of(rgb)
+        a.tint.dark = platelet.theme.dark_of(rgb)
+    }
+    a.tint.light.round = a.style.round()
+    a.tint.dark.round = a.style.round()
+}
+
+/// After any change to the look: new colours, a page of the new size, and the change saved.
+fn App.restyle(mut a: App) {
+    a.paint()
+    a.stale = true
+    a.push_size()
+    a.save()
+}
+
+/// Takes a look from text someone shared. False when there is none in it.
+pub fn App.take_look(mut a: App, text: str) -> bool {
+    if text.len() > 2000 { return false }
+    let fresh = platelet.look.Look {}
+    if fresh.read(text.replace("\n", " ")) < 3 { return false }
+    a.style = move fresh
+    a.restyle()
+    true
+}
+
+fn App.slot(mut a: App, slot: Slot, change: ui.FieldChange) {
+    if slot is .Deck {
+        let before = kept_in(a.deck.field)
+        let _ = a.deck.field.apply_change(change)
+        a.guesses = []
+        a.fill_deck()
+        if a.deck.kind != .Open { return }
+        let typed = a.deck.field.value.clone()
+        a.guess(typed)
+        let f = std.mem.replace(mut a.deck.field, ui.TextField {})
+        a.complete(mut f, before)
+        a.deck.field = move f
+        return
+    }
+    if slot is .Find { let _ = a.find.field.apply_change(change); a.seek(); return }
+    let _ = match slot {
+        .GroupName => a.form.group.apply_change(change)
+        .Reply => a.reply.apply_change(change)
+        .Find => a.find.field.apply_change(change)
+        .Deck => a.deck.field.apply_change(change)
+        .Sift => a.sift.apply_change(change)
+        .Colour => a.form.colour.apply_change(change)
+        .LookName => a.form.look_name.apply_change(change)
+        .EngineName => a.form.engine_name.apply_change(change)
+        .EngineUrl => a.form.engine_url.apply_change(change)
+        .EngineKey => a.form.engine_key.apply_change(change)
+        .TileName => a.form.tile_name.apply_change(change)
+        .TileUrl => a.form.tile_url.apply_change(change)
+        .Proxy => a.form.proxy.apply_change(change)
+        .PushAt => a.form.push.apply_change(change)
+        .Shared => a.form.shared.apply_change(change)
+        .Backdrop => a.form.backdrop.apply_change(change)
+        .List => a.form.list.apply_change(change)
+        .Profile => a.form.profile.apply_change(change)
+    }
+}
+
+/// Asks the desktop for its colour again. The answer comes as `Done.Tint`.
+pub fn App.ask_tint(mut a: App) {
+    if a.tint.home.is_empty() { return }
+    a.tint.asked = a.now
+    a.chore(.Tint { want: a.tint.want, config: a.tint.config.clone(), home: a.tint.home.clone(), desktop: a.tint.desktop.clone(), dark: a.dark, known: a.tint.found.clone() })
+}
+
+/// Tells the engine about a switch that changes YouTube, and reloads it if it is on screen.
+fn App.tube_line(a: App) -> str {
+    let x = a.extras
+    let line = "tube ${bit(x.tube)} "
+    if x.tube_shorts { line.push("shorts ") }
+    if x.tube_promos { line.push("promos ") }
+    if x.tube_ends { line.push("ends ") }
+    if x.tube_autoplay { line.push("autoplay ") }
+    line
+}
+
+/// Tells the engine about a switch for YouTube, and shows an open YouTube page anew.
+fn App.youtube_switch(mut a: App, line: str) {
+    if !(a.helper is .On) { return }
+    a.out.push(line.clone())
+    if a.status is .Web && platelet.url.host(a.tabs[a.active].url).ends_with("youtube.com") { a.out.push("reload ${a.tabs[a.active].id}") }
+}
+
+/// The settings file: one setting per line.
+fn App.settings_text(a: App) -> str {
+    let text = "theme ${bit(a.dark)}\nblock ${bit(a.extras.block)}\ndark ${bit(a.extras.dark)}\nclean ${bit(a.extras.clean)}\nsponsor ${bit(a.extras.sponsor)}\ntube ${bit(a.extras.tube)}\nnews ${bit(a.extras.news)}\nrules ${a.extras.rules} ${a.extras.fetched}\n"
+    text.push("tint ${match a.tint.want { .Wallpaper => "wallpaper", .Accent => "accent", .Platelet => "platelet" }}\n")
+    // Kept so that the window opens in the right colours at once.
+    text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Platelet => 0 }} ${a.tint.found.path}\n")
+    text.push("vault-server ${a.vault.server.value}\nvault-email ${a.vault.email.value}\n")
+    text.push("tube-shorts ${bit(a.extras.tube_shorts)}\ntube-promos ${bit(a.extras.tube_promos)}\ntube-ends ${bit(a.extras.tube_ends)}\ntube-autoplay ${bit(a.extras.tube_autoplay)}\n")
+    text.push("setup ${bit(!a.first)}\nkeep-tabs ${bit(a.past.tabs)}\nkeep-history ${bit(a.past.history)}\nfollow ${bit(a.past.follow)} ${a.past.since}\nhttps-first ${bit(a.guard.first)}\nguard ${a.guard.level}\nbad-sites ${bit(a.guard.bad)} ${a.guard.bad_at}\nsleep ${bit(a.sleep)}\nlittle ${bit(a.little_links)}\nagents ${bit(a.agents)}\nlook ${a.style.write()}\nsearch ${a.search.main}\ntiles ${a.tiles.len()}\n")
+    text.push("spell ${bit(a.spell_on)}\nsweep ${bit(a.sweep_on)}\n")
+    text.push("wm ${bit(a.wm)}\nletters ${bit(a.letters)}\nstatus-line ${bit(a.status_line)}\ngestures ${bit(a.gestures)}\nswipe ${bit(a.swipe_on)}\nautoscroll ${bit(a.autoscroll)}\nsuggest ${bit(a.suggest_on)}\nfinish ${bit(a.finish_on)}\nact ${bit(a.act)}\n")
+    text.push("signal ${bit(a.signal_on)}\n")
+    text.push("size ${a.size}\n")
+    if !a.aside.url.is_empty() { text.push("side-page ${a.aside.url}\n") }
+    text.push("side-width ${a.aside.width.to_u32()}\n")
+    text.push("side-left ${if a.aside.left { "1" } else { "0" }}\n")
+    text.push("side-notes ${if a.aside.notes { "1" } else { "0" }}\n")
+    if !a.backdrop.is_empty() { text.push("backdrop ${a.backdrop}\n") }
+    if !a.dns.is_empty() { text.push("dns ${a.dns}\n") }
+    if !a.push.service.is_empty() { text.push("push ${a.push.service}\n") }
+    if !a.proxy.is_empty() { text.push("proxy ${a.proxy}\n") }
+    if !a.steer.id.is_empty() { text.push("steer ${a.steer.id}\n") }
+    if !a.shared.is_empty() { text.push("sync ${a.shared}\n") }
+    text.push("sync-kinds ${a.sync.kinds}\n")
+    if !a.sync.user.value.is_empty() { text.push("sync-user ${a.sync.user.value}\n") }
+    for l in a.lists { text.push("list $l\n") }
+    for z in a.zooms { text.push("zoom ${z.0} ${(z.1 * 100.0 + 0.5).to_u32()}\n") }
+    for h in a.free { if !a.unsaved("ads $h") { text.push("ads $h\n") } }
+    for g in a.graphics { text.push("webgpu $g\n") }
+    for x in a.allowed { if !a.unsaved("allow ${x.host} ${x.kind}") { text.push("allow ${x.host} ${x.kind} ${bit(x.on)} ${x.day}\n") } }
+    for k in a.kept { text.push("kept ${k.line}\t${k.name}\n") }
+    for e in a.search.own { text.push("engine ${e.key}\t${e.url}\t${flat(e.name)}\n") }
+    for t in a.tiles { text.push("tile ${t.url} ${flat(t.name)}\n") }
+    for x in a.addons.list {
+        text.push("addon ${x.slug} ${bit(x.on)} ${x.name}\n")
+        if !x.doubt.is_empty() { text.push("doubt ${x.slug} ${x.doubt}\n") }
+    }
+    for s in a.sites { if s.mine && !a.unsaved("engine ${s.host}") { text.push(if s.engine == .Full { "full " } else if s.engine == .Media { "media " } else { "light " }); text.push(s.host); text.push("\n") } }
+    text
+}
+
+fn App.save(mut a: App) { if !a.config.is_empty() { let text = a.settings_text(); a.chore(.Save { path: a.config.clone(), text }) } }
+
+pub fn App.restore_settings(mut a: App, text: str) {
+    a.vault.server.set("https://bitwarden.com")
+    let lines = text.split("\n")
+    for l in lines {
+        let cut = l.find(" ") ?? continue
+        let key: str = l[0..cut].clone()
+        let value: str = l[cut + 1..l.len()].trim().clone()
+        let on = value == "1"
+        match key {
+            "theme" => a.dark = on
+            "block" => a.extras.block = on
+            "dark" => a.extras.dark = on
+            "clean" => a.extras.clean = on
+            "sponsor" => a.extras.sponsor = on
+            "tube" => a.extras.tube = on
+            "tube-shorts" => a.extras.tube_shorts = on
+            "tube-promos" => a.extras.tube_promos = on
+            "tube-ends" => a.extras.tube_ends = on
+            "tube-autoplay" => a.extras.tube_autoplay = on
+            "news" => a.extras.news = on
+            "setup" => a.first = !on
+            "keep-tabs" => a.past.tabs = on
+            "keep-history" => a.past.history = on
+            "follow" => { let p = value.split(" "); a.past.follow = p[0] == "1"; if p.len() > 1 { a.past.since = std.num.parse_u64(p[1]) ?? 0 } }
+            "sleep" => a.sleep = on
+            "little" => a.little_links = on
+            "agents" => a.agents = on
+            "wm" => a.wm = on
+            "letters" => a.letters = on
+            "status-line" => a.status_line = on
+            "gestures" => a.gestures = on
+            "swipe" => a.swipe_on = on
+            "autoscroll" => a.autoscroll = on
+            "suggest" => a.suggest_on = on
+            "finish" => a.finish_on = on
+            "spell" => a.spell_on = on
+            "sweep" => a.sweep_on = on
+            "act" => a.act = on
+            "signal" => a.signal_on = on
+            "size" => { a.size = good_size(value) }
+            "side-page" => { if platelet.aside.address(value) is .Some(to) { a.aside.url = to } }
+            "side-width" => a.aside.width = platelet.aside.good_width((std.num.parse_u64(value) ?? 380).to_f32())
+            "side-left" => a.aside.left = on
+            "side-notes" => a.aside.notes = on
+            "backdrop" => { a.backdrop = value.clone(); if value != "wallpaper" { a.form.backdrop.set(value) } }
+            "dns" => { if platelet.names.server_of(value) is .Some(to) { a.dns = to } }
+            "proxy" => { a.proxy = value.clone(); a.form.proxy.set(value) }
+            "push" => { if push_service(value) is .Some(to) { a.push.service = to } }
+            "steer" => a.steer.id = value
+            "sync-kinds" => { a.sync.kinds = value.clone() }
+            "sync-user" => a.sync.user.set(value)
+            "sync" => { a.shared = value.clone(); a.form.shared.set(value) }
+            "list" => a.lists.push(value)
+            "ads" => a.free.push(value)
+            "webgpu" => a.graphics.push(value)
+            "zoom" => { let p = value.split(" "); if p.len() == 2 { a.zooms.push((p[0].clone(), (std.num.parse_u64(p[1]) ?? 100).to_f32() / 100.0)) } }
+            "https-first" => a.guard.first = on
+            "guard" => a.guard.level = std.num.min<u64>(std.num.parse_u64(value) ?? 1, 2)
+            "bad-sites" => { let p = value.split(" "); a.guard.bad = p[0] == "1"; if p.len() > 1 { a.guard.bad_at = std.num.parse_u64(p[1]) ?? 0 } }
+            "allow" => { let p = value.split(" "); if p.len() == 3 || p.len() == 4 { a.allowed.push(Allowed { host: p[0].clone(), kind: p[1].clone(), on: p[2] == "1", day: if p.len() == 4 { std.num.parse_u64(p[3]) ?? 0 } else { 0 } }) } }
+            "media" => a.sites.push(platelet.engine.Site { host: value, engine: .Media, mine: true })
+            "look" => { let _ = a.style.read(value) }
+            "kept" => { let gap = value.find("\t") ?? continue; a.kept.push(Kept { line: value[0..gap].clone(), name: value[gap + 1..value.len()].clone() }) }
+            "search" => a.search.main = value
+            "engine" => {
+                let p = value.split("\t")
+                if p.len() == 3 { let _ = a.search.add(p[2], p[1], p[0]) }
+            }
+            "tiles" => a.tiles = []
+            "tile" => { let gap = value.find(" ") ?? continue; a.tiles.push(platelet.look.Tile { url: value[0..gap].clone(), name: value[gap + 1..value.len()].clone() }) }
+            "vault-server" => a.vault.server.set(value)
+            "vault-email" => a.vault.email.set(value)
+            "tint" => a.tint.want = match value { "accent" => .Accent, "platelet" => .Platelet, _ => .Wallpaper }
+            "tint-found" => {
+                let p = value.split(" ")
+                if p.len() < 2 { continue }
+                let rgb = std.num.parse_u64(p[0]) ?? continue
+                let start = p[0].len() + p[1].len() + 2
+                a.use_tint(platelet.tint.Found { rgb: (rgb & 0xFFFFFF).to_u32(), from: match p[1] { "1" => .Wallpaper, "2" => .Accent, _ => .Platelet }, path: if start < value.len() { value[start..value.len()].clone() } else { "" } })
+            }
+            "addon" => {
+                let p = value.split(" ")
+                if p.len() < 3 { continue }
+                let from = p[0].len() + p[1].len() + 2
+                a.addons.list.push(Addon { slug: p[0].clone(), name: value[from..value.len()].clone(), on: p[1] == "1", doubt: platelet.chores.doubt(p[0], []) })
+            }
+            "doubt" => {
+                let gap = value.find(" ") ?? continue
+                // What was found out about an extension since then counts for more.
+                for i in 0..a.addons.list.len() { if a.addons.list[i].slug == value[0..gap] && a.addons.list[i].doubt.is_empty() && !platelet.chores.tested(value[0..gap]) { a.addons.list[i].doubt = value[gap + 1..value.len()].clone() } }
+            }
+            "rules" => {
+                let gap = value.find(" ") ?? continue
+                a.extras.rules = std.num.parse_u64(value[0..gap]) ?? 0
+                a.extras.fetched = std.num.parse_u64(value[gap + 1..value.len()]) ?? 0
+            }
+            "full" => a.sites.push(platelet.engine.Site { host: value, engine: .Full, mine: true })
+            "light" => a.sites.push(platelet.engine.Site { host: value, engine: .Light, mine: true })
+            _ => {}
+        }
+    }
+    a.await_steer()
+    a.paint()
+}
+
+fn App.chore(mut a: App, move c: platelet.chores.Chore) {
+    a.chores.push(move c)
+    a.chores_due += 1
+}
+
+fn App.ask(mut a: App, move q: platelet.chores.Ask) {
+    a.asks.push(move q)
+    a.chores_due += 1
+}
+
+/// Forgets the open vault. Only the address and server stay filled in.
+fn App.lock_vault(mut a: App) {
+    let server = a.vault.server.value.clone()
+    let email = a.vault.email.value.clone()
+    a.vault = Vault {}
+    a.movein.rows = []
+    a.movein.want = ""
+    a.movein.typed = ""
+    if a.helper is .On { a.out.push("vault-open 0") }
+    a.vault.server.set(server)
+    a.vault.email.set(email)
+}
+
+fn App.update_lists(mut a: App) {
+    if a.extras.updating || a.cache.is_empty() { return }
+    a.extras.updating = true
+    a.extras.why = ""
+    a.chore(.Lists { to: "${a.cache}/lists/ads.json", own: a.lists.clone(), file: "${platelet.url.folder(a.config)}/filters.txt" })
+}
+
+/// Asks Bitwarden for logins that fit the page, once per site.
+fn App.find_logins(mut a: App) {
+    if platelet.url.own(a.tabs[a.active].url) is .Some(_) { return }
+    let host = platelet.url.host(a.tabs[a.active].url)
+    if a.vault.host == host || !a.tabs[a.active].url.starts_with("https://") { return }
+    if a.vault.state is .Open {
+        a.vault.host = host.clone()
+        a.vault.found = []
+        a.vault.busy = true
+        a.ask(.Find { host })
+    }
+}
+
+/// Loads the active tab's address, scrolling to `restore` once it is there.
+fn App.load(mut a: App, restore: i64) {
+    a.drop_page()
+    a.end_carry()
+    a.show_address()
+    a.restore = restore
+    let url = a.tabs[a.active].url.clone()
+    let was_full = a.tabs[a.active].full
+    a.tabs[a.active].full = false
+    if a.panel { a.find_logins() }
+    if platelet.url.own(url) is .Some(page) {
+        a.hide()
+        a.fresh_step = false
+        let t = a.active
+        match page {
+            "home" => { a.status = .Home; a.tabs[t].title = "New tab" }
+            "settings" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Settings" }
+            "bookmarks" => { a.sift.set(""); a.movein.shelf = ""; a.status = .Own { page: page.clone() }; a.tabs[t].title = "Bookmarks" }
+            "history" => { a.sift.set(""); a.status = .Own { page: page.clone() }; a.tabs[t].title = "History" }
+            "downloads" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Downloads" }
+            "shortcuts" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Shortcuts" }
+            "vault" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Bitwarden" }
+            "look" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Look" }
+            "search" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Search engines" }
+            "welcome" => { a.step = 0; a.status = .Own { page: page.clone() }; a.tabs[t].title = "Welcome" }
+            "extensions" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Extensions" }
+            "sync" => { a.sync.pass = ""; a.sync.phrase = ""; a.status = .Own { page: page.clone() }; a.tabs[t].title = "Sync" }
+            "move" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Move in"; if !a.movein.looked { a.look_around() } }
+            "permissions" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "What sites may do" }
+            "about" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "About Platelet" }
+            _ => { a.status = .Failed { why: "Platelet has no page called $page." }; a.tabs[t].title = page.clone() }
+        }
+        return
+    }
+    if platelet.url.blood(url) {
+        a.hide()
+        if a.routed() { a.fresh_step = false; a.status = .Failed { why: "Blood sites cannot go through a proxy yet. Nothing was sent." }; return }
+        a.fresh_step = false
+        a.status = .Loading
+        a.tabs[a.active].site.busy = false
+        a.tabs[a.active].site.next = []
+        // The program is asked for again only when the site changes or is reloaded.
+        let place = platelet.url.program(url)
+        if a.tabs[a.active].site.host != place { a.tabs[a.active].site = platelet.site.Site { host: place } }
+        a.run_site("")
+        return
+    }
+    a.tabs[a.active].site = platelet.site.Site {}
+    let choice = platelet.engine.before(url, platelet.url.host(url), a.sites)
+    let call = choice is .Some(.Media)
+    if call && a.media is .Missing && a.offer is .None { a.offer = .Open }
+    if call { a.settle_engine(!(a.media is .Missing)) } else { a.settle_engine(false) }
+    if call && !(a.media is .Missing) || !(a.helper is .Missing) && (call || choice is .Some(.Full)) {
+        // The engine keeps its own history while a tab stays in it.
+        if was_full && a.fresh_step { let _ = a.tabs[a.active].back.pop() ?? "" }
+        a.fresh_step = false
+        if call && a.restart_for_graphics() { return }
+        a.load_in_full()
+        return
+    }
+    if a.routed() && a.helper is .Missing {
+        a.fresh_step = false
+        a.hide()
+        a.status = .Failed { why: "The proxy needs the full engine, which is missing. Nothing was sent." }
+        return
+    }
+    if a.tabs[a.active].alone || a.routed() {
+        // The light engine shares its connections between tabs, so private ones stay out of it. It also
+        // knows no proxy.
+        a.fresh_step = false
+        a.load_in_full()
+        return
+    }
+    a.was_full = was_full && a.fresh_step
+    a.fresh_step = false
+    a.hide()
+    a.status = .Loading
+    a.pending = 1
+    a.jobs.push(platelet.net.Job { seq: a.seq, url, want: .Page })
+}
+
+/// Runs the tab's Blood site after `press`, or for a new address.
+fn App.run_site(mut a: App, press: str) {
+    let t = a.active
+    a.tabs[t].site.busy = true
+    a.pending = 1
+    let input = a.tabs[t].site.input(platelet.url.path(a.tabs[t].url), press)
+    a.jobs.push(platelet.net.Job { seq: a.seq, url: a.tabs[t].site.host.clone(), want: .Site { code: a.tabs[t].site.code.clone(), input } })
+}
+
+/// Shows what a Blood site answered.
+pub fn App.accept_site(mut a: App, move code: Vec<u8>, move look: platelet.site.Look) {
+    let t = a.active
+    let pressed = a.status is .Site
+    a.status = .Site
+    a.tabs[t].site.code = move code
+    a.tabs[t].site.busy = false
+    if !look.title.is_empty() { a.tabs[t].title = look.title.clone() }
+    // Fields that are still on the page keep their text.
+    for n in look.nodes {
+        if n.kind != .Field { continue }
+        let known = false
+        for f in a.tabs[t].site.typed { if f.id == n.id { known = true } }
+        if !known { a.tabs[t].site.typed.push(platelet.site.Typed { id: n.id.clone(), field: ui.TextField {} }) }
+    }
+    for id in look.clear { for i in 0..a.tabs[t].site.typed.len() { if a.tabs[t].site.typed[i].id == id { a.tabs[t].site.typed[i].field.set("") } } }
+    let go = look.go.clone()
+    a.tabs[t].site.look = move look
+    // Without a press, two sites could send the reader back and forth for ever.
+    if pressed && !go.is_empty() {
+        if platelet.url.resolve(a.tabs[t].url, go) is .Some(to) { a.visit(to); return }
+    }
+    if a.tabs[t].site.next.len() > 0 {
+        let press = a.tabs[t].site.next.remove(0) ?? return
+        a.run_site(press)
+    }
+}
+
+/// Goes to `url` as a new step in the active tab's history.
+pub fn App.visit(mut a: App, asked: str) {
+    let url = if a.extras.clean { platelet.engine.clean(asked) } else { asked.clone() }
+    if platelet.keep.elsewhere(url) { a.outside = url; return }
+    url = a.secured(url)
+    let old = std.mem.replace(mut a.tabs[a.active].url, url.clone())
+    a.tabs[a.active].back.push(move old)
+    a.tabs[a.active].forward = []
+    a.tabs[a.active].title = platelet.url.host(url)
+    a.fresh_step = true
+    a.load(0)
+}
+
+fn App.leave_tab(mut a: App) { a.tabs[a.active].scroll = a.list.offset() }
+
+fn App.pick(mut a: App, ix: u64) {
+    if ix >= a.tabs.len() || ix == a.active { return }
+    a.leave_tab()
+    a.active = ix
+    if !a.tabs[ix].pinned { a.group = a.tabs[ix].group }
+    a.reopen()
+}
+
+/// Shows the active tab again after another one was in front.
+fn App.reopen(mut a: App) {
+    let t = a.active
+    if a.tabs[t].media && a.media is .Missing { a.tabs[t].media = false }
+    if a.tabs[t].full && (a.tabs[t].media || !(a.helper is .Missing)) {
+        a.drop_page()
+        a.show_address()
+        if a.tabs[t].media && !a.tabs[t].live && a.restart_for_graphics() { return }
+        a.go_full()
+        if a.panel { a.find_logins() }
+        return
+    }
+    let at = a.tabs[t].scroll
+    a.load(at)
+}
+
+fn App.new_tab(mut a: App) {
+    a.leave_tab()
+    a.tabs.push(Tab { id: a.next_id, group: a.group })
+    a.next_id += 1
+    a.active = a.tabs.len() - 1
+    a.load(0)
+}
+
+/// Closes tab `ix`; false when it was the last one.
+fn App.close_tab(mut a: App, ix: u64) -> bool {
+    if ix >= a.tabs.len() { return true }
+    if a.tabs.len() == 1 { return false }
+    a.closed(ix)
+    if a.tabs[ix].live { a.tell("close ${a.tabs[ix].id}") }
+    if ix != a.active {
+        let _ = a.tabs.remove(ix) ?? return true
+        if ix < a.active { a.active -= 1 }
+        return true
+    }
+    let _ = a.tabs.remove(ix) ?? return true
+    // The next one of the group, or the one before. An emptied group gets a new tab.
+    let best = a.tabs.len()
+    for i in 0..a.tabs.len() { if a.here(i) && !a.tabs[i].pinned && (i < ix || best == a.tabs.len() || best < ix) { if !(best < a.tabs.len() && best >= ix) { best = i } } }
+    if best == a.tabs.len() { for i in 0..a.tabs.len() { if a.here(i) { best = i } } }
+    if best == a.tabs.len() {
+        a.tabs.push(Tab { id: a.next_id, group: a.group })
+        a.next_id += 1
+    }
+    a.active = best
+    a.reopen()
+    true
+}
+
+fn App.step(mut a: App, forward: bool) {
+    let t = a.active
+    if a.status is .Web && (if forward { a.tabs[t].can_forward } else { a.tabs[t].can_back }) {
+        a.tell("${if forward { "forward" } else { "back" }} ${a.tabs[t].id}")
+        return
+    }
+    let to = if forward { a.tabs[t].forward.pop() ?? return } else { a.tabs[t].back.pop() ?? return }
+    let old = std.mem.replace(mut a.tabs[t].url, move to)
+    if forward { a.tabs[t].back.push(move old) } else { a.tabs[t].forward.push(move old) }
+    a.tabs[t].title = platelet.url.host(a.tabs[t].url)
+    a.load(0)
+}
+
+/// What the pointer does in passing, which closes nothing.
+fn passing_by(what: AsideDo) -> bool {
+    match what { .Input { verb, .. } => verb == "move", .Drag { .. } => true, .NoteDrag { .. } => true, _ => false }
+}
+
+pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => verb == "move", .PageFocus { on } => !on, .HintMove { .. } => true, _ => false }
+    // Timers and engines speak up at any moment. That closes no menu and ends no typing.
+    let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
+    if !passing && !clockwork { a.editing = false; a.tabs_moved = true }
+    if !clockwork { a.tab_menu = .None }
+    // Whoever goes somewhere wants to type there next. The bar lets go at once, or a password meant for
+    // the page would end up in it; the page takes over as soon as it is drawn.
+    let leaves = msg is .Go || msg is .Open { .. } || msg is .PickNumber { .. } || msg is .PickId { .. } || msg is .Pick { .. } || msg is .NextTab || msg is .PreviousTab
+    if leaves { a.to_page = true; cmds.focus(ui.Id.none()) }
+    else if msg is .FocusBar || msg is .NewTab || msg is .Edit { .. } || msg is .FindOpen || msg is .Type { .. } { a.to_page = false }
+    else if a.to_page && a.status is .Web && a.framed && !a.editing && !a.deck.open { a.to_page = false; cmds.focus(page_id()) }
+    if !clockwork && !(msg is .Web { .. } || msg is .PageFocus { .. }) { a.spot = .None }
+    match move msg {
+        .Edit { change } => {
+            let before = kept_in(a.omni)
+            let _ = a.omni.apply_change(change)
+            a.suggest()
+            let typed = a.omni.value.clone()
+            a.guess(typed)
+            let f = std.mem.replace(mut a.omni, ui.TextField {})
+            a.complete(mut f, before)
+            a.omni = move f
+        }
+        .Go => {
+            if a.hint_at > 0 && a.hint_at <= a.hints.len() { let h = a.hints[a.hint_at - 1].clone()
+                if h.tab > 0 { if a.tab_at(h.tab) is .Some(ix) { a.pick(ix) } } else { a.visit(h.url) }
+                return
+             }
+            let url = a.search.lead(a.omni.value)
+            a.guard.bare = !a.omni.value.contains("://")
+            a.visit(url)
+        }
+        .Open { url } => a.visit(url)
+        .OpenHere { to } => { if platelet.url.resolve(a.tabs[a.active].url, to) is .Some(url) { a.visit(url) } }
+        .Follow { link } => {
+            let ix = link.to_u64()
+            if ix == 0 || ix > a.page.links.len() { return }
+            if a.page.board is .Some(_) && a.page.links[ix - 1].starts_with("fold:") {
+                let link: str = a.page.links[ix - 1].clone()
+                a.fold(link[5..link.len()].clone())
+                return
+            }
+            if a.link_to(link) is .Some(url) { a.visit(url) }
+        }
+        .Back => a.step(false)
+        .Forward => a.step(true)
+        .Reload => {
+            if a.reading { a.reading = false; a.reopen(); return }
+            a.tabs[a.active].site = platelet.site.Site {}
+            if a.helper is .On { a.out.push("styles ") }
+            if a.status is .Web && a.tabs[a.active].live { a.tell("reload ${a.tabs[a.active].id}") } else { let at = a.list.offset(); a.load(at) }
+        }
+        .Stop => {
+            if a.auto.on { a.auto = Auto {}; return }
+            if a.page_full || a.window_full && !a.page_full { a.leave_full(); return }
+            if a.deck.open { a.close_deck(); return }
+            if !a.chord.is_empty() { a.chord = ""; return }
+            if a.insert { a.set_insert(false); return }
+            if a.find.open { a.close_find(); return }
+            if a.sorting { a.sorting = false; a.mover = 0; return }
+            if a.status is .Web { a.tell("stop ${a.tabs[a.active].id}"); a.tabs[a.active].percent = 100; return }
+            a.seq += 1
+            a.pending = 0
+            a.jobs = []
+            if a.status is .Loading { a.status = .Failed { why: "Loading was stopped." } }
+        }
+        .Home => a.visit(platelet.url.HOME)
+        .FocusBar => { if a.slim() { let now = a.tabs[a.active].url.clone(); a.open_deck(.Open, if now == platelet.url.HOME { "" } else { now }, mut cmds); return }; a.editing = true; a.omni.select_all(); cmds.focus(omni_id()) }
+        .NewTab => { a.new_tab(); if a.slim() { a.open_deck(.Open, "", mut cmds); return }; a.editing = true; cmds.focus(omni_id()) }
+        .CloseTab { ix } => { if !a.close_tab(ix) { cmds.quit() } }
+        .CloseActive => { let ix = a.active; if !a.close_tab(ix) { cmds.quit() } }
+        .Pick { ix } => a.pick(ix)
+        .NextTab => { a.pick(a.next_here(1)) }
+        .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
+        .Top => { let _ = a.list.scroll_to(0) }
+        .Bottom => { let _ = a.list.scroll_to(std.i64.MAX / 4) }
+        .Theme => { a.dark = !a.dark; a.save(); a.ask_tint() }
+        .TintFrom { want } => { a.tint.want = want; a.style.theme = ""; a.restyle(); a.ask_tint() }
+        .Type { slot, change } => a.slot(slot, change)
+        .Strip { to } => { a.style.strip = to; a.restyle() }
+        .Shape { to } => { a.style.shape = to; a.restyle() }
+        .LookPart { part } => { a.style.flip(part); a.restyle() }
+        .UseTheme { key } => { a.style.theme = key.clone(); a.restyle() }
+        .Seed { rgb } => { a.style.theme = "own"; a.style.seed = rgb; a.form.colour.set("#${platelet.look.hex(rgb)}"); a.form.look_why = ""; a.restyle() }
+        .SeedTyped => {
+            a.form.look_why = ""
+            if platelet.look.colour(a.form.colour.value) is .Some(rgb) { a.style.theme = "own"; a.style.seed = rgb; a.restyle() }
+            else { a.form.look_why = "Write a colour like #7c5cff." }
+        }
+        .UseSkin { ix } => { if ix < platelet.look.SKINS.len() / 4 { let _ = a.style.read(platelet.look.SKINS[ix * 4 + 3]); a.restyle() } }
+        .KeepLook => {
+            let name = flat(a.form.look_name.value.trim())
+            if name.is_empty() { a.form.look_why = "Give your look a name first."; return }
+            a.form.look_why = ""
+            for i in 0..a.kept.len() { if a.kept[i].name == name { let _ = a.kept.remove(i) ?? return; break } }
+            a.kept.push(Kept { name, line: a.style.write() })
+            a.form.look_name.set("")
+            a.save()
+        }
+        .UseKept { ix } => { if ix < a.kept.len() { let _ = a.style.read(a.kept[ix].line); a.restyle() } }
+        .DropKept { ix } => { let _ = a.kept.remove(ix) ?? return; a.save() }
+        .CopyLook => { a.copy = .Some("platelet-look ${a.style.write()}"); a.toast = "Look copied. Paste it anywhere to share it." }
+        .PasteLook => a.paste_look = true
+        .UseEngine { key } => { if a.search.named(key) is .Some(_) { a.search.main = key.clone(); a.save() } }
+        .AddEngine => {
+            a.form.engine_why = a.search.add(a.form.engine_name.value, a.form.engine_url.value, a.form.engine_key.value)
+            if !a.form.engine_why.is_empty() { return }
+            a.form.engine_name.set("")
+            a.form.engine_url.set("")
+            a.form.engine_key.set("")
+            a.save()
+        }
+        .DropEngine { key } => { a.search.drop(key); a.save() }
+        .AddTile => {
+            a.form.tile_why = ""
+            let typed = a.form.tile_url.value.trim().clone()
+            let .Some(url) = platelet.url.address(typed) else { a.form.tile_why = "Type an address, such as example.com."; return }
+            if typed.is_empty() || url.contains(" ") { a.form.tile_why = "Type an address, such as example.com."; return }
+            if a.tiles.len() >= 12 { a.form.tile_why = "Twelve is the most that fit."; return }
+            let name = flat(a.form.tile_name.value.trim())
+            if name.is_empty() { name = platelet.url.host(url) }
+            a.tiles.push(platelet.look.Tile { name, url: url.clone() })
+            a.form.tile_name.set("")
+            a.form.tile_url.set("")
+            a.save()
+        }
+        .DropTile { ix } => { let _ = a.tiles.remove(ix) ?? return; a.save() }
+        .Step { to } => {
+            a.step = to
+            if to < STEPS { return }
+            a.step = 0
+            a.first = false
+            a.save()
+            a.visit(platelet.url.HOME)
+        }
+        .Resized { info } => {
+            if info.w != a.w || info.h != a.h {
+                a.w = info.w
+                a.h = info.h
+                a.stale = true
+            }
+            a.scale = info.scale
+            a.push_size()
+        }
+        .Tick => {
+            for x in std.mem.replace(mut a.todo, []) { if x.starts_with("press ") { a.press(x[6..x.len()], mut cmds) } else { a.obey(x, mut cmds) } }
+            // An engine that says nothing about its cookies does not keep the page waiting for ever.
+            if a.moving > 0 && a.now > a.moving_at + 3 { a.moved() }
+        }
+        .Wire => a.ready = true
+        .MediaWire => a.media_ready = true
+        .PushWire => a.push.ready = true
+        .FullTick => { if a.wants_full() != a.window_is { a.window_is = a.wants_full(); cmds.fullscreen() } }
+        .TrailFrom { x, y, web } => a.trail_from(x, y, web, .None)
+        .TrailTo { x, y } => a.trail_to(x, y)
+        .TrailEnd => a.trail_end(mut cmds)
+        .TrailDrop => a.trail = Trail {}
+        .Swiped { dx, dy, precise, web } => a.swiped(dx, dy, precise, web, mut cmds)
+        .AutoFrom { x, y, web } => a.auto_from(x, y, web)
+        .AutoTo { x, y } => a.auto_to(x, y)
+        .AutoUp => a.auto_up()
+        .AutoStop => a.auto.ending = true
+        .AutoTick => a.auto_tick()
+        .Web { verb, rest } => { if a.status is .Web && !a.catches(verb, rest) { a.tell("$verb ${a.tabs[a.active].id} $rest") } }
+        .Aside { what } => a.aside_do(move what)
+        .PageFocus { on } => { if on { a.aside.keys = false }; if a.status is .Web { a.tell("focus ${a.tabs[a.active].id} ${bit(on)}") } }
+        .Paste => a.paste = true
+        .Choose { ix } => { a.menu = .None; if a.status is .Web { a.tell("option ${a.tabs[a.active].id} $ix") } }
+        .Zoom { by } => {
+            let k = if by == 0.0 { 1.0 } else { std.num.min<f32>(std.num.max<f32>(a.zoom + by, 0.5), 3.0) }
+            // Adding tenths again and again drifts off them.
+            a.set_zoom((k * 10.0 + 0.5).to_u32().to_f32() / 10.0)
+        }
+        .SwitchEngine => {
+            if a.helper is .Missing || platelet.url.own(a.tabs[a.active].url) is .Some(_) { return }
+            // Light, full, and the one for calls once it is there.
+            let now = a.active
+            let to = if !a.tabs[now].full { platelet.engine.Engine.Full } else if a.tabs[now].media || a.media is .Missing { platelet.engine.Engine.Light } else { platelet.engine.Engine.Media }
+            let host = platelet.url.host(a.tabs[a.active].url)
+            a.learn(host, to, true)
+            let t = a.active
+            if to == .Light && a.tabs[t].live { a.tell("close ${a.tabs[t].id}"); a.tabs[t].live = false; a.tabs[t].can_back = false; a.tabs[t].can_forward = false }
+            a.load(0)
+        }
+        .Panel => {
+            a.panel = !a.panel
+            a.stale = true
+            a.push_size()
+            if a.panel { a.find_logins() }
+        }
+        .Block => {
+            a.extras.block = !a.extras.block
+            a.save()
+            if a.extras.block && a.extras.rules == 0 { a.update_lists() }
+            if a.helper is .On { a.out.push("block ${bit(a.extras.block)}") }
+            if a.media is .On { a.media_out.push("block ${bit(a.extras.block)}") }
+        }
+        .DarkPages => {
+            a.extras.dark = !a.extras.dark
+            a.save()
+            if a.helper is .On {
+                a.out.push("dark ${bit(a.extras.dark)}")
+                if a.media is .On { a.media_out.push("dark ${bit(a.extras.dark)}") }
+                if a.status is .Web { a.out.push("reload ${a.tabs[a.active].id}") }
+            }
+        }
+        .Clean => { a.extras.clean = !a.extras.clean; a.save() }
+        .Sponsor => { a.extras.sponsor = !a.extras.sponsor; a.save(); a.youtube_switch("sponsor ${bit(a.extras.sponsor)}") }
+        .Tube => { a.extras.tube = !a.extras.tube; a.save(); a.youtube_switch(a.tube_line()) }
+        .TubePart { part } => {
+            match part {
+                .Shorts => a.extras.tube_shorts = !a.extras.tube_shorts
+                .Promos => a.extras.tube_promos = !a.extras.tube_promos
+                .Ends => a.extras.tube_ends = !a.extras.tube_ends
+                .Autoplay => a.extras.tube_autoplay = !a.extras.tube_autoplay
+            }
+            a.save()
+            a.youtube_switch(a.tube_line())
+        }
+        .News => {
+            a.extras.news = !a.extras.news
+            a.save()
+            if a.status is .Ready && platelet.url.host(a.tabs[a.active].url) == "news.ycombinator.com" { a.load(0) }
+        }
+        .UpdateLists => a.update_lists()
+        .VaultKey { text } => { if a.vault.typed.len() < 512 { a.vault.typed.push(text) } }
+        .VaultErase => {
+            if !a.vault.typed.is_empty() {
+                let end = a.vault.typed.floor_char_boundary(a.vault.typed.len() - 1)
+                a.vault.typed = a.vault.typed[0..end].clone()
+            }
+        }
+        .VaultServer { change } => { let _ = a.vault.server.apply_change(change) }
+        .VaultEmail { change } => { let _ = a.vault.email.apply_change(change) }
+        .VaultCode { change } => { let _ = a.vault.code.apply_change(change) }
+        .VaultUnlock => {
+            if a.vault.busy { return }
+            let kind: i32 = 0
+            if a.vault.state is .Code { kind: k, .. } { kind = k } else {
+                if a.vault.typed.is_empty() || a.vault.email.value.is_empty() { a.vault.why = "Type your email and master password."; return }
+                a.vault.password = std.mem.replace(mut a.vault.typed, "")
+                a.save()
+            }
+            a.vault.busy = true
+            a.vault.why = ""
+            let account = platelet.chores.Account {
+                server: a.vault.server.value.clone(), email: a.vault.email.value.clone(), password: a.vault.password.clone(), code: a.vault.code.value.trim().clone(), kind
+            }
+            a.vault.code.set("")
+            a.ask(.Unlock { account })
+        }
+        .VaultLock => { a.lock_vault(); a.vault.busy = true; a.ask(.Lock) }
+        .Fill { ix } => {
+            if ix >= a.vault.found.len() || !(a.status is .Web) { return }
+            let line = "fill ${a.tabs[a.active].id} ${a.vault.host}\t${platelet.web.escape(a.vault.found[ix].user)}\t${platelet.web.escape(a.vault.found[ix].pass)}"
+            a.tell(line)
+        }
+        .AddonField { change } => { let _ = a.addons.field.apply_change(change) }
+        .AddonFind { slug } => {
+            if a.addons.busy { return }
+            let asked = if slug.is_empty() { a.addons.field.value.clone() } else { slug.clone() }
+            a.addons.why = ""
+            a.addons.offer = .None
+            if platelet.chores.addon_slug(asked) is .Some(name) { a.addons.busy = true; a.chore(.FindAddon { slug: name }) }
+            else { a.addons.why = "Paste the address of an extension in Firefox's or Chrome's store." }
+        }
+        .AddonAnswer { yes } => {
+            if a.addons.asks.is_empty() { return }
+            let q = a.addons.asks.remove(0) ?? return
+            a.tell("ext-answer ${q.slug} ${bit(yes)}")
+        }
+        .AddonCancel => { a.addons.offer = .None; a.next_addon() }
+        .AddonAllow => {
+            let offer = std.mem.replace(mut a.addons.offer, .None)
+            if a.addons.busy { return }
+            if move offer is .Some(addon) { a.addons.busy = true; a.chore(.GetAddon { addon: move addon, to: a.addons.folder.clone() }) }
+        }
+        .AddonSwitch { ix } => { if ix < a.addons.list.len() { a.update_switch(ix) } }
+        .AddonDrop { ix } => {
+            if ix >= a.addons.list.len() { return }
+            let gone = a.addons.list.remove(ix) ?? return
+            // Its saved data goes too, which only the engine can reach.
+            a.steer_lost(gone.slug)
+            a.tell("ext-forget ${gone.slug}")
+            a.chore(.DropAddon { path: "${a.addons.folder}/${gone.slug}.xpi" })
+            a.save()
+        }
+        .AddonOpen { ix } => { if ix < a.addons.list.len() { a.tell("ext-page ${a.addons.list[ix].slug}") } }
+        .PressButton { id } => {
+            if !(a.status is .Site) { return }
+            if a.tabs[a.active].site.busy {
+                if a.tabs[a.active].site.next.len() < 8 { a.tabs[a.active].site.next.push(id.clone()) }
+            } else { a.run_site(id) }
+        }
+        .SiteField { ix, change } => {
+            let t = a.active
+            if ix < a.tabs[t].site.typed.len() { let _ = a.tabs[t].site.typed[ix].field.apply_change(change) }
+        }
+        .SiteLink { to } => { if platelet.url.resolve(a.tabs[a.active].url, to) is .Some(url) { a.visit(url) } }
+        .ForgetSite { host } => {
+            let i: u64 = 0
+            while i < a.sites.len() { if a.sites[i].host == host { let _ = a.sites.remove(i) ?? return } else { i += 1 } }
+            a.save()
+            if a.helper is .On { a.push_light_sites() }
+        }
+        .Idle => {
+            if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() { a.out.push("quit") }
+            if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy { a.media_out.push("quit") }
+        }
+        .ToastGone => a.toast = ""
+        rest => a.more(move rest, mut cmds)
+    }
+}
+
+/// Width of the text column.
+pub fn App.column(a: App) -> f32 { std.num.min<f32>(std.num.max<f32>(a.page_w() - 48.0, 160.0), 760.0) }
+
+/// Closes or opens a comment on Hacker News.
+fn App.fold(mut a: App, id: str) {
+    let board = std.mem.replace(mut a.page.board, .None)
+    if move board is .Some(b) {
+        b.toggle(id)
+        a.show_thread(move b)
+        a.stale = true
+    }
+}
+
+fn App.show_thread(mut a: App, move b: platelet.news.Board) {
+    a.page = b.page()
+    a.page.board = .Some(move b)
+}
+
+/// Takes a finished page in, and asks for its pictures.
+pub fn App.accept_page(mut a: App, move page: platelet.doc.Page, url: str, signals: platelet.engine.Signals) {
+    if a.undecided() {
+        let need = platelet.engine.judge(signals)
+        a.learn(platelet.url.host(url), need, false)
+        if need == .Full {
+            a.tabs[a.active].url = url.clone()
+            a.escalate()
+            return
+        }
+    }
+    a.was_full = false
+    a.page = move page
+    a.take_page(url)
+}
+
+/// Puts `a.page` on screen as what is at `url`.
+fn App.take_page(mut a: App, url: str) {
+    a.picked = Span {}
+    a.picking = false
+    let board = std.mem.replace(mut a.page.board, .None)
+    if move board is .Some(b) && a.extras.news {
+        if b.thread { a.show_thread(move b) } else { a.page.pictures = []; a.page.board = .Some(move b) }
+    }
+    a.status = .Ready
+    a.stale = true
+    let t = a.active
+    a.tabs[t].url = url.clone()
+    a.tabs[t].title = if a.page.title.is_empty() { platelet.url.host(url) } else { a.page.title.clone() }
+    a.visited(t)
+    if !(ui.TextField.selected(a.omni).len() > 0) { a.show_address() }
+    let base = if a.page.base.is_empty() { url.clone() } else { platelet.url.resolve(url, a.page.base) ?? url.clone() }
+    let max_w = (a.column() * std.num.max<f32>(a.scale, 1.0)).to_u32()
+    for i in 0..a.page.pictures.len() {
+        a.sizes.push(platelet.layout.PictureSize { w: 0.0, h: 0.0 })
+        a.images.push(ui.ImageId.none())
+        if i < MAX_PICTURES {
+            let src = platelet.url.resolve(base, a.page.pictures[i].src)
+            if move src is .Some(full) {
+                a.pending += 1
+                a.jobs.push(platelet.net.Job { seq: a.seq, url: full, want: .Picture { ix: i.to_u32(), max_w } })
+            }
+        }
+    }
+}
+
+/// Records an uploaded picture. The caller already matched `seq`.
+pub fn App.accept_picture(mut a: App, ix: u32, id: ui.ImageId, w: u32, h: u32) {
+    let i = ix.to_u64()
+    if i >= a.images.len() { a.dead.push(id); return }
+    let k = std.num.max<f32>(a.scale, 1.0)
+    a.images[i] = id
+    a.sizes[i] = platelet.layout.PictureSize { w: w.to_f32() / k, h: h.to_f32() / k }
+    a.stale = true
+}
+
+/// Installs a fresh layout, keeping the reader's place.
+pub fn App.accept_layout(mut a: App, move l: platelet.layout.Layout, view_h: f32) {
+    let at = if a.restore > 0 { a.restore } else { a.list.offset() }
+    let heights: Vec<i64> = [ui.engine.height_units(line.h) for line in l.lines]
+    let heads: Vec<bool> = Vec.filled<bool>(heights.len(), false)
+    a.list = ui.VList.from(heights.len(), 0, heights, heads, view_h, 200.0)
+    a.layout = move l
+    let _ = a.list.scroll_to(at)
+    // Pictures above the saved place may still be loading, so keep aiming for it until they are in.
+    if a.pending == 0 { a.restore = 0 }
+    a.stale = false
+}
+
+/// Hands the active tab to the full engine, after the light one turned out not to be enough.
+fn App.escalate(mut a: App) {
+    // The engine records the step itself when the tab never left it.
+    if a.was_full && a.tabs[a.active].live { let _ = a.tabs[a.active].back.pop() ?? "" }
+    a.was_full = false
+    a.drop_page()
+    a.show_address()
+    a.load_in_full()
+}
+
+/// The light engine could not load the active tab.
+pub fn App.accept_failure(mut a: App, why: str) {
+    // The full engine cannot show a Blood site either.
+    if platelet.url.blood(a.tabs[a.active].url) {
+        a.tabs[a.active].site.busy = false
+        a.status = .Failed { why: why.clone() }
+        return
+    }
+    if !(a.status is .Loading) { return }
+    if a.undecided() { a.escalate() } else if a.only_plain() {} else { a.status = .Failed { why: why.clone() } }
+}
+
+/// The engine process ended, by request or not.
+pub fn App.engine_gone(mut a: App, never_ran: bool) {
+    let shown = a.status is .Web && !a.tabs[a.active].media
+    a.pip = 0
+    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
+    a.drop_orphans()
+    a.helper = if never_ran { .Missing } else { .Off }
+    a.aside_gone()
+    a.out = []
+    a.passkeys_gone(false)
+    a.menu = .None
+    a.framed = false
+    if !shown { return }
+    if never_ran { a.tabs[a.active].full = false; a.load(0) }
+    else { a.status = .Failed { why: "The web engine stopped." } }
+}
+
+pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
+    if a.chores_due > 0 { a.chores_due -= 1 }
+    match move d {
+        .Lists { path, count, lost } => {
+            if !lost.is_empty() { a.toast = "This list did not answer: $lost" }
+            a.extras.updating = false
+            a.extras.rules = count
+            a.extras.fetched = a.now
+            a.save()
+            if a.helper is .On { a.out.push("filter $path") } else { a.new_filter = true }
+        }
+        .BadHosts { count } => a.got_bad_list(count)
+        .Tint { found } => {
+            let old = a.tint.found
+            if found.rgb == old.rgb && found.from == old.from && found.path == old.path { return }
+            a.use_tint(move found)
+            a.save()
+        }
+        .AddonFound { addon } => { a.addons.busy = false; a.addons.offer = .Some(move addon) }
+        .AddonFailed { why } => { a.addons.busy = false; a.addons.why = move why; a.next_addon() }
+        .AddonReady { addon } => {
+            a.addons.busy = false
+            a.addons.field.set("")
+            let known = false
+            for i in 0..a.addons.list.len() {
+                if a.addons.list[i].slug == addon.slug { known = true; a.addons.list[i].on = true; a.addons.list[i].name = addon.name.clone(); a.addons.list[i].why = ""; a.addons.list[i].doubt = platelet.chores.doubt(addon.slug, addon.wants) }
+            }
+            if !known { a.addons.list.push(Addon { slug: addon.slug.clone(), name: addon.name.clone(), doubt: platelet.chores.doubt(addon.slug, addon.wants) }) }
+            // An engine that starts later loads it with the others.
+            if a.helper is .On || a.helper is .Starting { a.out.push("ext-add ${addon.slug} ${a.addons.folder}/${addon.slug}.xpi") }
+            a.save()
+            a.next_addon()
+        }
+        .ListsFailed { why } => { a.extras.updating = false; a.extras.why = move why }
+        .Vault { state, why } => {
+            a.vault.busy = false
+            a.vault.why = move why
+            // The password is only needed again if a code is still to come.
+            if !(state is .Code { .. }) { a.vault.password = "" }
+            a.vault.state = move state
+            if a.helper is .On { a.out.push("vault-open ${bit(a.vault.state is .Open)}") }
+            a.find_logins()
+            a.passkey_vault()
+        }
+        .Offered { login, word } => {
+            if word != "new" && word != "changed" { return }
+            a.vault.changed = word == "changed"
+            a.vault.fresh = .Some(move login)
+        }
+        .Kept { host, why } => { a.toast = if why.is_empty() { "Bitwarden has the password for $host." } else { why.clone() }; a.vault.host = ""; a.find_logins() }
+        .Passkey { seq, lines } => a.passkey_answer(seq, lines)
+        .Logins { host, found } => {
+            if host != a.vault.host { return }
+            a.vault.busy = false
+            a.vault.found = move found
+        }
+        .EngineGone => {}
+        .MediaGone => {}
+        .PushGone => {}
+        .MediaReady => { a.offer = .None; a.media = .Off; a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
+        .MediaFailed { why } => a.offer = .Failed { why: move why }
+        .Carried { lines } => a.carried(lines)
+        .Given { what, paths } => a.given(what, paths)
+        .Around { found } => { a.movein.busy = ""; a.movein.came = if found.failed { ["Platelet's engine did not start, so nothing could be looked for.".clone()] } else { [] }; a.movein.looked = true; a.movein.place = if found.places.len() == 1 { 1 } else { 0 }; a.movein.found = move found }
+        .Brought { haul, quiet } => a.take_haul(move haul, quiet)
+        .Said { text } => a.toast = move text
+        .Source { url, text } => { if a.status is .Ready && a.tabs[a.active].url == url { a.drop_page(); a.reading = true; a.page = platelet.doc.plain(text); a.take_page(url) } }
+        .Backdrop { path, w, h, rgba } => {
+            if path != a.backdrop_path { return }
+            if w == 0 { a.toast = "That picture could not be read: $path"; a.backdrop_id = ui.ImageId.none() } else { a.new_backdrop = .Some(Raster { w, h, rgba: move rgba }) }
+        }
+        .Unpacked { files } => a.unpack(move files)
+        .Traded { got, why, need } => a.traded(move got, why, need)
+        .Joined { place, why } => a.joined(place, why)
+        .Guessed { typed, words } => a.guessed(typed, move words)
+        .Nothing => {}
+    }
+}
+
+/// Takes in one event from the full engine. Frames are the main loop's business.
+pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
+    let e = a.aside_event(move heard) ?? return
+    if e is .Url { .. } || e is .Title { .. } || e is .Popup { .. } || e is .OpenedBehind { .. } || e is .Opened { .. } || e is .AddonOpens { .. } || e is .AddonOpensBehind { .. } || e is .AddonCloses { .. } || e is .AddonShows { .. } || e is .AddonMoves { .. } || e is .Store { .. } || e is .Hop { .. } { a.tabs_moved = true }
+    let shown = if a.status is .Web { a.tabs[a.active].id } else { 0 }
+    match move e {
+        .Title { id, text } => { let t = a.tab_of(id) ?? return; if !text.is_empty() { a.tabs[t].title = move text; a.retitle(t) } }
+        .Url { id, url } => {
+            let t = a.tab_of(id) ?? return
+            if !a.tabs[t].full || url == "about:blank" { return }
+            a.tabs[t].url = move url
+            a.tabs[t].mixed = false
+            a.visited(t)
+            if id == shown {
+                if !(ui.TextField.selected(a.omni).len() > 0) { a.show_address() }
+                if a.panel { a.find_logins() }
+                a.use_zoom()
+            }
+        }
+        .Progress { id, percent } => { let t = a.tab_of(id) ?? return; a.tabs[t].percent = percent }
+        .Started { id } => { if id == shown { a.menu = .None } }
+        .Mixed { id } => { let t = a.tab_of(id) ?? return; a.tabs[t].mixed = true }
+        .Sound { id, on } => { let t = a.tab_of(id) ?? return; a.tabs[t].loud = on }
+        .Pip { id, how } => a.pip_news(id, how)
+        .SwipeSays { id, free } => { if id == shown && a.swipe.on { a.swipe.room = if free { 1 } else { 2 } } }
+        .PipBack { id } => { if a.tab_of(id) is .Some(_) { a.todo.push("tab-id $id") } }
+        .Done { id } => { let t = a.tab_of(id) ?? return; a.tabs[t].percent = 100; if id == shown { a.guard.plain = "" } }
+        .FailedAt { id, url } => { let t = a.tab_of(id) ?? return; if !url.is_empty() { a.tabs[t].url = move url; if id == shown { a.show_address() } } }
+        .Stopped { id, why, url } => a.was_stopped(id, why, url)
+        .Shield { id, rest } => a.shield_told(id, rest)
+        .History { id, back, forward } => { let t = a.tab_of(id) ?? return; a.tabs[t].can_back = back; a.tabs[t].can_forward = forward }
+        .Failed { id, why } => {
+            let t = a.tab_of(id) ?? return
+            a.tell("close $id")
+            a.tabs[t].live = false
+            a.tabs[t].loud = false
+            a.drop_orphans()
+            a.tabs[t].percent = 100
+            if id == shown && (nameless(why) || !a.only_plain()) { a.status = .Failed { why: move why } }
+        }
+        .AddonOpens { url } => {
+            if !url.starts_with("platelet-ext://") && !url.starts_with("https://") && !url.starts_with("http://") { return }
+            a.leave_tab()
+            a.tabs.push(Tab { id: a.next_id, group: a.group, title: "Extension", url: move url, full: true })
+            a.next_id += 1
+            a.active = a.tabs.len() - 1
+            a.reopen()
+        }
+        .AddonOpensBehind { url } => {
+            if !url.starts_with("platelet-ext://") && !url.starts_with("https://") && !url.starts_with("http://") { return }
+            // Loads when it is first looked at.
+            let title = platelet.url.host(url)
+            a.tabs.push(Tab { id: a.next_id, group: a.group, title, url: move url, full: true })
+            a.next_id += 1
+        }
+        .Store { slug } => {
+            a.new_tab()
+            a.visit("platelet://extensions")
+            a.addons.field.set("")
+            if slug.is_empty() || a.addons.busy { return }
+            a.addons.why = ""
+            a.addons.offer = .None
+            if platelet.chores.addon_slug(slug) is .Some(name) { a.addons.busy = true; a.chore(.FindAddon { slug: name }) }
+            else { a.addons.why = "Platelet cannot look that extension up." }
+        }
+        .AddonCloses { id } => {
+            let .Some(ix) = a.tab_at(id) else { return }
+            // An extension never closes the browser itself.
+            if a.tabs.len() == 1 { a.new_tab() }
+            let _ = a.close_tab(ix)
+        }
+        .AddonShows { id } => { if a.tab_at(id) is .Some(ix) { a.pick(ix) } }
+        .AddonMoves { id, to } => {
+            let .Some(ix) = a.tab_at(id) else { return }
+            let front = a.tabs[a.active].id
+            let t = a.tabs.remove(ix) ?? return
+            let at = if to < 0 || to.to_u64() > a.tabs.len() { a.tabs.len() } else { to.to_u64() }
+            a.tabs.insert(at, move t) catch { _ => {} }
+            a.active = a.tab_at(front) ?? 0
+        }
+        .WantPaste => a.paste = true
+        .AddonAsks { slug, wants } => {
+            for x in a.addons.list { if x.slug == slug { a.addons.asks.push(Ask { slug: slug.clone(), name: x.name.clone(), wants: widest_first(wants) }); return } }
+            a.tell("ext-answer $slug 0")
+        }
+        .AddonOn { .. } => {}
+        .Steering { line } => a.steering(line)
+        .AddonBad { slug, why } => { for i in 0..a.addons.list.len() { if a.addons.list[i].slug == slug { a.addons.list[i].why = why.clone() } } }
+        .Opened { id, url } => a.open_from(id, url, true)
+        .OpenedBehind { id, url } => a.open_from(id, url, false)
+        .Search { id, text } => a.open_from(id, a.search.current().find(text), true)
+        .Popup { id, made, url } => {
+            // The little window has room for one page; what it opens takes over the whole.
+            let from = a.tab_of(id) ?? { a.tell("close $made"); return }
+            a.leave_tab()
+            // Such addresses are often good for one visit, so they skip the light engine.
+            let one = Tab { id: made, group: a.tabs[from].group, title: platelet.url.host(url), url: move url, full: true, live: true, media: a.tabs[from].media, alone: a.tabs[from].alone }
+            a.tabs.insert(from + 1, move one) catch { _ => return }
+            a.active = from + 1
+            a.reopen()
+        }
+        .External { id, url } => { if a.tab_of(id) is .Some(_) && platelet.keep.elsewhere(url) { a.outside = move url } }
+        .Asked { id, seq, kind, host, text, preset } => {
+            if a.tab_of(id) is .None { a.tell("answer $seq\tno"); return }
+            if kind == "prompt" && a.questions.is_empty() { a.reply.set(preset) }
+            a.questions.push(Question { tab: id, seq, kind, host, text, preset })
+        }
+        .Full { id, on } => { if id == shown { a.page_full = on; a.push_size() } }
+        .Icon { id, data } => {
+            let t = a.tab_of(id) ?? return
+            let host = platelet.url.host(a.tabs[t].url)
+            for f in a.faces { if f.host == host { return } }
+            for f in a.new_faces { if f.0 == host { return } }
+            if a.faces.len() < 200 { a.new_faces.push((host, move data)) }
+        }
+        .Napped { id, asleep } => {
+            let ix = a.tab_at(id) ?? return
+            a.tabs[ix].seen = a.now
+            if !asleep { return }
+            a.tabs[ix].live = false
+            // Picked again while it was falling asleep.
+            if ix == a.active && a.status is .Web { a.go_full() }
+        }
+        .Letter { id, key } => { if id == shown { a.todo.push("press $key") } }
+        .Hinted { id, what } => { if id == shown { a.hinted(what) } }
+        .Article { id, html } => a.read_article(id, html)
+        .Typed { id, line } => { if a.tab_of(id) is .Some(t) { if !a.tabs[t].alone { a.typed_login(line) } } }
+        .Passkey { id, line } => a.passkey_asked(id, line)
+        .OwnSearch { id, text } => { if id == shown { a.take_search(text) } }
+        .Zapped { id, ok } => { if id == shown { a.toast = if ok { "Gone, on every visit. The command \"unzap\" brings it back." } else { "That could not be hidden." } } }
+        .Front { id } => a.step_over(id)
+        .WantsGpu { id, host } => a.gpu_wanted(id, host)
+        .Push { line } => a.pushed(line)
+        .Pdf { path } => a.toast = if path.is_empty() { "The page could not be saved." } else { "Saved as $path" }
+        .Signins { text } => a.signins_found(text)
+        .SigninsBad { why } => { a.movein.sites_why = why.clone(); a.movein.busy = "" }
+        .SigninsIn { count } => a.signins_in(count)
+        .Cookies { text } => { a.media_out.push("cookies $text"); a.moved() }
+        .Text { id, text } => a.read_out(id, if text.starts_with("!") { "no ${text[1..text.len()]}" } else if text.trim().is_empty() { "no The page shows no text yet. Try again in a moment." } else { "ok $text" })
+        .Found { id, count } => { if id == shown { a.find.count = .Some(count) } }
+        .Fetch { seq, what, rest } => a.fetched(seq, what, rest)
+        .Cleared { ok } => a.toast = if ok { "Cleared." } else { "Not everything could be cleared." }
+        .Hop { url } => a.visit(url)
+        .Hover { id, kind, link } => { if id == shown { a.hover = kind; a.link = move link } }
+        .MenuOpen { id, x, y, w } => { if id == shown { a.menu = .Some(platelet.web.Menu { x, y, w, items: [] }) } }
+        .MenuItem { id, item } => {
+            if id != shown { return }
+            let m = std.mem.replace(mut a.menu, Option<platelet.web.Menu>.None)
+            if move m is .Some(menu) { menu.items.push(move item); a.menu = .Some(move menu) }
+        }
+        .MenuClosed => a.menu = .None
+        .Copied { text } => a.copy = .Some(move text)
+        .Saved { path } => a.toast = "Saving to $path"
+        .Filter { ready, why } => {
+            if !why.is_empty() { a.extras.why = "The engine refused the filter."; return }
+            let old = a.now > a.extras.fetched + WEEK
+            if a.extras.block && (!ready || old) { a.update_lists() }
+        }
+        .Ready => {}
+        .Frame { .. } => {}
+        .AsideFrame { .. } => {}
+        .Picked { .. } => {}
+        .Handed { .. } => {}
+        .AskAside { .. } => {}
+        .Unknown => {}
+    }
+}

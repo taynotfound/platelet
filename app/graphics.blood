@@ -1,0 +1,60 @@
+/// Sites that need WebGPU. Only the engine for calls has it, and only if it was started with the graphics
+/// card, so such sites are kept in a list and the engine is started anew for the first of them.
+namespace platelet.state
+
+/// Whether the reader opens this site with WebGPU.
+pub fn App.with_graphics(a: App, host: str) -> bool {
+    for g in a.graphics { if g == host { return true } }
+    false
+}
+
+/// Whether the engine for calls is to be started with the graphics card: one of its open tabs wants it.
+pub fn App.wants_graphics(a: App) -> bool {
+    for t in a.tabs { if t.live && t.media && a.with_graphics(platelet.url.host(t.url)) { return true } }
+    false
+}
+
+/// A page said that it cannot go on without WebGPU. Asked once for each site and run, and never again
+/// after a "never".
+fn App.gpu_wanted(mut a: App, id: u64, host: str) {
+    let t = a.tab_of(id) ?? return
+    if a.tabs[t].alone || a.tabs[t].media || host.is_empty() || platelet.url.host(a.tabs[t].url) != host { return }
+    // A question still open in a tab behind moves to the one that asks now.
+    for i in 0..a.questions.len() { if a.questions[i].kind == "webgpu" && a.questions[i].host == host { a.questions[i].tab = id; return } }
+    for h in a.gpu_asked { if h == host { return } }
+    for x in a.allowed { if x.host == host && x.kind == "webgpu" { return } }
+    a.gpu_asked.push(host.clone())
+    a.questions.push(Question { tab: id, seq: 0, kind: "webgpu", host: host.clone(), text: "", preset: "" })
+}
+
+/// Opens the site in front with WebGPU, from now on.
+fn App.use_graphics(mut a: App) {
+    let t = a.active
+    let host = platelet.url.host(a.tabs[t].url)
+    if !platelet.keep.on_web(a.tabs[t].url) || host.is_empty() { a.toast = "Only pages of the web can use WebGPU."; return }
+    if a.tabs[t].alone { a.toast = "Private tabs have no WebGPU."; return }
+    let i: u64 = 0
+    while i < a.questions.len() { if a.questions[i].kind == "webgpu" && a.questions[i].host == host { let _ = a.questions.remove(i) ?? return } else { i += 1 } }
+    if !a.with_graphics(host) { a.graphics.push(host.clone()) }
+    a.learn(host, .Media, true)
+    a.save()
+    if a.media is .Missing { a.offer = .Open; return }
+    a.load(0)
+}
+
+/// Ends an engine for calls that runs without the graphics card, if the tab in front wants one that does.
+/// The tab loads once it is gone. A call in another tab is not cut off for that.
+fn App.restart_for_graphics(mut a: App) -> bool {
+    let t = a.active
+    if a.graphics_on || !(a.media is .On || a.media is .Starting) || !a.with_graphics(platelet.url.host(a.tabs[t].url)) { return false }
+    for i in 0..a.tabs.len() {
+        if i != t && a.tabs[i].live && a.tabs[i].media { a.toast = "For WebGPU, close the other tabs that use the engine for calls, then reload."; return false }
+    }
+    a.tabs[t].live = false
+    a.tabs[t].loud = false
+    a.again = a.tabs[t].id
+    a.media_out.push("quit")
+    a.hide()
+    a.status = .Loading
+    true
+}

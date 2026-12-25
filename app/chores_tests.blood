@@ -1,0 +1,61 @@
+namespace platelet.chores
+
+test "answers from the Bitwarden process are read" {
+    assert signed_in("open 7") is .Vault { state: .Open, .. }
+    if signed_in("code 0 your authenticator app") is .Vault { state: .Code { kind, place }, .. } { assert kind == 0 && place == "your authenticator app" } else { assert false }
+    if signed_in("code -1 your email") is .Vault { state: .Code { kind, .. }, .. } { assert kind == -1 } else { assert false }
+    if signed_in("error Username or password is incorrect.") is .Vault { state: .SignedOut, why } { assert why == "Username or password is incorrect." } else { assert false }
+}
+
+test "a login line gives back what was sealed" {
+    let l = login_of("login Mail\tme\ta\\tb\\\\c") ?? Login { name: "", user: "", pass: "" }
+    assert l.name == "Mail" && l.user == "me" && l.pass == "a\tb\\c"
+    assert login_of("end") is .None
+}
+
+test "extension addresses and catalogue answers are read" {
+    assert (addon_slug("https://addons.mozilla.org/en-US/firefox/addon/refined-github-/?x=1") ?? "") == "refined-github-"
+    assert (addon_slug(" sponsorblock ") ?? "") == "sponsorblock"
+    assert addon_slug("https://evil.org/addon/x/") is .None && addon_slug("../x") is .None
+    let a = read_addon("Some_Thing", "{\"name\":{\"de\":\"Ding\",\"en-US\":\"Thing\"},\"default_locale\":\"de\",\"current_version\":{\"version\":\"1.2\",\"file\":{\"url\":\"u\",\"hash\":\"h\",\"permissions\":[\"storage\",\"webRequestBlocking\"]}}}")?
+    assert a.slug == "some-thing" && a.name == "Ding" && a.version == "1.2" && a.wants.len() == 2
+    assert !hopeless(a.slug, a.wants).is_empty() && hopeless("violentmonkey", a.wants).is_empty()
+    assert doubt("violentmonkey", ["webRequest"]).is_empty() && !doubt("tree-style-tab", []).is_empty()
+    assert doubt("new-one", ["storage", "proxy", "webRequest"]).is_empty() && doubt("new-one", ["storage"]).is_empty()
+    assert !doubt("new-one", ["proxy", "contextualIdentities"]).is_empty()
+    // Handing logins to a proxy takes a right that is of no use to others here.
+    assert hopeless("new-one", ["proxy", "webRequestBlocking"]).is_empty()
+    assert !hopeless("new-one", ["proxy", "webRequestBlocking", "contextualIdentities"]).is_empty()
+    assert !hopeless("new-one", ["proxy", "nativeMessaging"]).is_empty()
+    assert outward(.Guess { url: "", typed: "" }) && !outward(.Save { path: "", text: "" })
+    assert hex([0, 171]) == "00ab"
+}
+
+test "addresses in Chrome's store lead to an id" {
+    let id = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+    assert platelet.chores.addon_slug("https://chromewebstore.google.com/detail/dark-reader/$id?hl=en") == .Some(id.clone())
+    assert platelet.chores.addon_slug("https://chromewebstore.google.com/detail/$id") == .Some(id.clone())
+    assert platelet.chores.addon_slug("https://chromewebstore.google.com/category/extensions") == .None
+    assert platelet.chores.from_chrome(id) && !platelet.chores.from_chrome("darkreader")
+}
+
+test "a manifest tells name, version and wishes" {
+    let text = "{\"name\":\"__MSG_appName__\",\"version\":\"1.2\",\"permissions\":[\"storage\",\"webRequestBlocking\"],\"host_permissions\":[\"https://a.example/*\"],\"content_scripts\":[{\"matches\":[\"<all_urls>\"]}]}"
+    let x = platelet.chores.read_manifest("id", text, "{\"appname\":{\"message\":\"Cells\"}}")?
+    assert x.name == "Cells" && x.version == "1.2"
+    assert x.wants == ["storage", "https://a.example/*", "<all_urls>"]
+}
+
+test "a zip that is none gives nothing" {
+    let junk: Vec<u8> = Vec.filled<u8>(200, 80)
+    assert platelet.chores.packed(junk, "manifest.json") == .None
+}
+
+test "a menu entry holds whatever a page calls itself" {
+    assert platelet.chores.app_file("a.example") == "platelet-app-a.example"
+    assert platelet.chores.app_file("../x y") == "platelet-app-.._x_y"
+    assert platelet.chores.exec_word("https://a.example/?q=%20") == "\"https://a.example/?q=%%20\""
+    let text = platelet.chores.entry_text("/opt/p", "", "Mail\nExec=rm", "https://a.example/", "/i.png")
+    assert text.contains("\nName=Mail Exec=rm\n")
+    assert text.contains("\nExec=\"/opt/p\" --app \"https://a.example/\"\n")
+}

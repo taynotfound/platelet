@@ -1,0 +1,4 @@
+* text=auto eol=lf
+# Kept exactly as Dark Reader publishes it, CRLF line ends and all. Do not convert it.
+engine/third_party/darkreader.js -text whitespace=cr-at-eol
+*.png binary

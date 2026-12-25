@@ -1,0 +1,85 @@
+/// What the reader takes along to another browser, in forms others read.
+namespace platelet.borrow
+
+fn html(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// A field of a table. Quotes are doubled, as every program for tables expects.
+fn cell(s: str) -> str { "\"${s.replace("\"", "\"\"")}\"" }
+
+fn quoted(s: str) -> str {
+    let out: Vec<u8> = [34]
+    let hex = "0123456789abcdef"
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == '\\' { out.push(92); out.push(c) }
+        else if c < 32 { for b in [92u8, 117, 48, 48] { out.push(b) }; out.push(hex.byte((c / 16).to_u64())); out.push(hex.byte((c % 16).to_u64())) }
+        else { out.push(c) }
+    }
+    out.push(34)
+    platelet.doc.decode(out)
+}
+
+const TOP: str = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n"
+
+fn link(m: platelet.keep.Mark, deep: u64) -> str { "${"    ".repeat(deep)}<DT><A HREF=\"${html(m.url)}\">${html(if m.title.is_empty() { m.url.clone() } else { m.title.clone() })}</A>\n" }
+
+fn shelf_html(marks: Vec<platelet.keep.Mark>, shelf: str, deep: u64, mut out: str) {
+    if deep > 50 { return }
+    for f in folders(marks, shelf) {
+        let inner = if shelf.is_empty() { f.0.clone() } else { "$shelf / ${f.0}" }
+        let pad = "    ".repeat(deep)
+        out.push("$pad<DT><H3>${html(f.0)}</H3>\n$pad<DL><p>\n")
+        shelf_html(marks, inner, deep + 1, mut out)
+        out.push("$pad</DL><p>\n")
+    }
+    for m in marks { if m.folder == shelf { out.push(link(m, deep)) } }
+}
+
+/// The file of bookmarks that every browser reads and writes.
+pub fn marks_html(marks: Vec<platelet.keep.Mark>) -> str {
+    let out = TOP.clone()
+    shelf_html(marks, "", 1, mut out)
+    out.push("</DL><p>\n")
+    out
+}
+
+/// Open tabs as such a file, a folder for each group.
+pub fn tabs_html(tabs: Vec<platelet.keep.Open>, groups: Vec<platelet.keep.Group>) -> str {
+    let marks: Vec<platelet.keep.Mark> = []
+    for t in tabs {
+        if !platelet.keep.on_web(t.url) { continue }
+        let folder = "Tabs"
+        for g in groups { if g.id == t.group && g.id > 0 { folder = g.name.replace(" / ", " - ") } }
+        marks.push(platelet.keep.Mark { url: t.url.clone(), title: t.title.clone(), folder })
+    }
+    marks_html(marks)
+}
+
+/// The same as a backup of the Firefox extension Simple Tab Groups.
+pub fn tabs_json(tabs: Vec<platelet.keep.Open>, groups: Vec<platelet.keep.Group>) -> str {
+    let out = "{\"version\":\"5.5\",\"pinnedTabs\":["
+    let first = true
+    for t in tabs { if t.pinned && platelet.keep.on_web(t.url) { if !first { out.push(",") }; first = false; out.push("{\"url\":${quoted(t.url)},\"title\":${quoted(t.title)}}") } }
+    out.push("],\"groups\":[")
+    let one = true
+    for k in 0..groups.len() + 1 {
+        // The tabs in no group come first, as a group called Tabs.
+        let id = if k == 0 { 0 } else { groups[k - 1].id }
+        if k > 0 && id == 0 { continue }
+        let list = ""
+        for t in tabs { if t.group == id && !t.pinned && platelet.keep.on_web(t.url) { if !list.is_empty() { list.push(",") }; list.push("{\"url\":${quoted(t.url)},\"title\":${quoted(t.title)}}") } }
+        if list.is_empty() { continue }
+        if !one { out.push(",") }
+        one = false
+        out.push("{\"title\":${quoted(if k == 0 { "Tabs" } else { groups[k - 1].name })},\"tabs\":[$list]}")
+    }
+    out.push("]}\n")
+    out
+}
+
+/// History as a table: seconds since 1970, how often, address and title.
+pub fn visits_csv(visits: Vec<platelet.keep.Visit>) -> str {
+    let out = "last_visit,visits,url,title\n"
+    for v in visits { out.push("${v.at},${v.count},${cell(v.url)},${cell(v.title)}\n") }
+    out
+}
