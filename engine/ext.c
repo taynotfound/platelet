@@ -1949,6 +1949,8 @@ static void prepare(WebKitWebContext *c) {
     webkit_web_context_register_uri_scheme(c, SCHEME, on_scheme, NULL, NULL);
 }
 
+void ext_prepare(WebKitWebContext *c) { prepare(c); }
+
 void ext_start(WebKitWebContext *c, const char *shim, const ExtHost *h) {
     context = c;
     host = *h;

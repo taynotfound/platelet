@@ -7,7 +7,7 @@ pub const SLOT: u32 = 1
 pub const ASIDE_SLOT: u32 = 2
 
 @derive(Copy, Eq)
-enum Icon { Back, Forward, Reload, Close, Plus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye }
+enum Icon { Back, Forward, Reload, Close, Plus, Minus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye }
 
 fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
 
@@ -37,6 +37,7 @@ fn paint_at(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color, k: f32, dx: f32, dy
             c.line(spot(k, dx, dy, 5.5, 5.5), spot(k, dx, dy, 14.5, 14.5), st)
             c.line(spot(k, dx, dy, 14.5, 5.5), spot(k, dx, dy, 5.5, 14.5), st)
         }
+        .Minus => c.line(spot(k, dx, dy, 4.0, 10.0), spot(k, dx, dy, 16.0, 10.0), st)
         .Plus => {
             c.line(spot(k, dx, dy, 10.0, 4.0), spot(k, dx, dy, 10.0, 16.0), st)
             c.line(spot(k, dx, dy, 4.0, 10.0), spot(k, dx, dy, 16.0, 10.0), st)
@@ -358,7 +359,7 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
             v.on_input { move e => tab_input(e, i) }
             if !a.tabs[i].pinned { v.on_drag { e => drop_tab(e, i, each + 4.0, false) } }
         }
-        icon_button(mut v, s, "new", .Plus, if a.style.tight { 30.0 } else { 36.0 }, true, s.surface_container, .NewTab)
+        icon_button(mut v, s, "new", .Plus, if a.style.tight { 30.0 } else { 36.0 }, true, s.frame, .NewTab)
     }
 }
 
@@ -370,7 +371,7 @@ fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     v.col("side", ui.Box { w: .Fixed(w), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(s.frame), clip_children: true }) }) { mut v =>
         if thin {
             icon_button(mut v, s, "wide", .Sidebar, 40.0, true, s.surface_container, .LookPart { part: .Narrow })
-            icon_button(mut v, s, "new", .Plus, 40.0, true, s.surface_container, .NewTab)
+            icon_button(mut v, s, "new", .Plus, 40.0, true, s.frame, .NewTab)
         } else {
             v.row("head", ui.Box { h: .Fixed(40.0), align: .Center, gap: 4.0 }) { mut v =>
                 let st = v.style(ui.Style { bg: .Some(s.surface_container_highest), radius: s.pill(), hover_bg: .Some(platelet.theme.state(s.surface_container_highest, s.on_surface, 0.08)) })
@@ -443,8 +444,17 @@ fn drop_tab(e: ui.DragEvent, ix: u64, each: f32, down: bool) -> Option<platelet.
     if by == 0 { .None } else { .Some(.MoveTab { ix, by }) }
 }
 
-/// A site's own picture, or a letter for one that has none.
+/// The picture of tab `i`, over a line in the colour of its container.
 fn face(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64) {
+    let j = a.jar(a.tabs[i].jar) ?? { bare_face(a, mut v, s, i); return }
+    v.col("jarred", ui.Box { w: .Fixed(20.0), h: .Fixed(26.0), gap: 2.0 }) { mut v =>
+        bare_face(a, mut v, s, i)
+        v.rect("jar", ui.Box { w: .Fixed(20.0), h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(platelet.state.PAINTS[j.paint], 1.0)), radius: s.r(2.0) }) })
+    }
+}
+
+/// A site's own picture, or a letter for one that has none.
+fn bare_face(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64) {
     if a.tabs[i].alone { v.canvas_static("eye", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Eye, s.tertiary) }; return }
     if platelet.url.own(a.tabs[i].url) is .Some(_) { v.canvas_static("own", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, tile_icon(a.tabs[i].url), s.primary) }; return }
     picture(a, mut v, s, platelet.url.host(a.tabs[i].url))
@@ -515,6 +525,15 @@ fn toolbar(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
 /// What the start of the address says: a lock, or a warning that others can read along.
 fn trust(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     let t = a.tabs[a.active]
+    if a.jar(t.jar) is .Some(j) {
+        let name = fit(mut v, j.name, 90.0, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        v.row("container", ui.Box { h: .Fixed(26.0), w: .Fixed(v.measure_text(name, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) + 38.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container_highest), radius: s.pill() }) }) { mut v =>
+            jar_dot(mut v, s, j.paint, 10.0)
+            words(mut v, "t", name, 12.0, ui.FACE_SEMIBOLD, s.on_surface)
+        }
+        v.on_click(.Do { text: "container" })
+        v.spacer("jar-gap", .Fixed(8.0), .Fixed(1.0))
+    }
     if a.editing || !platelet.keep.on_web(t.url) { return }
     if t.alone { v.row("alone", ui.Box { w: .Fixed(28.0), h: .Fixed(20.0) }) { mut v => v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Eye, s.tertiary) } } }
     if t.url.starts_with("https://") && !t.mixed {
@@ -1920,6 +1939,7 @@ fn foot(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
         v.space()
         if t.percent < 100 && a.status is .Web { words(mut v, "p", "${t.percent}%", 12.0, ui.FACE_MONO, s.primary) }
         if t.alone { words(mut v, "a", "private", 12.0, ui.FACE_MEDIUM, s.primary) }
+        if a.jar(t.jar) is .Some(j) { jar_dot(mut v, s, j.paint, 10.0); words(mut v, "j", fit(mut v, j.name, 80.0, ui.Font.sized(12.0, ui.FACE_MEDIUM)), 12.0, ui.FACE_MEDIUM, s.primary) }
         let mode = if a.insert { "all keys to the page".clone() } else if !a.hinting.is_empty() { "pick a link".clone() } else if !a.chord.is_empty() { a.chord.clone() } else if a.reading { "reader".clone() } else { "".clone() }
         if !mode.is_empty() { words(mut v, "m", mode, 12.0, ui.FACE_MONO, s.primary) }
     }
@@ -2025,6 +2045,9 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
         for ch in chars(['n', 'N']) { v.key(.Char { ch }, more, .NewPrivate) }
         for ch in chars(['p', 'P']) { v.key(.Char { ch }, more, .Do { text: "palette" }) }
         for ch in chars(['e', 'E']) { v.key(.Char { ch }, more, .Groups { mover: 0 }) }
+        let both = ui.Mods { cmd: true, opt: true }
+        v.key(.PageDown, both, .Do { text: "group-next" })
+        v.key(.PageUp, both, .Do { text: "group-previous" })
         for ch in chars(['i', 'I']) { v.key(.Char { ch }, more, .Inspect) }
         for ch in chars(['g', 'G']) { v.key(.Char { ch }, more, .FindPrevious) }
         for ch in chars(['b', 'B', 'o', 'O']) { v.key(.Char { ch }, more, .Open { url: "platelet://bookmarks" }) }

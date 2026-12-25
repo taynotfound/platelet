@@ -1,0 +1,190 @@
+/// Changing how a site looks: something on the page is picked and changed with buttons, and the same style
+/// sheet can be written by hand below them. Both work on one file, `sites/HOST.css`.
+namespace platelet.state
+
+/// The room the buttons take above the written style.
+pub const STYLE_MENU: f32 = 268.0
+
+/// The colours to pick from. Any other can be written by hand.
+pub const SWATCHES: [u32; 11] = [0xFFFFFF, 0xC9C9CF, 0x6E6E78, 0x17171A, 0xE5484D, 0xF5922F, 0xF2C94C, 0x3FB56B, 0x2FA9B8, 0x4C7DF0, 0x9B63E8]
+pub const FACES: [str; 8] = ["Site", "", "Sans", "sans-serif", "Serif", "serif", "Mono", "monospace"]
+
+pub struct Restyle {
+    pub on: bool = false
+    /// The site whose sheet is in the field, "?" before one was read.
+    pub site: str = "?"
+    /// What is to be written, and whether a write is under way.
+    pub text: str = ""
+    pub dirty: bool = false
+    pub busy: bool = false
+    /// The next click on the page picks a part.
+    pub picking: bool = false
+    pub parts: Vec<platelet.css.Part> = []
+    pub part: u64 = 0
+    /// Every part like the picked one, not only this one.
+    pub all: bool = false
+    /// The colours are for the ground, not for the words.
+    pub ground: bool = false
+}
+
+pub enum StyleDo {
+    Open
+    Pick
+    Outer
+    Inner
+    All { on: bool }
+    Ground { on: bool }
+    Paint { rgb: Option<u32> }
+    Step { prop: str, by: i64 }
+    Face { ix: u64 }
+    Bold
+    Hide
+    Undo
+    Clear
+    File
+}
+
+/// The site that can be styled now, or "". A private tab leaves no file behind that would say where it was.
+pub fn App.style_site(a: App) -> str {
+    let t = a.tabs[a.active]
+    if t.alone || !platelet.keep.on_web(t.url) { "" } else { platelet.url.host(t.url) }
+}
+
+fn App.style_path(a: App, site: str) -> str { "${a.past.folder}/sites/$site.css" }
+
+/// The rule the buttons change.
+pub fn App.style_rule(a: App) -> str {
+    let r = a.aside.restyle
+    if r.part >= r.parts.len() { "" } else if r.all { r.parts[r.part].all.clone() } else { r.parts[r.part].only.clone() }
+}
+
+/// What the rule says for `prop`, or "".
+pub fn App.style_value(a: App, prop: str) -> str { platelet.css.value(a.aside.pad.text, a.style_rule(), prop) }
+
+/// The size a button counts from: the reader's own, or what the page shows.
+pub fn App.style_number(a: App, prop: str) -> i64 {
+    let r = a.aside.restyle
+    if r.part >= r.parts.len() { return 0 }
+    let p = r.parts[r.part]
+    platelet.css.pixels(a.style_value(prop), match prop { "font-size" => p.size, "padding" => p.pad, _ => p.round })
+}
+
+fn App.style_put(mut a: App, prop: str, to: str) {
+    let rule = a.style_rule()
+    if rule.is_empty() { a.toast = "Pick something on the page first."; return }
+    a.style_text(platelet.css.put(a.aside.pad.text, rule, prop, to))
+}
+
+/// Puts a whole new sheet into the field, as one step that can be taken back.
+fn App.style_text(mut a: App, text: str) {
+    if text == a.aside.pad.text { return }
+    a.aside.pad.anchor = 0
+    a.aside.pad.caret = a.aside.pad.text.len()
+    if a.aside.pad.put(text) { a.noted() }
+}
+
+fn App.style_show(mut a: App) {
+    let rule = a.style_rule()
+    if !rule.is_empty() { a.tell("pick-show ${a.tabs[a.active].id} ${platelet.web.escape(rule)}") }
+}
+
+pub fn App.style_do(mut a: App, move what: StyleDo) {
+    match move what {
+        .Open => {
+            let site = a.style_site()
+            if site.is_empty() { a.toast = if a.tabs[a.active].alone { "Styles are not kept for private tabs." } else { "There is no site here to style." }; return }
+            if a.helper is .Missing { a.toast = "This needs the full engine, which is not installed."; return }
+            a.open_aside()
+            a.aside.notes = true
+            a.aside.choosing = false
+            a.aside.keys = false
+            a.aside.restyle.on = true
+            a.aside.restyle.site = "?"
+            a.aside.stale = true
+            // The light engine draws no styles of a site's or the reader's making.
+            if !a.tabs[a.active].full { a.learn(site, .Full, true); a.load(0) }
+            else if a.tabs[a.active].media { a.toast = "The engine for calls takes no styles of your own." }
+            a.save()
+        }
+        .Pick => {
+            if a.aside.restyle.picking { a.tell("pick-off ${a.tabs[a.active].id}"); a.aside.restyle.picking = false; return }
+            if a.in_full() { a.aside.restyle.picking = true; a.aside.keys = false; a.toast = "Click a part of the page. Escape stops." }
+        }
+        .Outer => { if a.aside.restyle.part + 1 < a.aside.restyle.parts.len() { a.aside.restyle.part += 1; a.style_show() } }
+        .Inner => { if a.aside.restyle.part > 0 { a.aside.restyle.part -= 1; a.style_show() } }
+        .All { on } => { a.aside.restyle.all = on; a.style_show() }
+        .Ground { on } => a.aside.restyle.ground = on
+        .Paint { rgb } => {
+            let to = if rgb is .Some(c) { "#${platelet.look.hex(c).replace("#", "")}" } else { "" }
+            a.style_put(if a.aside.restyle.ground { "background-color" } else { "color" }, to)
+        }
+        .Step { prop, by } => {
+            let n = a.style_number(prop) + by
+            let least: i64 = if prop == "font-size" { 6 } else { 0 }
+            a.style_put(prop, "${if n < least { least } else if n > 200 { 200 } else { n }}px")
+        }
+        .Face { ix } => { if ix * 2 + 1 < FACES.len() { a.style_put("font-family", FACES[ix * 2 + 1]) } }
+        .Bold => {
+            let r = a.aside.restyle
+            let was = if r.part < r.parts.len() { r.parts[r.part].bold } else { false }
+            let now = a.style_value("font-weight")
+            a.style_put("font-weight", if now.is_empty() { if was { "400" } else { "700" } } else { "" })
+        }
+        .Hide => a.style_put("display", if a.style_value("display") == "none" { "" } else { "none" })
+        .Undo => { if a.aside.pad.take_back() { a.noted() } }
+        .Clear => a.style_text("")
+        .File => a.edit_style()
+    }
+}
+
+/// Gives the field back to the notes.
+fn App.style_leave(mut a: App) {
+    if !a.aside.restyle.on { return }
+    if a.aside.restyle.picking { a.tell("pick-off ${a.tabs[a.active].id}"); a.aside.restyle.picking = false }
+    a.aside.restyle.on = false
+    a.aside.site = "?"
+    a.aside.pad = platelet.aside.Pad {}
+    a.aside.top = 0
+    a.aside.stale = true
+}
+
+/// The engine's answer to a click while picking.
+pub fn App.style_picked(mut a: App, text: str) {
+    a.aside.restyle.parts = platelet.css.read_parts(text)
+    a.aside.restyle.part = 0
+    if a.aside.restyle.parts.len() == 0 { a.toast = "That could not be picked."; return }
+    a.style_show()
+}
+
+/// Whether the field has to be filled from a file, and from which. "" for none.
+pub fn App.style_wants(a: App) -> str {
+    let r = a.aside.restyle
+    if !r.on || r.dirty || r.busy || r.site == a.style_site() || a.style_site().is_empty() || a.past.folder.is_empty() { return "" }
+    a.style_path(a.style_site())
+}
+
+pub fn App.style_read(mut a: App, text: str) {
+    let site = a.style_site()
+    a.aside.restyle.site = site
+    a.aside.restyle.parts = []
+    a.aside.restyle.part = 0
+    a.aside.pad = platelet.aside.pad(text)
+    a.aside.top = 0
+    a.aside.stale = true
+}
+
+/// Sends a changed sheet to be written. One at a time, so that the last one stays.
+pub fn App.style_write(mut a: App) {
+    let site = a.aside.restyle.site.clone()
+    if !a.aside.restyle.dirty || a.aside.restyle.busy || site == "?" || site.is_empty() || a.past.folder.is_empty() { return }
+    let text = a.aside.restyle.text.clone()
+    a.aside.restyle.dirty = false
+    a.aside.restyle.busy = true
+    a.chore(.Sheet { path: a.style_path(site), text })
+}
+
+pub fn App.style_written(mut a: App, ok: bool) {
+    a.aside.restyle.busy = false
+    if !ok { a.toast = "The style could not be saved."; return }
+    if a.helper is .On { a.out.push("styles ") }
+}

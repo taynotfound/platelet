@@ -125,14 +125,16 @@ class Push {
         if (!v || !frame || frame !== event.sender.mainFrame || !safe(frame.origin)) return no('NotAllowedError', 'Not for this page.');
         const origin = frame.origin;
         if (!within(scope, origin)) return no('SecurityError', 'That is another site.');
+        // Messages come in through the usual session, so a container has none: its subscription would live outside it.
+        const shut = v.alone || v.jar > 0;
         const shown = s => s && { endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth, key: s.key };
-        if (what === 'get') return { sub: shown(v.alone ? null : this.current(origin, scope)) };
-        if (what === 'state') { const k = v.alone ? false : this.h.known('notifications', host(origin)); return { state: k === undefined ? 'prompt' : k ? 'granted' : 'denied' }; }
-        if (what === 'drop') { const s = v.alone ? null : this.current(origin, scope); if (s) this.drop(s); return { gone: !!s }; }
+        if (what === 'get') return { sub: shown(shut ? null : this.current(origin, scope)) };
+        if (what === 'state') { const k = shut ? false : this.h.known('notifications', host(origin)); return { state: k === undefined ? 'prompt' : k ? 'granted' : 'denied' }; }
+        if (what === 'drop') { const s = shut ? null : this.current(origin, scope); if (s) this.drop(s); return { gone: !!s }; }
         if (what !== 'subscribe') return no('NotSupportedError', 'Unknown.');
         // Nothing of a private tab may outlive it. The words are those of a reader who said no, as a page is not told
         // that its tab is private.
-        if (v.alone) return no('NotAllowedError', 'Registration failed - permission denied');
+        if (shut) return no('NotAllowedError', 'Registration failed - permission denied');
         if (!this.on) { this.h.say(`push-off ${v.id} ${host(origin)}`); return no('AbortError', 'Registration failed - push service not available'); }
         if (key && !good_key(key)) return no('InvalidAccessError', 'The applicationServerKey is not valid.');
         const old = this.current(origin, scope);

@@ -1,0 +1,144 @@
+/// Small changes to a style sheet someone may also write by hand: one property of one rule at a time,
+/// with everything else left as it is.
+namespace platelet.css
+
+/// Where a rule lies: its selector starts at `from`, its braces are at `open` and `close`.
+struct Rule { from: u64, open: u64, close: u64 }
+
+/// The mark of what was hidden by pointing at it. The engine looks for it to bring things back.
+const BY_HAND: str = " /* hidden by hand */"
+
+/// The place after a string or a comment that starts at `i`, or `i` when none does.
+fn past(text: str, i: u64) -> u64 {
+    let c = text.byte(i)
+    if c == '/' && i + 1 < text.len() && text.byte(i + 1) == '*' {
+        let end = text[i + 2..text.len()].find("*/") ?? return text.len()
+        return i + 2 + end + 2
+    }
+    if c != '"' && c != '\'' { return i }
+    let k = i + 1
+    while k < text.len() {
+        if text.byte(k) == '\\' { k += 2; continue }
+        if text.byte(k) == c || text.byte(k) == '\n' { return k + 1 }
+        k += 1
+    }
+    text.len()
+}
+
+/// The rules that stand on their own, not those inside `@media` and the like.
+fn rules(text: str) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    let i: u64 = 0
+    let from: u64 = 0
+    let open: u64 = 0
+    let depth: u64 = 0
+    while i < text.len() {
+        let next = past(text, i)
+        if next > i {
+            if depth == 0 && text.byte(i) == '/' && text[from..i].trim().is_empty() { from = next }
+            i = next
+            continue
+        }
+        let c = text.byte(i)
+        if c == '{' { if depth == 0 { open = i }; depth += 1 }
+        else if c == '}' && depth > 0 { depth -= 1; if depth == 0 { out.push(Rule { from, open, close: i }); from = i + 1 } }
+        else if c == ';' && depth == 0 { from = i + 1 }
+        i += 1
+    }
+    out
+}
+
+/// The last rule for `selector` that was not made by hiding something.
+fn rule_for(text: str, selector: str) -> Option<Rule> {
+    let found: Option<Rule> = .None
+    for r in rules(text) {
+        if text[r.from..r.open].trim() != selector || text[r.close + 1..text.len()].starts_with(BY_HAND) { continue }
+        found = .Some(Rule { from: r.from, open: r.open, close: r.close })
+    }
+    found
+}
+
+/// What stands between the braces, one declaration or comment each.
+fn parts(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let from: u64 = 0
+    let deep: u64 = 0
+    while i < body.len() {
+        let next = past(body, i)
+        if next > i { i = next; continue }
+        let c = body.byte(i)
+        if c == '(' { deep += 1 }
+        if c == ')' && deep > 0 { deep -= 1 }
+        if c == ';' && deep == 0 { let p = body[from..i].trim(); if !p.is_empty() { out.push(p.clone()) }; from = i + 1 }
+        i += 1
+    }
+    let p = body[from..body.len()].trim()
+    if !p.is_empty() { out.push(p.clone()) }
+    out
+}
+
+fn is_for(part: str, prop: str) -> bool {
+    let colon = part.find(":") ?? return false
+    part[0..colon].trim() == prop
+}
+
+/// What `selector` has for `prop`, without `!important`, or "".
+pub fn value(text: str, selector: str, prop: str) -> str {
+    let r = rule_for(text, selector) ?? return ""
+    let out = ""
+    for p in parts(text[r.open + 1..r.close]) {
+        if !is_for(p, prop) { continue }
+        let colon = p.find(":") ?? continue
+        let said: str = p[colon + 1..p.len()].clone()
+        out = said.replace("!important", "").trim().clone()
+    }
+    out
+}
+
+/// The sheet with `prop` set for `selector`, or taken out when `to` is "". A rule left empty goes too.
+pub fn put(text: str, selector: str, prop: str, to: str) -> str {
+    if selector.is_empty() || selector.contains("{") || selector.contains("}") { return text.clone() }
+    let lines = ""
+    let done = to.is_empty()
+    let r = rule_for(text, selector) ?? {
+        if done { return text.clone() }
+        let gap = if text.is_empty() || text.ends_with("\n\n") { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
+        return "$text$gap$selector {\n    $prop: $to !important;\n}\n"
+    }
+    for p in parts(text[r.open + 1..r.close]) {
+        if !is_for(p, prop) { lines.push("    $p;\n"); continue }
+        if !done { lines.push("    $prop: $to !important;\n"); done = true }
+    }
+    if !done { lines.push("    $prop: $to !important;\n") }
+    if lines.is_empty() {
+        let before: str = text[0..r.from].trim().clone()
+        let after: str = text[r.close + 1..text.len()].trim().clone()
+        return if before.is_empty() { if after.is_empty() { "" } else { "$after\n" } } else if after.is_empty() { "$before\n" } else { "$before\n\n$after\n" }
+    }
+    "${text[0..r.open]}{\n$lines}${text[r.close + 1..text.len()]}"
+}
+
+/// One part of a page as the engine describes it: how to name it alone, how to name all like it, and how it looks now.
+pub struct Part { pub only: str, pub all: str, pub count: u64, pub label: str, pub size: i64, pub pad: i64, pub round: i64, pub bold: bool }
+
+/// The picked part and the ones around it, from the inside out.
+pub fn read_parts(text: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for l in text.split("\n") {
+        let p = l.split("\t")
+        if p.len() != 8 || p[0].is_empty() || p[0].contains("{") || p[1].contains("{") { continue }
+        let n = whole(p[4])
+        out.push(Part { only: p[0].clone(), all: p[1].clone(), count: std.num.parse_u64(p[2]) ?? 1, label: p[3].clone(), size: n, pad: whole(p[5]), round: whole(p[6]), bold: p[7] == "1" })
+    }
+    out
+}
+
+fn whole(text: str) -> i64 { let n = std.num.parse_u64(text) ?? return 0; if n > 9999 { 0 } else { n.to_i64() } }
+
+/// The number at the start of a value such as `18px`, or `or` when there is none.
+pub fn pixels(value: str, or: i64) -> i64 {
+    if !value.ends_with("px") { return or }
+    let n = std.num.parse_u64(value[0..value.len() - 2]) ?? return or
+    if n > 9999 { or } else { n.to_i64() }
+}

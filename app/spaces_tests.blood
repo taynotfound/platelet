@@ -50,3 +50,139 @@ test "the age of a tab outlives the run, and the choice stays on this computer" 
     b.retire()
     assert b.tabs.len() == 1 && b.past.old[0].url == "https://a.example/"
 }
+
+fn in_work() -> App {
+    let a = App { helper: .On, media: .Off, next_id: 3, active: 1 }
+    a.tabs = [Tab { id: 1, url: "https://a.example/", full: true, live: true }, Tab { id: 2, url: "https://b.example/", full: true, live: true, jar: 2 }]
+    a.status = .Web
+    a
+}
+
+test "whatever a tab of a container opens stays in the container" {
+    let a = in_work()
+    let c = ui.Cmds.new<Msg>()
+    a.accept_event(.Opened { id: 2, url: "https://c.example/" })
+    assert a.tabs[a.active].jar == 2 && a.out.contains("load-c2 3 https://c.example/")
+    a.accept_event(.OpenedBehind { id: 3, url: "https://d.example/" })
+    a.accept_event(.Popup { id: 3, made: 1000001, url: "https://e.example/" })
+    assert a.tabs[a.active].id == 1000001 && a.tabs[a.active].jar == 2
+    a.update(.Twin { ix: a.active }, mut c)
+    for t in a.tabs { assert (t.id == 1) == (t.jar == 0) }
+    // Typed addresses too, and none of them goes to the light engine.
+    a.visit("https://plain.example/")
+    assert a.tabs[a.active].jar == 2 && a.tabs[a.active].full && a.jobs.is_empty()
+    // Closed and brought back, and over a restart.
+    a.update(.CloseActive, mut c)
+    a.update(.Undo, mut c)
+    assert a.tabs[a.active].jar == 2
+    let b = App {}
+    assert b.restore_tabs(a.session()) && b.tabs[1].jar == 2 && b.tabs[0].jar == 0
+}
+
+test "a container without the full engine sends nothing" {
+    let a = App { helper: .Missing }
+    a.tabs = [Tab { id: 1, jar: 1 }]
+    a.visit("https://a.example/")
+    assert a.status is .Failed { .. } && a.jobs.is_empty()
+}
+
+test "sign-ins go to the engine for calls within their container" {
+    let a = in_work()
+    a.media = .On
+    a.visit("https://meet.google.com/abc")
+    assert a.tabs[1].media && a.out.contains("move-cookies 2 https://meet.google.com/abc")
+    a.accept_event(.Cookies { jar: 2, text: "x" })
+    assert a.media_out.contains("cookies 2 x") && a.media_out.contains("load-c2 2 https://meet.google.com/abc")
+}
+
+test "a site can always open in one container" {
+    let a = in_work()
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Do { text: "container-site" }, mut c)
+    assert a.jar_ruled() && a.out.contains("jar-sites b.example=2")
+    a.update(.Pick { ix: 0 }, mut c)
+    a.visit("https://www.b.example/x")
+    // The page that was there stays, and the site has a tab of its own.
+    assert a.tabs.len() == 3 && a.tabs[0].url == "https://a.example/"
+    assert a.tabs[a.active].jar == 2 && a.out.contains("load-c2 3 https://www.b.example/x")
+    // The engine stopped a page on its way there; a tab made just for it goes.
+    a.update(.Pick { ix: 0 }, mut c)
+    a.accept_event(.Popup { id: 1, made: 1000001, url: "about:blank" })
+    a.accept_event(.Jar { id: 1000001, had: false, url: "https://b.example/in" })
+    assert a.tab_at(1000001) is .None && a.tabs[a.active].jar == 2 && a.tabs[a.active].url == "https://b.example/in"
+    // Private tabs know no containers.
+    a.update(.NewPrivate, mut c)
+    a.visit("https://b.example/")
+    assert a.tabs[a.active].alone && a.tabs[a.active].jar == 0
+    // An empty tab gives way.
+    a.update(.NewTab, mut c)
+    let n = a.tabs.len()
+    a.visit("https://b.example/")
+    assert a.tabs.len() == n && a.tabs[a.active].jar == 2
+}
+
+test "containers are made, kept on this computer and deleted" {
+    let a = in_work()
+    let c = ui.Cmds.new<Msg>()
+    a.form.jar.set("Bank")
+    a.update(.Do { text: "jar-new" }, mut c)
+    a.update(.Do { text: "container bank" }, mut c)
+    assert a.tabs[a.active].jar == 3 && a.tabs[a.active].url == platelet.url.HOME
+    a.jar_sites = [("b.example", 2)]
+    let b = App {}
+    b.restore_settings(a.settings_text())
+    assert b.jars.len() == 3 && b.jars[2].name == "Bank" && b.jar_next == 4 && b.jar_sites.len() == 1
+    assert platelet.keep.stays("container") && platelet.keep.stays("container-site") && platelet.keep.stays("container-next")
+    // Deleting asks twice, closes its tabs and takes its rules along.
+    a.update(.Do { text: "jar-drop 2" }, mut c)
+    assert a.jars.len() == 3
+    a.update(.Do { text: "jar-drop 2" }, mut c)
+    assert a.jars.len() == 2 && a.jar_sites.is_empty() && a.out.contains("drop-jar 2")
+    for t in a.tabs { assert t.jar != 2 }
+    for t in a.past.closed { assert t.jar != 2 }
+}
+
+test "groups are workspaces: only one shows, and commands go around them" {
+    let a = App { helper: .On, now: 100 * DAY }
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Do { text: "group-next" }, mut c)
+    assert a.toast == "There are no tab groups yet."
+    a.groups = [platelet.keep.Group { id: 1, name: "Work" }, platelet.keep.Group { id: 2, name: "Trip" }]
+    a.tabs = [Tab { id: 1, url: "https://pinned.example/", pinned: true }]
+    for i in 0..1500u64 { a.tabs.push(Tab { id: i + 2, url: "https://s$i.example/", group: i % 3, seen: i }) }
+    a.next_id = 2000
+    a.active = 1
+    a.update(.Do { text: "group-next" }, mut c)
+    // The tab last looked at there is in front, and nobody else's page was loaded.
+    assert a.group == 1 && a.tabs[a.active].url == "https://s1498.example/" && a.tabs.len() == 1501
+    let shown: u64 = 0
+    for i in 0..a.tabs.len() { if a.here(i) { shown += 1 } }
+    assert shown == 501
+    a.update(.Do { text: "group-next" }, mut c)
+    assert a.group == 2
+    a.update(.Do { text: "group-next" }, mut c)
+    assert a.group == 0
+    a.update(.Do { text: "group-previous" }, mut c)
+    assert a.group == 2
+    a.update(.Do { text: "groups work" }, mut c)
+    assert a.group == 1
+    a.update(.Do { text: "groups Nowhere" }, mut c)
+    assert a.group == 1 && a.toast == "There is no tab group called Nowhere."
+    // With a pinned tab in front, the group shown still outlives the run.
+    a.pick(0)
+    assert a.group == 1
+    let b = App { helper: .On }
+    assert b.restore_tabs(a.session()) && b.active == 0 && b.group == 1 && b.groups.len() == 2
+}
+
+test "tabs in no group are passed over when there are none" {
+    let a = App { helper: .On, now: DAY }
+    let c = ui.Cmds.new<Msg>()
+    a.groups = [platelet.keep.Group { id: 1, name: "Work" }, platelet.keep.Group { id: 2, name: "Trip" }]
+    a.tabs = [Tab { id: 1, url: "https://a.example/", group: 1 }, Tab { id: 2, url: "https://b.example/", group: 2 }]
+    a.next_id = 3
+    a.group = 2
+    a.active = 1
+    a.update(.Do { text: "group-next" }, mut c)
+    assert a.group == 1 && a.active == 0 && a.tabs.len() == 2
+}

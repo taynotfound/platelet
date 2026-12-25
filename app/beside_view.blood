@@ -36,11 +36,12 @@ fn aside_head(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
     let bar = v.style(ui.Style { bg: .Some(s.surface_container) })
     v.col("head", ui.Box { h: .Fixed(platelet.state.ASIDE_HEAD), style: bar }) { mut v =>
         v.row("top", ui.Box { h: .Fixed(48.0), gap: 3.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            let each = std.num.min<f32>((inner - 16.0 - 3.0 * 36.0 - 12.0) / 2.0, 140.0)
+            let each = std.num.min<f32>((inner - 16.0 - 3.0 * 36.0 - 15.0) / 3.0, 120.0)
             let name = if a.aside.url.is_empty() { "AI" } else { platelet.aside.name_of(a.aside.url) }
             let label = fit(mut v, name, each - 16.0, ui.Font.sized(14.0, ui.FACE_MEDIUM))
-            choice(mut v, s, "page", 0, 2, label, each, !a.aside.notes, aside_say(.ShowPage))
-            choice(mut v, s, "notes", 1, 2, "Notes", each, a.aside.notes, aside_say(.ShowNotes))
+            choice(mut v, s, "page", 0, 3, label, each, !a.aside.notes, aside_say(.ShowPage))
+            choice(mut v, s, "notes", 1, 3, "Notes", each, a.aside.notes && !a.aside.restyle.on, aside_say(.ShowNotes))
+            choice(mut v, s, "restyle", 2, 3, "Style", each, a.aside.restyle.on, style_say(.Open))
             v.space()
             let bg = if a.aside.choosing { s.secondary_container } else { s.surface_container }
             icon_button(mut v, s, "ai", .Globe, 36.0, true, bg, aside_say(.Choose))
@@ -48,6 +49,13 @@ fn aside_head(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
             icon_button(mut v, s, "close", .Close, 36.0, true, s.surface_container, aside_say(.Close))
         }
         v.row("under", ui.Box { h: .Fixed(44.0), gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 4.0 } }) { mut v =>
+            if a.aside.restyle.on {
+                let each = (inner - 28.0) / 3.0
+                tonal(mut v, s, "undo", "Undo", each, style_say(.Undo))
+                tonal(mut v, s, "clear", "Reset site", each, style_say(.Clear))
+                tonal(mut v, s, "file", "Open file", each, style_say(.File))
+                return
+            }
             if a.aside.notes { note_tabs(a, mut v, s, inner - 16.0); return }
             let half = (inner - 22.0) / 2.0
             tonal(mut v, s, "ask", if half < 148.0 { "Ask: page" } else { "Ask about page" }, half, aside_say(.Ask { picked: false }))
@@ -152,7 +160,8 @@ fn note_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
 
 fn aside_notes(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     let width = a.aside_inner()
-    if a.aside.view is .List {
+    if a.aside.restyle.on { style_menu(a, mut v, s) }
+    if !a.aside.restyle.on && a.aside.view is .List {
         v.scroll("notes", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
             if a.aside.book.len() == 0 { note(mut v, s, "none", "Nothing is written down yet.") }
             for i in 0..a.aside.book.len() {
@@ -179,8 +188,8 @@ fn aside_notes(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pla
             let on = platelet.aside.row_of(rows, at)
             let text = a.aside.pad.text
             if text.is_empty() {
-                let which = a.note_site()
-                note(mut v, s, "hint", fit(mut v, if which.is_empty() { "Write anything here." } else { "A note for $which." }, width - 24.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                let which = if a.aside.restyle.on { "" } else { a.note_site() }
+                note(mut v, s, "hint", fit(mut v, if a.aside.restyle.on { "CSS for ${a.style_site()}" } else if which.is_empty() { "Write anything here." } else { "A note for $which." }, width - 24.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
             }
             let last = std.num.min<u64>(rows.len(), a.aside.top + a.note_room())
             for i in a.aside.top..last {

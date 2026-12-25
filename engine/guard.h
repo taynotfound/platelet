@@ -15,7 +15,10 @@ typedef struct {
     void (*dress_all)(void);
 } GuardHost;
 
-void guard_start(const GuardHost *host, WebKitUserContentFilterStore *store, const char *data, const char *icons);
+// USUAL is the data of tabs in no container.
+void guard_start(const GuardHost *host, WebKitUserContentFilterStore *store, const char *data, WebKitWebsiteDataManager *usual);
+// A context keeps its data in DATA and the signs of sites in ICONS. Once for the usual one and each container.
+void guard_folder(const char *data, const char *icons);
 // The engine ends. SITES are those that were to be forgotten in this run, or NULL.
 void guard_end(const GPtrArray *sites);
 // Takes one of its own lines. False if it is none.

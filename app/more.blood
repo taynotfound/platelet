@@ -127,6 +127,7 @@ fn App.tell_media(mut a: App, line: str) {
         a.media_out.push("dns ${a.dns}")
         if a.sweep_on && !a.swept_media { a.media_out.push("sweep ${a.kept_sites()}") }
         a.swept_media = true
+        a.media_out.push(a.jar_line())
         a.media_out.push("signal ${bit(a.signal_on)}")
         for l in a.guard_greeting(true) { a.media_out.push(l.clone()) }
         a.media_out.push("block ${bit(a.extras.block)}")
@@ -151,7 +152,7 @@ pub fn App.media_count(a: App) -> u64 {
     n
 }
 
-fn App.load_verb(a: App, t: u64) -> str { if a.tabs[t].alone { "load-private" } else { "load" } }
+fn App.load_verb(a: App, t: u64) -> str { if a.tabs[t].alone { "load-private" } else if a.tabs[t].jar > 0 { "load-c${a.tabs[t].jar}" } else { "load" } }
 
 /// The sign-ins have arrived, or never will: loads the page that waited for them.
 fn App.moved(mut a: App) {
@@ -240,7 +241,7 @@ fn App.open_from(mut a: App, id: u64, url: str, front: bool) {
     let host = platelet.url.host(url)
     let call = platelet.engine.before(url, host, a.sites) is .Some(.Media) && !(a.media is .Missing)
     // Such addresses are often good for one visit, so they skip the light engine.
-    a.add_beside(from, Tab { id: a.next_id, group: a.tabs[from].group, title: host, url: url.clone(), full: !(a.helper is .Missing) || call, media: call, alone: a.tabs[from].alone }, front)
+    a.add_beside(from, Tab { id: a.next_id, group: a.tabs[from].group, title: host, url: url.clone(), full: !(a.helper is .Missing) || call, media: call, alone: a.tabs[from].alone, jar: if a.tabs[from].alone { 0 } else { a.jar_for(url, a.tabs[from].jar) } }, front)
 }
 
 /// Puts a tab after the ones that `from` already opened, which are those not looked at yet.
@@ -306,7 +307,7 @@ fn App.retitle(mut a: App, t: u64) {
 /// Remembers a tab that is about to close.
 fn App.closed(mut a: App, ix: u64) {
     if a.tabs[ix].alone || a.tabs[ix].url == platelet.url.HOME { return }
-    a.past.closed.push(platelet.keep.Open { url: a.tabs[ix].url.clone(), title: a.tabs[ix].title.clone(), full: a.tabs[ix].full, pinned: a.tabs[ix].pinned })
+    a.past.closed.push(platelet.keep.Open { url: a.tabs[ix].url.clone(), title: a.tabs[ix].title.clone(), full: a.tabs[ix].full, pinned: a.tabs[ix].pinned, jar: a.tabs[ix].jar })
     if a.past.closed.len() > 25 { let _ = a.past.closed.remove(0) ?? return }
 }
 
@@ -319,7 +320,7 @@ pub fn App.session(a: App) -> str {
         if i <= a.active { front = list.len() }
         list.push(a.open_of(i))
     }
-    platelet.keep.write_tabs(front, list, a.groups)
+    "${platelet.keep.write_tabs(front, list, a.groups)}here ${a.group}\n"
 }
 
 /// Seconds until a page nobody looks at leaves memory. It wakes where it was. One still loading
@@ -364,12 +365,13 @@ pub fn App.restore_tabs(mut a: App, text: str) -> bool {
     if s.tabs.is_empty() || (s.tabs.len() == 1 && s.tabs[0].url == platelet.url.HOME) { return false }
     a.tabs = []
     for t in s.tabs {
-        a.tabs.push(Tab { id: a.next_id, url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group, seen: t.seen * 3600 })
+        a.tabs.push(Tab { id: a.next_id, url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group, seen: t.seen * 3600, jar: t.jar })
         a.next_id += 1
     }
     a.groups = s.groups.clone()
     a.active = std.num.min<u64>(s.front, a.tabs.len() - 1)
     a.group = a.tabs[a.active].group
+    if a.tabs[a.active].pinned { a.group = 0; for g in a.groups { if g.id == s.here { a.group = g.id } } }
     for i in 0..a.tabs.len() { if a.tabs[i].full && !(a.media is .Missing) && platelet.engine.before(a.tabs[i].url, platelet.url.host(a.tabs[i].url), a.sites) is .Some(.Media) { a.tabs[i].media = true } }
     a.reopen()
     true
@@ -564,7 +566,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Twin { ix } => {
             if ix >= a.tabs.len() { return }
             let t = a.tabs[ix]
-            a.add_beside(ix, Tab { id: a.next_id, group: t.group, url: t.url.clone(), title: t.title.clone(), back: t.back.clone(), full: t.full, media: t.media, alone: t.alone }, true)
+            a.add_beside(ix, Tab { id: a.next_id, group: t.group, url: t.url.clone(), title: t.title.clone(), back: t.back.clone(), full: t.full, media: t.media, alone: t.alone, jar: t.jar }, true)
         }
         .CloseOthers { ix } => {
             if ix >= a.tabs.len() { return }
@@ -592,7 +594,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Undo => {
             let was = a.past.closed.pop() ?? return
-            a.add_beside(a.active, Tab { id: a.next_id, group: a.group, url: was.url.clone(), title: was.title.clone(), full: was.full, pinned: was.pinned }, true)
+            a.add_beside(a.active, Tab { id: a.next_id, group: a.group, url: was.url.clone(), title: was.title.clone(), full: was.full, pinned: was.pinned, jar: was.jar }, true)
         }
         .PickNumber { n } => {
             let left = n

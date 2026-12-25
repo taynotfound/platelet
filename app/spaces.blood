@@ -51,7 +51,7 @@ pub fn App.retire(mut a: App) {
 /// Tab `ix` as it is kept.
 fn App.open_of(a: App, ix: u64) -> platelet.keep.Open {
     let t = a.tabs[ix]
-    platelet.keep.Open { url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group, seen: t.seen / 3600 }
+    platelet.keep.Open { url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group, seen: t.seen / 3600, jar: t.jar }
 }
 
 /// Whoever does not want tabs kept between runs does not want these on disk either.
@@ -77,5 +77,184 @@ fn App.bring_back(mut a: App, i: u64) {
     if i >= a.past.old.len() { return }
     let t = a.past.old.remove(i) ?? return
     a.save_old()
-    a.add_beside(a.active, Tab { id: a.next_id, group: a.group, url: t.url.clone(), title: t.title.clone(), full: t.full }, true)
+    a.add_beside(a.active, Tab { id: a.next_id, group: a.group, url: t.url.clone(), title: t.title.clone(), full: t.full, jar: t.jar }, true)
+}
+
+// Containers
+
+/// Sites opened in a container have cookies, storage and cache of their own there. `paint` is a place
+/// in PAINTS. Tab.jar has its number, and a tab in no container has 0.
+pub struct Jar { pub id: u64, pub name: str, pub paint: u64 }
+
+/// Their colours, strong enough on light and dark tabs.
+pub const PAINTS: [u32; 8] = [0x2E8BC0, 0xE8761B, 0x3C9D4E, 0xC2489B, 0x7B61D9, 0xD0433F, 0x1F9E94, 0xB08900]
+
+pub fn App.jar(a: App, id: u64) -> Option<Jar> {
+    for j in a.jars { if j.id == id { return .Some(j.clone()) } }
+    // A tab of a container that is not in the list still shows that it is in one.
+    if id > 0 { .Some(Jar { id, name: "Container $id", paint: id % PAINTS.len() }) } else { .None }
+}
+
+/// The container that `url` always opens in, or else `usual`.
+fn App.jar_for(a: App, url: str, usual: u64) -> u64 {
+    if !platelet.keep.on_web(url) { return usual }
+    let host = platelet.url.host(url)
+    for r in a.jar_sites { if host == r.0 || host.ends_with(".${r.0}") { return r.1 } }
+    usual
+}
+
+/// The rules as the engines read them.
+fn App.jar_line(a: App) -> str {
+    let line = "jar-sites"
+    for r in a.jar_sites { line.push(" ${r.0}=${r.1}") }
+    if a.jar_sites.is_empty() { line.push(" ") }
+    line
+}
+
+/// Opens `url` beside tab `ix`, in front and in container `jar`. A tab never changes its container: what it
+/// holds in memory stays with the one it was made for. With `instead` the old one goes.
+fn App.open_in_jar(mut a: App, ix: u64, url: str, jar: u64, instead: bool) {
+    let old = a.tabs[ix].id
+    let host = platelet.url.host(url)
+    let call = platelet.engine.before(url, host, a.sites) is .Some(.Media) && !(a.media is .Missing)
+    let web = platelet.keep.on_web(url)
+    a.add_beside(ix, Tab { id: a.next_id, group: a.tabs[ix].group, title: if web { host } else { "New tab" }, url: url.clone(), full: web && (!(a.helper is .Missing) || call), media: call, jar }, true)
+    if instead { if a.tab_at(old) is .Some(at) { let _ = a.close_tab(at) } }
+}
+
+/// An engine stopped a page that belongs in another container. `had` says whether the tab shows another page.
+fn App.jar_wanted(mut a: App, id: u64, had: bool, url: str) {
+    let ix = a.tab_of(id) ?? return
+    if a.tabs[ix].alone || !platelet.keep.on_web(url) { return }
+    let jar = a.jar_for(url, a.tabs[ix].jar)
+    if jar == a.tabs[ix].jar { return }
+    // What happens in a tab behind stays behind.
+    if ix == a.active { a.open_in_jar(ix, url, jar, !had); return }
+    a.open_from(id, url, false)
+    if !had { if a.tab_at(id) is .Some(at) { let _ = a.close_tab(at) } }
+}
+
+/// Without a name, shows the containers. Otherwise opens a new tab in the one called so.
+fn App.jar_command(mut a: App, name: str, mut cmds: ui.Cmds<Msg>) {
+    if name.is_empty() { a.jarring = true; a.jar_mover = 0; a.jar_doomed = 0; a.form.jar.set(""); return }
+    let low = std.text.ascii_lower_str(name)
+    for j in a.jars { if std.text.ascii_lower_str(j.name) == low { a.jar_go(j.id, mut cmds); return } }
+    a.toast = "There is no container called $name."
+}
+
+/// Opens the tab the list was opened for in container `id`, or a new tab.
+fn App.jar_go(mut a: App, id: u64, mut cmds: ui.Cmds<Msg>) {
+    a.jarring = false
+    let mover = std.mem.replace(mut a.jar_mover, 0)
+    if a.tab_at(mover) is .Some(ix) {
+        if a.tabs[ix].jar == id && !a.tabs[ix].alone { return }
+        let url = a.tabs[ix].url.clone()
+        // The engines would send it back at once.
+        if a.jar_for(url, id) != id { a.toast = "This site always opens in ${if a.jar(a.jar_for(url, id)) is .Some(j) { j.name } else { "" }}."; return }
+        if platelet.keep.on_web(url) { a.open_in_jar(ix, url, id, false); return }
+    }
+    a.leave_tab()
+    a.tabs.push(Tab { id: a.next_id, group: a.group, jar: id })
+    a.next_id += 1
+    a.active = a.tabs.len() - 1
+    a.load(0)
+    a.editing = true
+    cmds.focus(omni_id())
+}
+
+fn App.jar_new(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    let name = flat(a.form.jar.value.trim())
+    if name.is_empty() { return }
+    // Numbers are never used twice, so that a new container cannot find what an old one left.
+    let id = a.jar_next
+    a.jar_next += 1
+    a.jars.push(Jar { id, name, paint: (id - 1) % PAINTS.len() })
+    a.form.jar.set("")
+    a.save()
+    if a.jar_mover > 0 { a.jar_go(id, mut cmds) }
+}
+
+/// The next colour for a container.
+fn App.jar_paint(mut a: App, id: u64) { for i in 0..a.jars.len() { if a.jars[i].id == id { a.jars[i].paint = (a.jars[i].paint + 1) % PAINTS.len() } }; a.save() }
+
+/// Deletes a container with all its sign-ins, at the second asking.
+fn App.jar_drop(mut a: App, id: u64) {
+    if a.jar_doomed != id { a.jar_doomed = id; return }
+    a.jar_doomed = 0
+    let i: u64 = 0
+    while i < a.tabs.len() {
+        if a.tabs[i].jar != id { i += 1; continue }
+        if a.tabs.len() == 1 { a.new_tab() }
+        let _ = a.close_tab(i)
+    }
+    i = 0
+    while i < a.jars.len() { if a.jars[i].id == id { let _ = a.jars.remove(i) ?? return } else { i += 1 } }
+    i = 0
+    while i < a.jar_sites.len() { if a.jar_sites[i].1 == id { let _ = a.jar_sites.remove(i) ?? return } else { i += 1 } }
+    // Nothing may come back into a container that is no more.
+    i = 0
+    while i < a.past.closed.len() { if a.past.closed[i].jar == id { let _ = a.past.closed.remove(i) ?? return } else { i += 1 } }
+    i = 0
+    while i < a.past.old.len() { if a.past.old[i].jar == id { let _ = a.past.old.remove(i) ?? return } else { i += 1 } }
+    a.save_old()
+    a.save()
+    a.tell_jars()
+    a.tell("drop-jar $id")
+    a.tell_media("drop-jar $id")
+}
+
+fn App.tell_jars(mut a: App) {
+    let line = a.jar_line()
+    if a.helper is .On || a.helper is .Starting { a.out.push(line.clone()) }
+    if a.media is .On || a.media is .Starting { a.media_out.push(line) }
+}
+
+/// The name a rule for the page in front goes by, or "" where none can be made.
+pub fn App.jar_host(a: App) -> str {
+    let t = a.tabs[a.active]
+    if t.alone || !platelet.keep.on_web(t.url) || platelet.url.blood(t.url) { return "" }
+    let host = platelet.url.host(t.url)
+    for r in a.jar_sites { if host == r.0 || host.ends_with(".${r.0}") { return r.0.clone() } }
+    if host.starts_with("www.") { host[4..host.len()].clone() } else { host }
+}
+
+pub fn App.jar_ruled(a: App) -> bool { let host = a.jar_host(); for r in a.jar_sites { if r.0 == host { return true } }; false }
+
+/// Has the site in front always open in the container it is in now, or no longer.
+fn App.jar_site(mut a: App) {
+    let host = a.jar_host()
+    let jar = a.tabs[a.active].jar
+    if host.is_empty() || jar == 0 { a.toast = "Open the site in a container first."; return }
+    let had = false
+    let i: u64 = 0
+    while i < a.jar_sites.len() { if a.jar_sites[i].0 == host { let _ = a.jar_sites.remove(i) ?? return; had = true } else { i += 1 } }
+    let name = if a.jar(jar) is .Some(j) { j.name } else { "" }
+    if !had { a.jar_sites.push((host.clone(), jar)) }
+    a.toast = if had { "$host opens anywhere again." } else { "$host always opens in $name now." }
+    a.save()
+    a.tell_jars()
+}
+
+// A group already hides the tabs of all others, so it is the workspace too. What was missing is a way from one
+// to the next without the list.
+
+/// Shows the next group, or the one before, around the end. The tabs in no group count as one if there are any.
+fn App.step_group(mut a: App, on: bool) {
+    let all: Vec<u64> = []
+    let loose = a.group == 0
+    for t in a.tabs { if t.group == 0 && !t.pinned { loose = true; break } }
+    if loose { all.push(0) }
+    for g in a.groups { all.push(g.id) }
+    if a.groups.is_empty() { a.toast = "There are no tab groups yet."; return }
+    if all.len() == 1 { a.toast = "There is no other tab group."; return }
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == a.group { at = i } }
+    a.to_group(all[(at + if on { 1 } else { all.len() - 1 }) % all.len()])
+}
+
+/// Shows the group with this name.
+fn App.group_named(mut a: App, name: str) {
+    let low = std.text.ascii_lower_str(name)
+    for g in a.groups { if std.text.ascii_lower_str(g.name) == low { a.to_group(g.id); return } }
+    a.toast = "There is no tab group called $name."
 }

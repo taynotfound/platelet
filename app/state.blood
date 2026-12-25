@@ -57,6 +57,8 @@ pub struct Tab {
     pub media: bool = false
     /// When it was last in front, in seconds since 1970.
     pub seen: u64 = 0
+    /// The container it is in, or 0. It never changes.
+    pub jar: u64 = 0
     /// Nothing of this tab is kept.
     pub alone: bool = false
     pub pinned: bool = false
@@ -122,7 +124,7 @@ pub struct Ask { pub slug: str, pub name: str, pub wants: Vec<str> }
 
 /// The fields of the look, search and setup pages.
 @derive(Copy)
-pub enum Slot { GroupName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop }
+pub enum Slot { GroupName, JarName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop }
 
 /// Pixels on their way to the screen.
 pub struct Raster { pub w: u32, pub h: u32, pub rgba: Vec<u8> }
@@ -136,6 +138,7 @@ pub struct Form {
     pub tile_name: ui.TextField = ui.TextField {}
     pub tile_url: ui.TextField = ui.TextField {}
     pub group: ui.TextField = ui.TextField {}
+    pub jar: ui.TextField = ui.TextField {}
     pub proxy: ui.TextField = ui.TextField {}
     pub push: ui.TextField = ui.TextField {}
     pub shared: ui.TextField = ui.TextField {}
@@ -431,6 +434,15 @@ pub struct App {
     pub self_path: str = ""
     /// Pages nobody has looked at for a while leave memory.
     pub sleep: bool = true
+    pub jars: Vec<Jar> = [Jar { id: 1, name: "Personal", paint: 0 }, Jar { id: 2, name: "Work", paint: 1 }]
+    pub jar_next: u64 = 3
+    /// Sites that always open in one container.
+    pub jar_sites: Vec<(str, u64)> = []
+    /// The list of containers is open, for tab `jar_mover` if that is not 0.
+    pub jarring: bool = false
+    pub jar_mover: u64 = 0
+    /// The one that was asked to be deleted once.
+    pub jar_doomed: u64 = 0
     /// Days until a tab nobody looks at closes, 0 being never, and when that was last looked into.
     pub tab_age: u64 = 0
     pub aged_at: u64 = 0
@@ -656,6 +668,7 @@ fn App.drop_page(mut a: App) {
     a.guard.stopped = .None
     a.hinting = ""
     a.zapping = false
+    a.aside.restyle.picking = false
     for id in a.images { if !id.is_none() { a.dead.push(id) } }
     a.images = []
     a.sizes = []
@@ -734,6 +747,7 @@ fn App.greet(mut a: App) {
     a.out.push("vault-open ${bit(a.vault.state is .Open)}")
     a.passkeys_gone(false)
     a.out.push("passkeys ${if a.vault.email.value.is_empty() { "1" } else { "2" }}")
+    a.out.push(a.jar_line())
     a.out.push("block ${bit(a.extras.block)}")
     if !a.scripts.is_empty() { a.out.push("tools ${a.scripts}/tools.js") }
     if !a.past.folder.is_empty() { a.out.push("styles ${a.past.folder}/sites") }
@@ -849,7 +863,7 @@ fn App.go_full(mut a: App) {
         a.thin()
         a.tabs[t].percent = 5
         // The sign-ins of the site come along to the engine for calls, and the page after them.
-        if a.tabs[t].media && !a.tabs[t].alone && a.helper is .On { a.moving = id; a.moving_at = a.now; a.out.push("move-cookies ${a.tabs[t].url}") }
+        if a.tabs[t].media && !a.tabs[t].alone && a.helper is .On { a.moving = id; a.moving_at = a.now; a.out.push("move-cookies ${a.tabs[t].jar} ${a.tabs[t].url}") }
         else { a.tell("${a.load_verb(t)} $id ${a.tabs[t].url}") }
         if a.tabs[t].muted { a.tell("mute $id 1") }
     }
@@ -937,6 +951,7 @@ fn App.slot(mut a: App, slot: Slot, change: ui.FieldChange) {
     if slot is .Find { let _ = a.find.field.apply_change(change); a.seek(); return }
     let _ = match slot {
         .GroupName => a.form.group.apply_change(change)
+        .JarName => a.form.jar.apply_change(change)
         .Reply => a.reply.apply_change(change)
         .Find => a.find.field.apply_change(change)
         .Deck => a.deck.field.apply_change(change)
@@ -1009,6 +1024,10 @@ fn App.settings_text(a: App) -> str {
     text.push("sync-kinds ${a.sync.kinds}\n")
     if !a.sync.user.value.is_empty() { text.push("sync-user ${a.sync.user.value}\n") }
     for l in a.lists { text.push("list $l\n") }
+    // The next number comes first: it stands for the whole list, which may be empty.
+    text.push("container-next ${a.jar_next}\n")
+    for j in a.jars { text.push("container ${j.id}\t${j.paint}\t${flat(j.name)}\n") }
+    for r in a.jar_sites { text.push("container-site ${r.1} ${r.0}\n") }
     for z in a.zooms { text.push("zoom ${z.0} ${(z.1 * 100.0 + 0.5).to_u32()}\n") }
     for h in a.free { if !a.unsaved("ads $h") { text.push("ads $h\n") } }
     for g in a.graphics { text.push("webgpu $g\n") }
@@ -1066,6 +1085,16 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "act" => a.act = on
             "signal" => a.signal_on = on
             "size" => { a.size = good_size(value) }
+            "container-next" => { a.jars = []; a.jar_next = std.num.max<u64>(std.num.parse_u64(value) ?? 3, 1) }
+            "container" => {
+                let p = value.split("\t")
+                if p.len() != 3 { continue }
+                let id = std.num.parse_u64(p[0]) ?? continue
+                if id == 0 { continue }
+                a.jars.push(Jar { id, name: p[2].clone(), paint: (std.num.parse_u64(p[1]) ?? 0) % PAINTS.len() })
+                a.jar_next = std.num.max<u64>(a.jar_next, id + 1)
+            }
+            "container-site" => { let p = value.split(" "); if p.len() == 2 && !p[1].is_empty() { a.jar_sites.push((p[1].clone(), std.num.parse_u64(p[0]) ?? continue)) } }
             "tab-age" => { let days = std.num.parse_u64(value) ?? 0; for x in AGES { if x.1 == days { a.tab_age = days } } }
             "side-page" => { if platelet.aside.address(value) is .Some(to) { a.aside.url = to } }
             "side-width" => a.aside.width = platelet.aside.good_width((std.num.parse_u64(value) ?? 380).to_f32())
@@ -1235,13 +1264,20 @@ fn App.load(mut a: App, restore: i64) {
         a.load_in_full()
         return
     }
+    // The light engine keeps no cookies, so nobody could sign in there, and it shares its connections.
+    if a.tabs[a.active].jar > 0 && a.helper is .Missing {
+        a.fresh_step = false
+        a.hide()
+        a.status = .Failed { why: "Containers need the full engine, which is missing. Nothing was sent." }
+        return
+    }
     if a.routed() && a.helper is .Missing {
         a.fresh_step = false
         a.hide()
         a.status = .Failed { why: "The proxy needs the full engine, which is missing. Nothing was sent." }
         return
     }
-    if a.tabs[a.active].alone || a.routed() {
+    if a.tabs[a.active].alone || a.tabs[a.active].jar > 0 || a.routed() {
         // The light engine shares its connections between tabs, so private ones stay out of it. It also
         // knows no proxy.
         a.fresh_step = false
@@ -1298,6 +1334,10 @@ pub fn App.visit(mut a: App, asked: str) {
     let url = if a.extras.clean { platelet.engine.clean(asked) } else { asked.clone() }
     if platelet.keep.elsewhere(url) { a.outside = url; return }
     url = a.secured(url)
+    let here = a.tabs[a.active].jar
+    let jar = if a.tabs[a.active].alone { here } else { a.jar_for(url, here) }
+    // The little window has room for one tab, and an empty one is of no more use.
+    if jar != here { let empty = a.little || a.tabs[a.active].url == platelet.url.HOME; a.open_in_jar(a.active, url, jar, empty); return }
     let old = std.mem.replace(mut a.tabs[a.active].url, url.clone())
     a.tabs[a.active].back.push(move old)
     a.tabs[a.active].forward = []
@@ -1562,6 +1602,10 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             // Light, full, and the one for calls once it is there.
             let now = a.active
             let to = if !a.tabs[now].full { platelet.engine.Engine.Full } else if a.tabs[now].media || a.media is .Missing { platelet.engine.Engine.Light } else { platelet.engine.Engine.Media }
+            if to == .Light && a.tabs[now].jar > 0 {
+                if !a.tabs[now].media { a.toast = "Tabs in a container always use the full engine."; return }
+                to = .Full
+            }
             let host = platelet.url.host(a.tabs[a.active].url)
             a.learn(host, to, true)
             let t = a.active
@@ -1891,6 +1935,7 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .Given { what, paths } => a.given(what, paths)
         .Around { found } => { a.movein.busy = ""; a.movein.came = if found.failed { ["Platelet's engine did not start, so nothing could be looked for.".clone()] } else { [] }; a.movein.looked = true; a.movein.place = if found.places.len() == 1 { 1 } else { 0 }; a.movein.found = move found }
         .Brought { haul, quiet } => a.take_haul(move haul, quiet)
+        .Sheet { ok } => a.style_written(ok)
         .Said { text } => a.toast = move text
         .Source { url, text } => { if a.status is .Ready && a.tabs[a.active].url == url { a.drop_page(); a.reading = true; a.page = platelet.doc.plain(text); a.take_page(url) } }
         .Backdrop { path, w, h, rgba } => {
@@ -1908,7 +1953,7 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
 /// Takes in one event from the full engine. Frames are the main loop's business.
 pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
     let e = a.aside_event(move heard) ?? return
-    if e is .Url { .. } || e is .Title { .. } || e is .Popup { .. } || e is .OpenedBehind { .. } || e is .Opened { .. } || e is .AddonOpens { .. } || e is .AddonOpensBehind { .. } || e is .AddonCloses { .. } || e is .AddonShows { .. } || e is .AddonMoves { .. } || e is .Store { .. } || e is .Hop { .. } { a.tabs_moved = true }
+    if e is .Url { .. } || e is .Title { .. } || e is .Popup { .. } || e is .OpenedBehind { .. } || e is .Opened { .. } || e is .AddonOpens { .. } || e is .AddonOpensBehind { .. } || e is .AddonCloses { .. } || e is .AddonShows { .. } || e is .AddonMoves { .. } || e is .Store { .. } || e is .Hop { .. } || e is .Jar { .. } { a.tabs_moved = true }
     let shown = if a.status is .Web { a.tabs[a.active].id } else { 0 }
     match move e {
         .Title { id, text } => { let t = a.tab_of(id) ?? return; if !text.is_empty() { a.tabs[t].title = move text; a.retitle(t) } }
@@ -1948,7 +1993,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .AddonOpens { url } => {
             if !url.starts_with("platelet-ext://") && !url.starts_with("https://") && !url.starts_with("http://") { return }
             a.leave_tab()
-            a.tabs.push(Tab { id: a.next_id, group: a.group, title: "Extension", url: move url, full: true })
+            a.tabs.push(Tab { id: a.next_id, group: a.group, title: "Extension", jar: a.jar_for(url, 0), url: move url, full: true })
             a.next_id += 1
             a.active = a.tabs.len() - 1
             a.reopen()
@@ -1957,7 +2002,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
             if !url.starts_with("platelet-ext://") && !url.starts_with("https://") && !url.starts_with("http://") { return }
             // Loads when it is first looked at.
             let title = platelet.url.host(url)
-            a.tabs.push(Tab { id: a.next_id, group: a.group, title, url: move url, full: true })
+            a.tabs.push(Tab { id: a.next_id, group: a.group, title, jar: a.jar_for(url, 0), url: move url, full: true })
             a.next_id += 1
         }
         .Store { slug } => {
@@ -2001,7 +2046,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
             let from = a.tab_of(id) ?? { a.tell("close $made"); return }
             a.leave_tab()
             // Such addresses are often good for one visit, so they skip the light engine.
-            let one = Tab { id: made, group: a.tabs[from].group, title: platelet.url.host(url), url: move url, full: true, live: true, media: a.tabs[from].media, alone: a.tabs[from].alone }
+            let one = Tab { id: made, group: a.tabs[from].group, title: platelet.url.host(url), url: move url, full: true, live: true, media: a.tabs[from].media, alone: a.tabs[from].alone, jar: a.tabs[from].jar }
             a.tabs.insert(from + 1, move one) catch { _ => return }
             a.active = from + 1
             a.reopen()
@@ -2043,7 +2088,8 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Typed { id, line } => { if a.tab_of(id) is .Some(t) { if !a.tabs[t].alone { a.typed_login(line) } } }
         .Passkey { id, line } => a.passkey_asked(id, line)
         .OwnSearch { id, text } => { if id == shown { a.take_search(text) } }
-        .Zapped { id, ok } => { if id == shown { a.toast = if ok { "Gone, on every visit. The command \"unzap\" brings it back." } else { "That could not be hidden." } } }
+        .Parts { id, text } => { if id == shown { a.style_picked(text) } }
+        .Zapped { id, ok } => { if ok { a.aside.restyle.site = "?" }; if id == shown { a.toast = if ok { "Gone, on every visit. The command \"unzap\" brings it back." } else { "That could not be hidden." } } }
         .Front { id } => a.step_over(id)
         .WantsGpu { id, host } => a.gpu_wanted(id, host)
         .Push { line } => a.pushed(line)
@@ -2051,12 +2097,13 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Signins { text } => a.signins_found(text)
         .SigninsBad { why } => { a.movein.sites_why = why.clone(); a.movein.busy = "" }
         .SigninsIn { count } => a.signins_in(count)
-        .Cookies { text } => { a.media_out.push("cookies $text"); a.moved() }
+        .Cookies { jar, text } => { a.media_out.push("cookies $jar $text"); a.moved() }
         .Text { id, text } => a.read_out(id, if text.starts_with("!") { "no ${text[1..text.len()]}" } else if text.trim().is_empty() { "no The page shows no text yet. Try again in a moment." } else { "ok $text" })
         .Found { id, count } => { if id == shown { a.find.count = .Some(count) } }
         .Fetch { seq, what, rest } => a.fetched(seq, what, rest)
         .Cleared { ok } => a.toast = if ok { "Cleared." } else { "Not everything could be cleared." }
         .Hop { url } => a.visit(url)
+        .Jar { id, had, url } => a.jar_wanted(id, had, url)
         .Hover { id, kind, link } => { if id == shown { a.hover = kind; a.link = move link } }
         .MenuOpen { id, x, y, w } => { if id == shown { a.menu = .Some(platelet.web.Menu { x, y, w, items: [] }) } }
         .MenuItem { id, item } => {

@@ -143,26 +143,55 @@
         return `Filled in "${called(e)[0].slice(0, 80)}".`;
     }
 
-    if (what === 'zap-off') { T.zap?.layer.host.remove(); T.zap = null; return ''; }
-    if (what === 'zap-over' || what === 'zap') {
-        const [x, y] = a.split(' ').map(Number);
-        T.zap ??= (() => { const l = layer(), box = document.createElement('div'); box.style.cssText = 'position:fixed;pointer-events:none;background:#ff3b3b44;outline:2px solid #ff3b3b'; l.root.append(box); return { layer: l, box }; })();
-        const e = document.elementFromPoint(x, y);
-        if (!e || e === document.body || e === document.documentElement) { T.zap.box.style.width = 0; return ''; }
-        const r = e.getBoundingClientRect();
-        Object.assign(T.zap.box.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
-        if (what === 'zap-over') return '';
-        // Names made by a build tool change with the next release of the site, so they are no use.
-        const steady = n => n && n.length < 40 && !/\d{3}|[a-z][A-Z][a-z]+[A-Z]|^(css|sc|jsx)-|__[A-Za-z0-9]{5}$/.test(n);
-        const name = n => {
-            if (steady(n.id)) return '#' + CSS.escape(n.id);
-            const c = [...n.classList].filter(steady).slice(0, 3).map(c => '.' + CSS.escape(c)).join('');
-            const same = n.parentElement ? [...n.parentElement.children].filter(o => o.tagName === n.tagName) : [n];
-            return n.tagName.toLowerCase() + (c || (same.length > 1 ? `:nth-of-type(${same.indexOf(n) + 1})` : ''));
-        };
+    // Names made by a build tool change with the next release of the site, so they are no use.
+    const steady = n => n && n.length < 40 && !/\d{3}|[a-z][A-Z][a-z]+[A-Z]|^(css|sc|jsx)-|__[A-Za-z0-9]{5}$/.test(n);
+    const name = n => {
+        if (steady(n.id)) return '#' + CSS.escape(n.id);
+        const c = [...n.classList].filter(steady).slice(0, 3).map(c => '.' + CSS.escape(c)).join('');
+        const same = n.parentElement ? [...n.parentElement.children].filter(o => o.tagName === n.tagName) : [n];
+        return n.tagName.toLowerCase() + (c || (same.length > 1 ? `:nth-of-type(${same.indexOf(n) + 1})` : ''));
+    };
+    // A selector that means this one thing and nothing else, as far as that can be said.
+    const alone = e => {
         let path = name(e), up = e.parentElement;
         for (let k = 0; k < 6 && up && up !== document.documentElement && !path.startsWith('#') && document.querySelectorAll(path).length > 1; k++, up = up.parentElement) path = name(up) + ' > ' + path;
         return path;
+    };
+    const boxes = colour => T.zap ??= (() => { const l = layer(); return { layer: l, colour, all: [] }; })();
+    const mark = (list, colour) => {
+        const z = boxes(colour);
+        z.all.forEach(b => b.remove());
+        z.all = list.slice(0, 200).map(e => {
+            const r = e.getBoundingClientRect(), box = document.createElement('div');
+            box.style.cssText = `position:fixed;pointer-events:none;background:${colour}44;outline:2px solid ${colour};left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+            z.layer.root.append(box);
+            return box;
+        });
+    };
+    if (what === 'zap-off' || what === 'pick-off') { T.zap?.layer.host.remove(); T.zap = null; return ''; }
+    if (what === 'zap-over' || what === 'zap' || what === 'pick-over' || what === 'pick') {
+        const [x, y] = a.split(' ').map(Number), e = document.elementFromPoint(x, y);
+        const none = !e || e === document.documentElement || e === document.body && !what.startsWith('pick');
+        mark(none ? [] : [e], what.startsWith('pick') ? '#3b82ff' : '#ff3b3b');
+        if (none || what.endsWith('over')) return '';
+        if (what === 'zap') return alone(e);
+        // The picked part and what is around it, each with how it is named and how it looks.
+        const kind = n => n.tagName.toLowerCase() + [...n.classList].filter(steady).slice(0, 2).map(c => '.' + CSS.escape(c)).join('');
+        const px = v => Math.max(0, Math.round(parseFloat(v) || 0)), lines = [];
+        for (let n = e; n && n !== document.documentElement && lines.length < 12; n = n.parentElement) {
+            const s = getComputedStyle(n), all = kind(n), said = (n.innerText || n.getAttribute('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+            lines.push([n === document.body ? 'body' : alone(n), all, document.querySelectorAll(all).length, `${n.tagName.toLowerCase()}${said ? ' “' + said + '”' : ''}`, px(s.fontSize), px(s.paddingTop), px(s.borderTopLeftRadius), +(parseInt(s.fontWeight) >= 600)].join('\t'));
+        }
+        return lines.join('\n');
+    }
+    if (what === 'pick-show') {
+        // For a moment, so that nothing hangs over the page once it scrolls.
+        let list = [];
+        try { list = [...document.querySelectorAll(a)]; } catch { /* not a selector */ }
+        mark(list, '#3b82ff');
+        clearTimeout(T.shown);
+        T.shown = setTimeout(() => { T.zap?.layer.host.remove(); T.zap = null; }, 900);
+        return '';
     }
     if (what === 'search') {
         // How this site is searched: as it says itself, or as its own search field does it.

@@ -77,6 +77,8 @@ pub struct Aside {
     pub dragging: bool = false
     pub dirty: bool = false
     pub written: u64 = 0
+    /// Changing how the site in front looks, in the same field as the notes.
+    pub restyle: Restyle = Restyle {}
     /// The file the notes are kept in. Empty in tests.
     pub path: str = ""
     /// The clipboard is to be read into the note.
@@ -112,6 +114,7 @@ pub enum AsideDo {
     NoteUp
     NoteWheel { dy: f32 }
     NoteView { view: NoteView }
+    Style { what: StyleDo }
 }
 
 /// Whether the panel takes room at all.
@@ -209,11 +212,13 @@ pub fn App.aside_do(mut a: App, move what: AsideDo) {
         .Toggle => if a.aside.open { a.close_aside() } else { a.open_aside() }
         .Close => a.close_aside()
         .ShowPage => {
+            a.style_leave()
             a.aside.notes = false
             a.aside.choosing = a.aside.url.is_empty()
             a.save()
         }
         .ShowNotes => {
+            a.style_leave()
             a.aside.notes = true
             a.aside.choosing = false
             a.aside.stale = true
@@ -221,6 +226,7 @@ pub fn App.aside_do(mut a: App, move what: AsideDo) {
             a.save()
         }
         .Choose => {
+            a.style_leave()
             a.aside.choosing = true
             a.aside.notes = false
             a.aside.why = ""
@@ -279,6 +285,7 @@ pub fn App.aside_do(mut a: App, move what: AsideDo) {
             let most = if a.aside.rows.len() == 0 { 0u64 } else { a.aside.rows.len() - 1 }
             a.aside.top = if dy > 0.0 { std.num.min<u64>(a.aside.top + by, most) } else if a.aside.top > by { a.aside.top - by } else { 0 }
         }
+        .Style { what } => a.style_do(move what)
         .NoteView { view } => {
             a.aside.view = move view
             a.aside.stale = true
@@ -510,6 +517,13 @@ pub fn App.note_follows(mut a: App) {
 }
 
 fn App.noted(mut a: App) {
+    if a.aside.restyle.on {
+        a.aside.stale = true
+        if a.aside.restyle.site != a.style_site() { return }
+        a.aside.restyle.text = a.aside.pad.text.clone()
+        a.aside.restyle.dirty = true
+        return
+    }
     platelet.aside.keep_note(mut a.aside.book, a.aside.site, a.aside.pad.text)
     a.aside.dirty = true
     a.aside.stale = true
@@ -517,7 +531,7 @@ fn App.noted(mut a: App) {
 
 fn App.note_row(a: App, y: f32) -> u64 { a.aside.top + (std.num.max<f32>(y, 0.0) / NOTE_LINE).to_u64() }
 
-pub fn App.note_room(a: App) -> u64 { std.num.max<u64>(((a.aside_body() - 16.0) / NOTE_LINE).to_u64(), 1) }
+pub fn App.note_room(a: App) -> u64 { std.num.max<u64>(((a.aside_body() - 16.0 - if a.aside.restyle.on { STYLE_MENU } else { 0.0 }) / NOTE_LINE).to_u64(), 1) }
 
 /// Brings the caret's line into view.
 fn App.note_seen(mut a: App) {

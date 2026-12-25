@@ -29,6 +29,7 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     if a.steer.card && a.steered() { steer_card(a, mut v, s, top, left); return }
     if a.offer is .Open || a.offer is .Busy || a.offer is .Failed { .. } { media_card(a, mut v, s, top, left) }
     if a.sorting { group_sheet(a, mut v, s, top, left); return }
+    if a.jarring { jar_sheet(a, mut v, s, top, left); return }
     if a.tab_menu is .Some(m) { tab_menu(a, m, mut v, s) }
     if a.spot is .Some(m) { spot_menu(a, m, mut v, s) }
 }
@@ -220,6 +221,50 @@ fn group_sheet(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pla
     }
 }
 
+/// All containers: to open a new tab in one, or to open a tab's page there.
+fn jar_sheet(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, top: f32, left: f32) {
+    let moving = a.jar_mover > 0
+    sheet(mut v, s, "jars", top, left) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            words(mut v, "t", if moving { "Open this page in" } else { "New tab in a container" }, 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+            v.space()
+            icon_button(mut v, s, "x", .Close, 36.0, true, s.surface_container_high, .Do { text: "jar-away" })
+        }
+        note(mut v, s, "what", "Cookies, sign-ins and storage of their own.")
+        let none: u64 = if moving { 1 } else { 0 }
+        let n = a.jars.len() + none
+        v.scroll("list", ui.Box { h: .Fixed(std.num.min<f32>(n.to_f32() * 47.0, std.num.max<f32>(a.h - top - 340.0, 94.0))), gap: 3.0 }) { mut v =>
+            for i in 0..n {
+                let bg = s.surface_container_highest
+                v.row_ix(i, ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) }) }) { mut v =>
+                    if i < none { v.on_click(.Do { text: "jar-go 0" }); v.spacer("dot", .Fixed(28.0), .Fixed(1.0)); words(mut v, "t", "No container", 15.0, ui.FACE_MEDIUM, s.on_surface); return }
+                    let j = a.jars[i - none]
+                    v.on_click(.Do { text: "jar-go ${j.id}" })
+                    // The dot changes the colour.
+                    v.row("dot", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v => jar_dot(mut v, s, j.paint, 16.0) }
+                    v.on_click(.Do { text: "jar-paint ${j.id}" })
+                    let doomed = a.jar_doomed == j.id
+                    words(mut v, "t", if doomed { "Press again to delete all in it" } else { fit(mut v, j.name, 280.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)) }, 15.0, ui.FACE_MEDIUM, if doomed { s.primary } else { s.on_surface })
+                    v.space()
+                    if !moving { icon_button(mut v, s, "x", .Close, 32.0, true, bg, .Do { text: "jar-drop ${j.id}" }) }
+                }
+            }
+        }
+        typed(mut v, s, "name", "Name of a new container", 400.0, a.form.jar, .JarName, .Do { text: "jar-new" })
+        filled(mut v, s, "new", "New container", 144.0, .Do { text: "jar-new" })
+        let t = a.tabs[a.active]
+        let host = a.jar_host()
+        if !moving && t.jar > 0 && !host.is_empty() {
+            let name = if a.jar(t.jar) is .Some(j) { j.name } else { "" }
+            setting(mut v, s, "always", "Always open here", "$host in $name", a.jar_ruled(), Row { radii: .None, room: 290.0 }, .Do { text: "container-site" })
+        }
+    }
+}
+
+fn jar_dot(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, paint: u64, size: f32) {
+    v.rect("jar", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(platelet.state.PAINTS[paint], 1.0)), radius: s.pill() }) })
+}
+
 struct Entry { label: str, msg: platelet.state.Msg }
 
 /// A menu at a place in the window, moved so that it fits.
@@ -252,6 +297,7 @@ fn tab_menu(a: platelet.state.App, m: platelet.state.TabMenu, mut v: ui.View<pla
         Entry { label: if t.muted { "Sound on" } else { "Mute" }, msg: .Mute { ix } }
         Entry { label: "Open twice", msg: .Twin { ix } }
         Entry { label: "Move to a group", msg: .Groups { mover: t.id } }
+        Entry { label: "Open in a container", msg: .Do { text: "jar-for ${t.id}" } }
         Entry { label: "Copy address", msg: .CopyText { text: t.url.clone() } }
         Entry { label: "Close", msg: .CloseTab { ix } }
         Entry { label: "Close the others", msg: .CloseOthers { ix } }
@@ -387,6 +433,8 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
     v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         tonal(mut v, s, "default", "Open links here", 144.0, .Default)
         tonal(mut v, s, "import", "Move in", 120.0, .Import)
+        tonal(mut v, s, "groups", "Tab groups", 108.0, .Groups { mover: 0 })
+        tonal(mut v, s, "jars", "Containers", 112.0, .Do { text: "container" })
         tonal(mut v, s, "keys", "Shortcuts", 104.0, .Open { url: "platelet://shortcuts" })
     }
     heading(mut v, s, "d2", "Keyboard and window managers")
@@ -535,8 +583,8 @@ fn downloads_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: 
     v.row("acts", ui.Box { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v => tonal(mut v, s, "clear", "Clear this list", 136.0, .ClearFetches) }
 }
 
-const KEYS: [str; 48] = [
-    "Ctrl+Shift+E", "Tab groups", "Ctrl+Shift+P", "All commands"
+const KEYS: [str; 50] = [
+    "Ctrl+Shift+E", "Tab groups", "Ctrl+Alt+Page Down, Up", "Next and previous group", "Ctrl+Shift+P", "All commands"
     "Ctrl+T", "New tab", "Ctrl+W", "Close tab", "Ctrl+Shift+T", "Bring back closed tab", "Ctrl+Shift+N", "New private tab"
     "Ctrl+Tab", "Next tab", "Ctrl+Shift+Tab", "Previous tab", "Ctrl+1 to 8", "Go to that tab", "Ctrl+9", "Go to the last tab"
     "Ctrl+L", "Address bar", "Ctrl+D", "Bookmark this page", "Ctrl+B", "Bookmarks", "Ctrl+H", "History", "Ctrl+J", "Downloads"

@@ -10,7 +10,7 @@ pub struct Visit { pub url: str, pub title: str, pub at: u64, pub count: u64 = 1
 /// A tab as it is kept.
 /// `seen` is when it was last looked at, in hours since 1970: finer times would have the file written
 /// again and again while nothing else changes.
-pub struct Open { pub url: str, pub title: str, pub full: bool, pub pinned: bool, pub group: u64 = 0, pub seen: u64 = 0 }
+pub struct Open { pub url: str, pub title: str, pub full: bool, pub pinned: bool, pub group: u64 = 0, pub seen: u64 = 0, pub jar: u64 = 0 }
 
 pub struct Group { pub id: u64, pub name: str }
 
@@ -69,24 +69,26 @@ pub fn note(mut list: Vec<Visit>, url: str, title: str, now: u64) {
 pub fn write_tabs(front: u64, list: Vec<Open>, groups: Vec<Group>) -> str {
     let out = "front $front\n"
     for g in groups { out.push("group ${g.id}\t${flat(g.name)}\n") }
-    for t in list { out.push("tab ${if t.full { "1" } else { "0" }}${if t.pinned { "1" } else { "0" }}\t${flat(t.url)}\t${flat(t.title)}\t${t.group}\t${t.seen}\n") }
+    for t in list { out.push("tab ${if t.full { "1" } else { "0" }}${if t.pinned { "1" } else { "0" }}\t${flat(t.url)}\t${flat(t.title)}\t${t.group}\t${t.seen}\t${t.jar}\n") }
     out
 }
 
 /// Part `i` of a line as a number, or 0: files of older versions have fewer parts.
 fn number(p: Vec<str>, i: u64) -> u64 { if p.len() > i { std.num.parse_u64(p[i]) ?? 0 } else { 0 } }
 
-pub struct Session { pub groups: Vec<Group> = [], pub front: u64 = 0, pub tabs: Vec<Open> = [] }
+/// `here` is the group that was shown, which a pinned tab in front does not tell.
+pub struct Session { pub groups: Vec<Group> = [], pub front: u64 = 0, pub here: u64 = 0, pub tabs: Vec<Open> = [] }
 
 pub fn read_tabs(text: str) -> Session {
     let s = Session {}
     for l in text.split("\n") {
         if l.starts_with("front ") { s.front = std.num.parse_u64(l[6..l.len()]) ?? 0; continue }
+        if l.starts_with("here ") { s.here = std.num.parse_u64(l[5..l.len()]) ?? 0; continue }
         if l.starts_with("group ") { let gap = l.find("\t") ?? continue; s.groups.push(Group { id: std.num.parse_u64(l[6..gap]) ?? continue, name: l[gap + 1..l.len()].clone() }); continue }
         if !l.starts_with("tab ") { continue }
         let p = l.split("\t")
         if p.len() < 3 || p[0].len() != 6 || p[1].is_empty() { continue }
-        s.tabs.push(Open { url: p[1].clone(), title: p[2].clone(), full: p[0].byte(4) == '1', pinned: p[0].byte(5) == '1', group: number(p, 3), seen: number(p, 4) })
+        s.tabs.push(Open { url: p[1].clone(), title: p[2].clone(), full: p[0].byte(4) == '1', pinned: p[0].byte(5) == '1', group: number(p, 3), seen: number(p, 4), jar: number(p, 5) })
     }
     s
 }
@@ -268,7 +270,7 @@ pub fn bundle(files: Vec<Kept>) -> str {
 
 /// Settings that open a door, or that only mean something on the computer they were made on. A site
 /// could leave a false file among the downloads, so these are never taken from one.
-const STAY: [str; 22] = ["tab-age", "sync-kinds", "sync-user", "dns", "push", "webgpu", "backdrop", "agents", "act", "proxy", "steer", "sync", "allow", "addon", "doubt", "vault-server", "vault-email", "rules", "setup", "tint-found", "list", "tiles-from"]
+const STAY: [str; 25] = ["tab-age", "container", "container-next", "container-site", "sync-kinds", "sync-user", "dns", "push", "webgpu", "backdrop", "agents", "act", "proxy", "steer", "sync", "allow", "addon", "doubt", "vault-server", "vault-email", "rules", "setup", "tint-found", "list", "tiles-from"]
 
 /// Whether a setting stays on the computer it was made on.
 pub fn stays(word: str) -> bool { for w in STAY { if w == word { return true } }; false }

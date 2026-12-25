@@ -22,6 +22,8 @@ typedef struct {
     WebKitWebContext *(*apart)(void);
 } ExtHost;
 
+// Lets the pages of another context load what extensions lend them.
+void ext_prepare(WebKitWebContext *context);
 void ext_start(WebKitWebContext *context, const char *shim, const ExtHost *host);
 // Loads a .xpi, .crx or .zip and starts it as `id`. Says `ext-on ID NAME` or `ext-bad ID WHY`.
 void ext_add(const char *id, const char *path);

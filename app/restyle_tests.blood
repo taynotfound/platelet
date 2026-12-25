@@ -1,0 +1,61 @@
+namespace platelet.state
+
+fn styled(url: str) -> App {
+    let a = App {}
+    a.visit(url)
+    a.tabs[0].full = true
+    a.helper = .On
+    a.past.folder = "/nowhere"
+    a.style_do(.Open)
+    a.style_read("")
+    a.style_picked("h1#t\th1\t3\th1 “Hello”\t32\t0\t4\t1\ndiv.box\tdiv.box\t1\tdiv\t16\t8\t0\t0")
+    a
+}
+
+test "buttons and the written style are the same thing" {
+    let a = styled("https://a.org/x")
+    assert a.aside.open && a.aside.restyle.on && a.style_rule() == "h1#t"
+    a.style_do(.Paint { rgb: .Some(0xE5484D) })
+    a.style_do(.Step { prop: "font-size", by: 1 })
+    assert a.style_value("color").contains("e5484d") || a.style_value("color").contains("E5484D")
+    assert a.style_value("font-size") == "33px" && a.style_number("font-size") == 33
+    a.style_do(.All { on: true })
+    assert a.style_rule() == "h1" && a.style_value("color") == ""
+    a.style_do(.Outer)
+    assert a.style_rule() == "div.box"
+    a.style_do(.Hide)
+    assert a.aside.pad.text.contains("display: none !important;")
+    a.style_do(.Hide)
+    assert !a.aside.pad.text.contains("div.box")
+    a.style_do(.Clear)
+    assert a.aside.pad.text == ""
+    a.style_do(.Undo)
+    assert a.aside.pad.text.contains("33px")
+}
+
+test "a sheet is written once at a time, and notes come back after it" {
+    let a = styled("https://a.org/x")
+    a.style_do(.Bold)
+    assert a.aside.restyle.dirty
+    a.style_write()
+    assert !a.aside.restyle.dirty && a.aside.restyle.busy
+    a.style_do(.Face { ix: 2 })
+    a.style_write()
+    assert a.aside.restyle.dirty
+    a.style_written(true)
+    a.style_write()
+    assert !a.aside.restyle.dirty
+    a.aside_do(.ShowNotes)
+    assert !a.aside.restyle.on && a.aside.pad.text == "" && a.aside.site == "?"
+}
+
+test "private tabs and Platelet's own pages take no style" {
+    let a = App {}
+    a.visit("https://a.org/x")
+    a.tabs[0].alone = true
+    a.style_do(.Open)
+    assert !a.aside.restyle.on && a.toast.contains("private")
+    let b = App {}
+    b.style_do(.Open)
+    assert !b.aside.restyle.on
+}

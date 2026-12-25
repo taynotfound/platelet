@@ -83,6 +83,11 @@ pub fn Desk.scheme(d: Desk) -> platelet.theme.Scheme {
     s.on_primary = if platelet.theme.contrast(on, s.primary) > 4.5 { on } else { plain_on(s.primary) }
     s.primary_container = ui.Color.mix_srgb(window, accent, 0.35)
     s.on_primary_container = readable(text, s.primary_container, plain_on(s.primary_container), 4.6)
+    // Banners and badges stay in the theme's own colour too, instead of one Platelet makes up beside it.
+    s.tertiary = readable(ui.Color.mix_srgb(accent, text, 0.35), window, far, 4.5)
+    s.on_tertiary = plain_on(s.tertiary)
+    s.tertiary_container = ui.Color.mix_srgb(window, accent, 0.28)
+    s.on_tertiary_container = readable(text, s.tertiary_container, plain_on(s.tertiary_container), 4.6)
     s.secondary_container = ui.Color.mix_srgb(window, accent, 0.22)
     s.on_secondary_container = readable(text, s.secondary_container, plain_on(s.secondary_container), 4.6)
     s

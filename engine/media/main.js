@@ -61,8 +61,8 @@ function darken(wc) {
 }
 
 // The sign-ins of a site, as the other engine has them. Those this engine already has stay as they are.
-async function take_cookies(text) {
-    const jar = session.defaultSession.cookies, have = new Set((await jar.get({})).map(c => `${c.domain}\t${c.path}\t${c.name}`));
+async function take_cookies(rest) {
+    const n = parseInt(rest), text = unescape(rest.slice(String(n).length + 1)), jar = home(n).cookies, have = new Set((await jar.get({})).map(c => `${c.domain}\t${c.path}\t${c.name}`));
     await Promise.all(text.split('\n').map(line => {
         const [domain, where, name, value, ends, secure, hidden, same] = line.split('\t');
         if (!name || have.has(`${domain}\t${where}\t${name}`)) return null;
@@ -74,6 +74,39 @@ async function take_cookies(text) {
         return jar.set(c).catch(() => null);
     }));
     say('cookies-in 0');
+}
+
+// The session of container `n`, or the usual one for 0. Each container keeps cookies, storage and cache in a
+// folder of its own.
+const kept = new Map();
+function home(n) {
+    if (!n) return session.defaultSession;
+    if (!kept.has(n)) {
+        const s = session.fromPartition(`persist:jar-${n}`);
+        kept.set(n, s);
+        dress(s);
+        // Nothing loads in it before it goes the way of all the others.
+        way = way.then(() => s.setProxy(proxy_rules())).catch(() => { });
+    }
+    return kept.get(n);
+}
+const proxy_rules = () => { const to = bare(proxy); return to ? { proxyRules: to } : { mode: 'system' }; };
+// The usual session and those of all containers there are, for what is to be done to every one.
+function homes() {
+    let names = [];
+    try { names = fs.readdirSync(path.join(app.getPath('userData'), 'Partitions')); } catch { }
+    for (const n of names) if (/^jar-\d+$/.test(n)) home(+n.slice(4));
+    return [session.defaultSession, ...kept.values()];
+}
+// Sites that always open in one container, with its number.
+let jar_sites = [];
+function to_jar(v, url) {
+    if (v.alone || !web(url)) return false;
+    const h = host(url), rule = jar_sites.find(([where]) => h === where || h.endsWith('.' + where));
+    if (!rule || rule[1] === v.jar) return false;
+    // Whether the tab has shown anything yet. One that was opened just for this is of no more use.
+    say(`jar ${v.id} ${+!/^(about:blank)?$/.test(v.wc.getURL())} ${url}`);
+    return true;
 }
 
 const data = process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local/share');
@@ -152,7 +185,7 @@ function known(kind, where) {
     if (kind === 'camera-microphone' && decided.get(`camera ${where}`) && decided.get(`microphone ${where}`)) return true;
 }
 
-const guard = new Guard({ say, known });
+const guard = new Guard({ say, known, homes });
 const dressed = new Set();
 function dress(s) {
     if (dressed.has(s)) return;
@@ -235,14 +268,14 @@ const web = url => /^https?:/i.test(url);
 const foreign = url => !/^(https?|about|data|blob|javascript|file|chrome|devtools|ws|wss|view-source|blood|platelet[a-z-]*):/i.test(url);
 const prefs = s => ({ offscreen: true, session: s, nodeIntegrationInSubFrames: true, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false, ...passkeys.prefs() });
 
-function open(id, alone) {
-    const s = alone ? session.fromPartition('private') : session.defaultSession;
+function open(id, alone, jar) {
+    const s = alone ? session.fromPartition('private') : home(jar);
     dress(s);
-    return adopt(id, new BrowserWindow({ show: false, frame: false, fullscreenable: false, width, height, webPreferences: prefs(s) }), alone);
+    return adopt(id, new BrowserWindow({ show: false, frame: false, fullscreenable: false, width, height, webPreferences: prefs(s) }), alone, jar);
 }
 
-function adopt(id, win, alone) {
-    const wc = win.webContents, v = { id, win, wc, alone, hushed: false, held: [], entries: null, kids: new Map() };
+function adopt(id, win, alone, jar) {
+    const wc = win.webContents, v = { id, win, wc, alone, jar, hushed: false, held: [], entries: null, kids: new Map() };
     views.set(id, v);
     wc.setFrameRate(60);
     const hush = () => wc.setAudioMuted(quiet || !!v.muted || decided.get(`sound ${host(wc.getURL())}`) === false);
@@ -275,14 +308,16 @@ function adopt(id, win, alone) {
         ask(v, v.tried === info.host ? 'signin-again' : 'signin', `${info.host}:${info.port}`, info.realm, /^https:/.test(details.url) ? 'safe' : 'open', (yes, name, word) => { v.tried = yes ? info.host : ''; yes ? done(name, word) : done(); });
     });
     const leave = (e, url) => { if (foreign(url)) { e.preventDefault(); say(`external ${id} ${url}`); } else if (/^(blood|platelet|file):/i.test(url)) e.preventDefault(); };
-    wc.on('will-navigate', e => leave(e, e.url));
+    wc.on('will-navigate', e => { leave(e, e.url); if (!e.defaultPrevented && to_jar(v, e.url)) e.preventDefault(); });
+    wc.on('will-redirect', e => { if (e.isMainFrame && to_jar(v, e.url)) e.preventDefault(); });
     wc.setWindowOpenHandler(({ url, disposition }) => {
         if (foreign(url)) { say(`external ${id} ${url}`); return { action: 'deny' }; }
         if (disposition === 'background-tab') { if (web(url)) say(`open-behind ${id} ${url}`); return { action: 'deny' }; }
+        if (to_jar(v, url)) return { action: 'deny' };
         // It stays tied to the page that opened it: sign-in windows report back that way.
         return { action: 'allow', overrideBrowserWindowOptions: { show: false, frame: false, fullscreenable: false, width, height, webPreferences: prefs(wc.session) } };
     });
-    wc.on('did-create-window', (made, d) => { const n = ++popups; made.setContentSize(width, height); adopt(n, made, alone); say(`popup ${id} ${n} ${d.url || 'about:blank'}`); });
+    wc.on('did-create-window', (made, d) => { const n = ++popups; made.setContentSize(width, height); adopt(n, made, alone, jar); say(`popup ${id} ${n} ${d.url || 'about:blank'}`); });
     win.on('closed', () => { if (views.get(id) === v) { views.delete(id); drop_questions(v); if (active === v) active = null; say(`ext-close ${id}`); } });
     // Chromium's own dialogs would be bare windows on the desktop.
     try {
@@ -537,7 +572,7 @@ const push = new Push(app.getPath('userData'), {
         // The browser remembers a yes and tells it back with `decided`, but only after this answer.
         ask(v, 'notifications', where, '', '', yes => { if (yes) decided.set(`notifications ${where}`, true); done(yes); });
     }),
-    find_page: (url, origin) => [...views.values()].find(v => !v.alone && v.wc.getURL() === url && new URL(url).origin === origin)?.id,
+    find_page: (url, origin) => [...views.values()].find(v => !v.alone && !v.jar && v.wc.getURL() === url && new URL(url).origin === origin)?.id,
     porter: async () => {
         dress(session.defaultSession);
         const win = new BrowserWindow({ show: false, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true } });
@@ -576,11 +611,11 @@ function run(line) {
         case 'proxy':
             if (rest === proxy) return;
             proxy = rest;
-            const to = bare(proxy);
-            way = Promise.all([session.defaultSession, session.fromPartition('private')].map(s => s.setProxy(to ? { proxyRules: to } : { mode: 'system' }))).then(() => session.defaultSession.closeAllConnections()).catch(() => { });
+            const all = [session.defaultSession, session.fromPartition('private'), ...kept.values()], rules = proxy_rules();
+            way = Promise.all(all.map(s => s.setProxy(rules))).then(() => Promise.all(all.map(s => s.closeAllConnections()))).catch(() => { });
             for (const v of views.values()) v.wc.setWebRTCIPHandlingPolicy(guard.calls(proxy));
             return;
-        case 'cookies': take_cookies(unescape(rest)); return;
+        case 'cookies': take_cookies(rest); return;
         case 'block': blocking = rest === '1'; return;
         case 'hosts': fs.readFile(rest, 'utf8', (e, text) => {
             if (e) return;
@@ -592,6 +627,16 @@ function run(line) {
         case 'answer': take_answer(rest); return;
         case 'decided': { const [kind, where, how] = rest.split(' '); if (how === '-') decided.delete(`${kind} ${where}`); else decided.set(`${kind} ${where}`, how === '1'); return; }
         case 'dl-stop': fetching.get(+rest)?.cancel(); return;
+        case 'jar-sites': jar_sites = rest.split(' ').filter(Boolean).map(x => x.split('=')).map(([where, n]) => [where, +n]); return;
+        case 'drop-jar': {
+            const n = +rest;
+            if (!(n > 0)) return;
+            for (const v of [...views.values()]) if (v.jar === n) { views.delete(v.id); drop_questions(v); if (active === v) active = null; v.win.destroy(); }
+            const s = home(n);
+            // Chromium holds the folder open while it runs, so it is emptied rather than deleted.
+            s.clearData().then(() => s.clearCache()).then(() => s.cookies.flushStore()).catch(() => { });
+            return;
+        }
         case 'clear-data': guard.sweep('').then(() => say('cleared 1'), () => say('cleared 0')); return;
         // Nothing loads before the sites of the last run are forgotten.
         case 'sweep': way = way.then(() => guard.sweep(rest)).catch(() => { }); return;
@@ -608,9 +653,13 @@ function run(line) {
     }
     const gap = rest.indexOf(' '), id = +(gap < 0 ? rest : rest.slice(0, gap)), arg = gap < 0 ? '' : rest.slice(gap + 1);
     let v = views.get(id);
-    if (verb === 'load' || verb === 'load-private') {
+    // `load`, `load-private`, or `load-c3` for the third container.
+    const place = /^load(-private|-c([1-9]\d*))?$/.exec(verb);
+    if (place) {
         if (!id) return;
-        v ||= open(id, verb === 'load-private');
+        const jar = +(place[2] || 0);
+        if (v && !v.alone && v.jar !== jar) { views.delete(id); drop_questions(v); if (active === v) active = null; v.win.destroy(); v = null; }
+        v ||= open(id, place[1] === '-private', jar);
         v.guard.fresh = true;
         way.then(() => v.wc.isDestroyed() || v.wc.loadURL(arg)).catch(() => { });
         return;

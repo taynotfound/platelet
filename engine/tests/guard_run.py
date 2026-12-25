@@ -79,6 +79,8 @@ class Engine:
         self.say('size 1000 700')
 
     def say(self, line):
+        # With GUARD_JAR=1 every usual tab is one of the first container instead, which must change nothing.
+        if os.environ.get('GUARD_JAR') and line.startswith('load '): line = 'load-c1' + line[4:]
         self.wire.sendall((line + '\n').encode())
 
     def wait(self, until=None, secs=5):

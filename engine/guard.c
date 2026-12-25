@@ -20,11 +20,11 @@ static bool first = true; // encryption is tried first
 static bool stale = true, making;
 static char *script, *seed;
 static HostList bad;
-static char *touched_file, *itp_folder, *icon_folder, *storage_folder;
+static char *touched_file;
+static GPtrArray *folders, *icon_folders;   // where each context keeps its data, and the signs of sites
+static WebKitWebsiteDataManager *usual;
 static bool forgot;
 static GHashTable *touched; // sites the reader did something at
-static GPtrArray *doomed;   // sites that only passed the reader on
-static guint doom;
 
 // What is known of the page in one view.
 typedef struct {
@@ -239,33 +239,41 @@ void guard_touched(WebKitWebView *web) {
     if (!w->alone) touch(w->at);
 }
 
+// Each data manager has a list of its own, as a site may only pass the reader on in one container.
 static void on_doomed(GObject *o, GAsyncResult *r, gpointer u) {
-    (void)u;
+    GPtrArray *doomed = u;
     GList *all = webkit_website_data_manager_fetch_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL), *gone = NULL;
     for (GList *l = all; l && g_getenv("PLATELET_DEBUG"); l = l->next) g_printerr("DATA %s %x\n", webkit_website_data_get_name(l->data), webkit_website_data_get_types(l->data));
-    for (GList *l = all; doomed && l; l = l->next)
+    for (GList *l = all; l; l = l->next)
         for (guint i = 0; i < doomed->len; i++) if (!g_strcmp0(webkit_website_data_get_name(l->data), doomed->pdata[i])) { gone = g_list_prepend(gone, l->data); break; }
     if (gone) webkit_website_data_manager_remove(WEBKIT_WEBSITE_DATA_MANAGER(o), WEBKIT_WEBSITE_DATA_ALL, gone, NULL, NULL, NULL);
     g_list_free(gone);
     g_list_free_full(all, (GDestroyNotify)webkit_website_data_unref);
-    g_clear_pointer(&doomed, g_ptr_array_unref);
+    g_ptr_array_unref(doomed);
 }
 
 static gboolean sweep_doomed(gpointer u) {
-    doom = 0;
+    GPtrArray *doomed = g_object_steal_data(u, "doomed");
     // One the reader has turned to in the meantime stays.
     for (guint i = doomed ? doomed->len : 0; i-- > 0;) if (g_hash_table_contains(touched, doomed->pdata[i])) g_ptr_array_remove_index_fast(doomed, i);
-    if (doomed && doomed->len) webkit_website_data_manager_fetch(u, WEBKIT_WEBSITE_DATA_ALL, NULL, on_doomed, NULL);
+    if (doomed && doomed->len) webkit_website_data_manager_fetch(u, WEBKIT_WEBSITE_DATA_ALL, NULL, on_doomed, doomed);
+    else if (doomed) g_ptr_array_unref(doomed);
     return G_SOURCE_REMOVE;
 }
 
 static void arrive(WebKitWebView *web, Watch *w, char *site) {
+    WebKitWebsiteDataManager *m = webkit_web_context_get_website_data_manager(webkit_web_view_get_context(web));
     for (guint i = 0; i < w->hops->len; i++) {
         const char *hop = w->hops->pdata[i];
         if (w->alone || !level || !touched || !g_strcmp0(hop, site) || !g_strcmp0(hop, w->from) || g_hash_table_contains(touched, hop)) continue;
-        if (!doomed) doomed = g_ptr_array_new_with_free_func(g_free);
+        GPtrArray *doomed = g_object_get_data(G_OBJECT(m), "doomed");
+        if (!doomed) {
+            g_object_set_data(G_OBJECT(m), "doomed", doomed = g_ptr_array_new_with_free_func(g_free));
+            // Held until then, as the container may be deleted in the meantime.
+            g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, g_getenv("PLATELET_DEBUG") ? 2 : LATER, sweep_doomed, g_object_ref(m), g_object_unref);
+        }
         if (!g_ptr_array_find_with_equal_func(doomed, hop, g_str_equal, NULL)) g_ptr_array_add(doomed, g_strdup(hop));
-        if (!doom) doom = g_timeout_add_seconds(g_getenv("PLATELET_DEBUG") ? 2 : LATER, sweep_doomed, webkit_web_context_get_website_data_manager(webkit_web_view_get_context(web)));
+
     }
     g_ptr_array_set_size(w->hops, 0);
 }
@@ -313,7 +321,7 @@ static bool names_site(const char *text, gsize size, const char *site) {
 }
 
 // WebKit leaves the folder of an emptied site behind, with the site's name in it.
-static void drop_origins(const char *site) {
+static void drop_origins(const char *storage_folder, const char *site) {
     GDir *over = g_dir_open(storage_folder, 0, NULL);
     const char *a, *b;
     while (over && (a = g_dir_read_name(over))) {
@@ -337,9 +345,13 @@ static void drop_origins(const char *site) {
 // themselves: with the signs of sites, and with what it learns about trackers.
 void guard_end(const GPtrArray *sites) {
     if (!forgot) return;
-    for (guint i = 0; sites && i < sites->len; i++) { const char *base = soup_tld_get_base_domain(sites->pdata[i], NULL); drop_origins(base ? base : sites->pdata[i]); }
-    drop_files(itp_folder);
-    drop_files(icon_folder);
+    for (guint f = 0; folders && f < folders->len; f++) {
+        char *storage = g_build_filename(folders->pdata[f], "storage", NULL), *itp = g_build_filename(folders->pdata[f], "itp", NULL);
+        for (guint i = 0; sites && i < sites->len; i++) { const char *base = soup_tld_get_base_domain(sites->pdata[i], NULL); drop_origins(storage, base ? base : sites->pdata[i]); }
+        drop_files(itp);
+        drop_files(icon_folders->pdata[f]);
+        g_free(storage); g_free(itp);
+    }
 }
 
 static void write_touched(void) {
@@ -498,18 +510,24 @@ void guard_view(WebKitWebView *web, int id, bool alone) {
     g_ptr_array_add(all_views, web);
     g_signal_connect(web, "destroy", G_CALLBACK(on_gone), NULL);
     settle_view(web);
-    if (!touched && !alone) read_touched(webkit_web_context_get_website_data_manager(webkit_web_view_get_context(web)));
+    if (!touched && !alone) read_touched(usual);
 }
 
 /* ---- lines from the browser ---- */
 
-void guard_start(const GuardHost *h, WebKitUserContentFilterStore *s, const char *data, const char *icons) {
+void guard_folder(const char *data, const char *icons) {
+    if (!folders) folders = g_ptr_array_new_with_free_func(g_free);
+    if (!icon_folders) icon_folders = g_ptr_array_new_with_free_func(g_free);
+    for (guint i = 0; i < folders->len; i++) if (!strcmp(folders->pdata[i], data)) return;
+    g_ptr_array_add(folders, g_strdup(data));
+    g_ptr_array_add(icon_folders, g_strdup(icons));
+}
+
+void guard_start(const GuardHost *h, WebKitUserContentFilterStore *s, const char *data, WebKitWebsiteDataManager *m) {
     host = *h;
     store = s;
     touched_file = g_build_filename(data, "used-sites", NULL);
-    itp_folder = g_build_filename(data, "itp", NULL);
-    storage_folder = g_build_filename(data, "storage", NULL);
-    icon_folder = g_strdup(icons);
+    usual = m;
     // New in every run, so that a changed drawing is no lasting mark either.
     seed = g_strdup_printf("%08x%08x%08x", g_random_int(), g_random_int(), g_random_int());
 }

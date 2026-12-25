@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 291] = [
+pub const COMMANDS: [str; 306] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -21,6 +21,10 @@ pub const COMMANDS: [str; 291] = [
     "tabs-old", "Tabs closed by age, or when to: day, week, month or off", ""
     "private", "New private tab", "ctrl+shift+n"
     "groups", "Tab groups", "ctrl+shift+e"
+    "group-next", "Next tab group", "ctrl+alt+pagedown"
+    "group-previous", "Previous tab group", "ctrl+alt+pageup"
+    "container", "Containers: sites with cookies of their own, or a new tab in one, such as container Work", ""
+    "container-site", "Always open this site in the container it is in, or no longer", ""
     "split", "Show two pages side by side", ""
     "unsplit", "Back to one page", ""
     "window", "Open this page in a window of its own", ""
@@ -41,7 +45,8 @@ pub const COMMANDS: [str; 291] = [
     "reader", "Reader view on or off", ""
     "zap", "Hide something on this site", ""
     "unzap", "Bring back what was hidden last", ""
-    "style", "Edit this site's own style", ""
+    "restyle", "Change how this site looks", "ctrl+shift+s"
+    "style", "Edit this site's style in your text editor", ""
     "ads", "Allow or block ads on this site", ""
     "engine", "Change the engine for this site", ""
     "webgpu", "Open this site with WebGPU", ""
@@ -289,6 +294,10 @@ fn App.catches(mut a: App, verb: str, rest: str) -> bool {
         if verb == "move" { a.tell("zap-over $id $rest"); return true }
         if away || verb == "down" { if !away { a.tell("zap $id $rest") }; a.tell("zap-off $id"); a.zapping = false; a.zapped = !away; return true }
     }
+    if a.aside.restyle.picking {
+        if verb == "move" { a.tell("pick-over $id $rest"); return true }
+        if away || verb == "down" { a.tell(if away { "pick-off $id" } else { "pick $id $rest" }); a.aside.restyle.picking = false; a.zapped = !away; return true }
+    }
     if a.zapped && verb == "up" { a.zapped = false; return true }
     if !a.hinting.is_empty() {
         if verb == "text" && !a.hint_wait.is_empty() { return true }
@@ -339,9 +348,19 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "tab-twin" => .Twin { ix: t }
         "tab-others" => .CloseOthers { ix: t }
         "tabs-old" => { a.old_tabs(rest, mut cmds); return }
+        "container" => { a.jar_command(rest, mut cmds); return }
+        "container-site" => { a.jar_site(); return }
+        "jar-for" => { a.jar_command("", mut cmds); a.jar_mover = std.num.parse_u64(rest) ?? 0; return }
+        "jar-go" => { a.jar_go(std.num.parse_u64(rest) ?? return, mut cmds); return }
+        "jar-new" => { a.jar_new(mut cmds); return }
+        "jar-paint" => { a.jar_paint(std.num.parse_u64(rest) ?? return); return }
+        "jar-drop" => { a.jar_drop(std.num.parse_u64(rest) ?? return); return }
+        "jar-away" => { a.jarring = false; return }
         "tab-back" => { a.bring_back(std.num.parse_u64(rest) ?? return); return }
         "private" => .NewPrivate
-        "groups" => .Groups { mover: 0 }
+        "groups" => { if !rest.is_empty() { a.group_named(rest); return }; .Groups { mover: 0 } }
+        "group-next" => { a.step_group(true); return }
+        "group-previous" => { a.step_group(false); return }
         "side" => { a.aside_command("side"); return }
         "side-ask" => { a.aside_command("side-ask"); return }
         "side-ask-picked" => { a.aside_command("side-ask-picked"); return }
@@ -353,9 +372,10 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "split" => { if a.pair_of(id) is .Some(_) { a.unsplit() } else { a.open_deck(.Split, "", mut cmds) }; return }
         "split-with" => { a.split_with(std.num.parse_u64(rest) ?? return); return }
         "unsplit" => { a.unsplit(); return }
-        "window" => { if platelet.keep.on_web(url) && !a.tabs[t].alone { a.chore(.Window { program: a.self_path.clone(), url: move url }) } else { a.toast = "Only pages of the web open in a window of their own." }; return }
+        "window" => { if a.tabs[t].jar > 0 { a.toast = "A window of its own would leave the container." } else if platelet.keep.on_web(url) && !a.tabs[t].alone { a.chore(.Window { program: a.self_path.clone(), url: move url }) } else { a.toast = "Only pages of the web open in a window of their own." }; return }
         "app" => {
             if !platelet.keep.on_web(url) || a.tabs[t].alone { a.toast = "Only pages of the web can be apps."; return }
+            if a.tabs[t].jar > 0 { a.toast = "An app would leave the container."; return }
             let host = platelet.url.host(url)
             let off = rest == "off"
             if !off { a.tell("save-icon $id ${a.data_home}/icons/${platelet.chores.app_file(host)}.png") }
@@ -385,6 +405,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "reader" => { a.toggle_reader(); return }
         "zap" => { if a.in_full() { a.zapping = true; a.toast = "Click what should go. Escape leaves everything as it is." }; return }
         "unzap" => { if a.in_full() { a.tell("unzap $id") }; return }
+        "restyle" => { a.style_do(.Open); return }
         "style" => { a.edit_style(); return }
         "ads" => { a.toggle_ads(); return }
         "engine" => .SwitchEngine

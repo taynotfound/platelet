@@ -232,6 +232,17 @@ class Browser:
     def alive(self):
         return self.proc.poll() is None
 
+    def explain(self):
+        """What there is to know about a browser that did not do as it should."""
+        print(f"    alive: {self.alive()}, windows: {list(windows().values())}")
+        try:
+            with open(os.path.join(self.root, "log"), errors="replace") as f:
+                for line in f.read().splitlines()[-25:]:
+                    print("    | " + line[:300])
+        except OSError:
+            pass
+        sys.stdout.flush()
+
     def close(self):
         if self.proc:
             stop(self.proc)
@@ -263,6 +274,7 @@ def one_tab(variant, args, res, urls):
         first, titled = watch(before, title, started, args.limit)
         if first is None or titled is None or not b.alive():
             res.fail(variant, "one tab: no window with the page's title")
+            b.explain()
             return
         res.add("local", "first_window_ms", variant, round(first))
         res.add("local", "page_title_ms", variant, round(titled))
@@ -292,6 +304,7 @@ def five_tabs(variant, args, res, group, urls, front_title):
             b.start(urls)
         if front_title and watch(before, front_title, started, args.limit)[1] is None:
             res.fail(variant, f"{group}: the front page never showed its title")
+            b.explain()
             return
         time.sleep(args.settle * 2)
         if not b.alive():

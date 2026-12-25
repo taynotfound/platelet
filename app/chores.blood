@@ -56,6 +56,8 @@ pub enum Chore {
     Part { dir: str, me: str }
     Save { path: str, text: str }
     Private { path: str, text: str }
+    /// Keep a site's style sheet, or remove it when nothing is left in it.
+    Sheet { path: str, text: str }
     /// Writes files for the reader into `folder`, over nothing that is there. `what` names them in the answer.
     Give { folder: str, what: str, files: Vec<(str, str)> }
     /// Look an extension up in Firefox's catalogue.
@@ -102,6 +104,7 @@ pub enum Done {
     Brought { haul: platelet.borrow.Haul, quiet: bool }
     /// Something to tell the reader.
     Said { text: str }
+    Sheet { ok: bool }
     Backdrop { path: str, w: u32, h: u32, rgba: Vec<u8> }
     Source { url: str, text: str }
     Unpacked { files: Vec<platelet.keep.Kept> }
@@ -858,6 +861,11 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         .GetAddon { addon, to } => get_addon(addon, to, way)
         .DropAddon { path } => { std.sys.Fs.remove(path) catch { _ => {} }; Done.Nothing }
         // For the owner's eyes only, and whole or not at all.
+        .Sheet { path, text } => {
+            let empty = text.trim().is_empty()
+            if empty { std.sys.Fs.remove(path) catch { _ => {} } } else { write_private(path, text) }
+            .Sheet { ok: (std.sys.Fs.exists(path) catch { _ => false }) != empty }
+        }
         .Private { path, text } => {
             write_private(path, text)
             .Nothing

@@ -45,6 +45,8 @@ typedef struct {
     int sending; // requests under way that may carry them
     bool must; // told to sleep even with files picked in it
     bool alone; // a private tab: nothing of it is kept, and extensions do not see it
+    int jar;    // the container it belongs to, or 0
+    char *posted; // where the page last sent a form
     bool hushed; // the reader wants no more questions from this page
     char *sought; // what is searched for in the page
     bool filtered; // the ad filter is on
@@ -365,12 +367,19 @@ static void on_progress(WebKitWebView *web, GParamSpec *p, gpointer u) {
 static void set_filter(View *v);
 static void obey_site(View *v, const char *url);
 
+static View *open_view(int id, const char *url, View *from, bool alone, int jar);
+static bool to_jar(View *v, const char *url);
 static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
     if (event == WEBKIT_LOAD_COMMITTED) ext_tab_changed(web, "loading");
     if (event == WEBKIT_LOAD_FINISHED) ext_tab_changed(web, "complete");
     (void)u;
     View *v = view_of(web);
     if (!v) return;
+    // Here only the page itself is meant, not one inside it. A form that was sent cannot be sent anew elsewhere.
+    if ((event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED) && g_strcmp0(v->posted, webkit_web_view_get_uri(web)) && to_jar(v, webkit_web_view_get_uri(web))) {
+        webkit_web_view_stop_loading(web);
+        return;
+    }
     if (event == WEBKIT_LOAD_FINISHED) say("done %d", v->id);
     if (event == WEBKIT_LOAD_STARTED) say("start %d", v->id);
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_COMMITTED) pip_drop(web);
@@ -424,7 +433,7 @@ static void on_crash(WebKitWebView *web, WebKitWebProcessTerminationReason reaso
         ? "The page used too much memory and was stopped." : "The page crashed.");
 }
 
-static View *open_view(int id, const char *url, View *from, bool alone);
+
 
 static GtkWidget *on_create(WebKitWebView *web, WebKitNavigationAction *action, gpointer u) {
     (void)u;
@@ -433,11 +442,34 @@ static GtkWidget *on_create(WebKitWebView *web, WebKitNavigationAction *action, 
     const char *url = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
     if (!v || !webkit_navigation_action_is_user_gesture(action)) return NULL;
     if (v->own) { say("open %d %s", v->id, url); return NULL; }
+    if (to_jar(v, url)) return NULL;
     // It stays tied to the page that opened it: sign-in windows report back that way.
-    View *made = open_view(++popup_id, url && *url ? url : "about:blank", v, v->alone);
+    View *made = open_view(++popup_id, url && *url ? url : "about:blank", v, v->alone, v->jar);
     if (!made) return NULL;
     say("popup %d %d %s", v->id, made->id, url && *url ? url : "about:blank");
     return GTK_WIDGET(made->web);
+}
+
+// Sites that always open in one container, as "HOST=NUMBER". When a page of another container, or of
+// none, goes to one, the browser opens it in the right place instead.
+static char **jar_sites;
+static bool to_jar(View *v, const char *url) {
+    if (!v || v->alone || v->own || !jar_sites || !on_web(url)) return false;
+    GUri *u = g_uri_parse(url, G_URI_FLAGS_NONE, NULL);
+    const char *host = u ? g_uri_get_host(u) : NULL;
+    int jar = v->jar;
+    for (int i = 0; host && jar_sites[i]; i++) {
+        const char *eq = strchr(jar_sites[i], '=');
+        size_t n = eq ? (size_t)(eq - jar_sites[i]) : 0, h = strlen(host);
+        if (n && h >= n && !strncmp(host + h - n, jar_sites[i], n) && (h == n || host[h - n - 1] == '.')) { jar = atoi(eq + 1); break; }
+    }
+    if (u) g_uri_unref(u);
+    if (jar == v->jar) return false;
+    // Whether the tab has shown anything yet. One that was opened just for this is of no more use.
+    WebKitBackForwardListItem *item = webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(v->web));
+    const char *had = item ? webkit_back_forward_list_item_get_uri(item) : NULL;
+    say("jar %d %d %s", v->id, had && strcmp(had, "about:blank") != 0, url);
+    return true;
 }
 
 // Whether a site belongs to the engine for calls and protected video.
@@ -529,13 +561,23 @@ static gboolean on_policy(WebKitWebView *web, WebKitPolicyDecision *d, WebKitPol
             webkit_policy_decision_ignore(d);
             return TRUE;
         }
+        if (v && to && jar_sites) {
+            g_free(v->posted);
+            v->posted = g_strcmp0(webkit_uri_request_get_http_method(webkit_navigation_action_get_request(a)), "GET") ? g_strdup(to) : NULL;
+            // A followed link is stopped before anything of it is sent. The rest is caught as it starts to load,
+            // since here a page and a frame in it look the same.
+            if (!v->posted && webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED && !webkit_navigation_action_get_frame_name(a) && to_jar(v, to)) {
+                webkit_policy_decision_ignore(d);
+                return TRUE;
+            }
+        }
         if (v && g_str_has_prefix(to, "blood://")) {
             // Only a click may leave for a Blood site, as for any other program.
             if (webkit_navigation_action_is_user_gesture(a)) say("open %d %s", v->id, to);
             webkit_policy_decision_ignore(d);
             return TRUE;
         }
-        if (v && light_sites && webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+        if (v && !v->jar && light_sites && webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
             && !webkit_navigation_action_is_redirect(a) && !webkit_navigation_action_get_frame_name(a)) {
             GUri *there = g_uri_parse(to, G_URI_FLAGS_NONE, NULL);
             const char *now_at = webkit_web_view_get_uri(web);
@@ -1440,7 +1482,14 @@ static void set_way(WebKitWebContext *c) {
     webkit_website_data_manager_set_network_proxy_settings(webkit_web_context_get_website_data_manager(c), way ? WEBKIT_NETWORK_PROXY_MODE_CUSTOM : WEBKIT_NETWORK_PROXY_MODE_DEFAULT, way);
     if (way) webkit_network_proxy_settings_free(way);
 }
+// Containers that were opened in this run. Each is a context of its own, so that its cookies, storage and
+// cache lie in a folder of their own.
+#define MAX_JARS 64
+static struct { int id; WebKitWebContext *c; } jars[MAX_JARS];
+static bool ext_ready;
+
 static void set_ways(void) {
+    for (int i = 0; i < MAX_JARS; i++) if (jars[i].c) set_way(jars[i].c);
     set_way(context);
     if (lone) set_way(lone);
     if (apart) set_way(apart);
@@ -1469,6 +1518,84 @@ static WebKitWebContext *private_context(void) {
     return lone;
 }
 
+// A context that keeps what it holds in `folder`. The usual one and the containers are all made here, so that
+// they cannot differ.
+static WebKitWebContext *kept_context(const char *folder) {
+    char *data = g_build_filename(g_get_user_data_dir(), place_name(), folder, NULL), *cache = g_build_filename(g_get_user_cache_dir(), place_name(), folder, NULL);
+    char *cookies = g_build_filename(data, "cookies.sqlite", NULL), *icons = g_build_filename(cache, "icons", NULL);
+    g_mkdir_with_parents(data, 0700);
+    WebKitWebsiteDataManager *store = webkit_website_data_manager_new("base-data-directory", data, "base-cache-directory", cache, NULL);
+    webkit_website_data_manager_set_itp_enabled(store, TRUE);
+    // Under memory pressure WebKit frees caches early, and a page past the limit is stopped, not swapped.
+    WebKitMemoryPressureSettings *memory = webkit_memory_pressure_settings_new();
+    webkit_memory_pressure_settings_set_memory_limit(memory, 2048);
+    webkit_memory_pressure_settings_set_conservative_threshold(memory, 0.25);
+    webkit_memory_pressure_settings_set_strict_threshold(memory, 0.5);
+    WebKitWebContext *c = g_object_new(WEBKIT_TYPE_WEB_CONTEXT, "website-data-manager", store, "memory-pressure-settings", memory, NULL);
+    webkit_memory_pressure_settings_free(memory);
+    webkit_web_context_set_cache_model(c, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
+    webkit_cookie_manager_set_persistent_storage(webkit_web_context_get_cookie_manager(c), cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+    g_signal_connect(c, "download-started", G_CALLBACK(on_download), NULL);
+    g_signal_connect(c, "initialize-web-extensions", G_CALLBACK(on_new_process), NULL);
+    webkit_web_context_set_favicon_database_directory(c, icons);
+    guard_folder(data, icons);
+    g_object_unref(store);
+    g_free(data); g_free(cache); g_free(cookies); g_free(icons);
+    return c;
+}
+
+// Container `id`, or NULL if too many are open: then nothing loads, rather than in the wrong place.
+#define JAR_FOLDER "webkit-jar-"
+static WebKitWebContext *jar_context(int id) {
+    int room = -1;
+    for (int i = 0; i < MAX_JARS; i++) {
+        if (jars[i].c && jars[i].id == id) return jars[i].c;
+        if (!jars[i].c && room < 0) room = i;
+    }
+    if (room < 0 || id <= 0) return NULL;
+    char *folder = g_strdup_printf(JAR_FOLDER "%d", id);
+    WebKitWebContext *c = kept_context(folder);
+    g_free(folder);
+    jars[room].id = id;
+    jars[room].c = c;
+    set_way(c);
+    set_spelling(c);
+    if (ext_ready) ext_prepare(c);
+    return c;
+}
+
+// Opens every container that has a folder, for what is to be done to all of them.
+static void open_jars(void) {
+    char *base = g_build_filename(g_get_user_data_dir(), place_name(), NULL);
+    GDir *d = g_dir_open(base, 0, NULL);
+    for (const char *n; d && (n = g_dir_read_name(d));) if (g_str_has_prefix(n, JAR_FOLDER)) jar_context(atoi(n + strlen(JAR_FOLDER)));
+    if (d) g_dir_close(d);
+    g_free(base);
+}
+
+// Deletes a folder and all in it, without following links out of it.
+static void delete_tree(const char *path) {
+    if (!g_file_test(path, G_FILE_TEST_IS_SYMLINK) && g_file_test(path, G_FILE_TEST_IS_DIR)) {
+        GDir *d = g_dir_open(path, 0, NULL);
+        for (const char *n; d && (n = g_dir_read_name(d));) { char *one = g_build_filename(path, n, NULL); delete_tree(one); g_free(one); }
+        if (d) g_dir_close(d);
+    }
+    remove(path);
+}
+static void delete_jar(int id) {
+    char *folder = g_strdup_printf(JAR_FOLDER "%d", id);
+    char *data = g_build_filename(g_get_user_data_dir(), place_name(), folder, NULL), *cache = g_build_filename(g_get_user_cache_dir(), place_name(), folder, NULL);
+    delete_tree(data);
+    delete_tree(cache);
+    g_free(folder); g_free(data); g_free(cache);
+}
+static void on_jar_empty(GObject *o, GAsyncResult *r, gpointer u) {
+    webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL);
+    int id = GPOINTER_TO_INT(u);
+    for (int i = 0; i < MAX_JARS; i++) if (jars[i].c && jars[i].id == id) { g_clear_object(&jars[i].c); jars[i].id = 0; }
+    delete_jar(id);
+}
+
 // The home of extensions that steer the connection, made for the first of them.
 static WebKitWebContext *apart_context(void) {
     if (apart) return apart;
@@ -1487,7 +1614,7 @@ static WebKitWebContext *apart_context(void) {
 }
 
 // `from` is the view whose page opened this one, if a page did.
-static View *open_view(int id, const char *url, View *from, bool alone) {
+static View *open_view(int id, const char *url, View *from, bool alone, int jar) {
     View *v = NULL;
     for (int i = 0; i < MAX_VIEWS && !v; i++) if (!views[i].id) v = &views[i];
     if (!v || id == 0) return NULL;
@@ -1495,8 +1622,11 @@ static View *open_view(int id, const char *url, View *from, bool alone) {
     v->id = id;
     v->own = ext_is_url(url);
     v->alone = alone && !v->own;
+    v->jar = v->own || v->alone ? 0 : jar;
+    WebKitWebContext *home = v->own || from ? NULL : v->alone ? private_context() : v->jar ? jar_context(v->jar) : context;
+    if (!v->own && !from && !home) { v->id = 0; return NULL; }
     v->web = v->own ? ext_view(url) : from ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", from->web, "user-content-manager", webkit_user_content_manager_new(), NULL)
-        : g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", v->alone ? private_context() : context, "user-content-manager", webkit_user_content_manager_new(), NULL);
+        : g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", home, "user-content-manager", webkit_user_content_manager_new(), NULL);
     if (!v->web) { v->id = 0; return NULL; }
     WebKitSettings *s = webkit_web_view_get_settings(v->web);
     webkit_settings_set_enable_smooth_scrolling(s, TRUE);
@@ -1581,6 +1711,7 @@ static void close_view(View *v) {
     keys_left(v->id);
     pip_drop(v->web);
     g_free(v->sought);
+    g_free(v->posted);
     gtk_widget_destroy(v->window);
     memset(v, 0, sizeof *v);
 }
@@ -1943,6 +2074,7 @@ static void on_source(GObject *o, GAsyncResult *r, gpointer u) {
     say("article %d %s", GPOINTER_TO_INT(u), flat);
     g_free(flat); g_free(html); g_free(name); g_free(safe); g_free(text); g_free(data);
 }
+static void on_pick(GObject *o, GAsyncResult *r, gpointer u) { char *s = told(o, r), *flat = escape(s); say("part %d %s", GPOINTER_TO_INT(u), flat); g_free(s); g_free(flat); }
 static void on_zap(GObject *o, GAsyncResult *r, gpointer u) { char *s = told(o, r); View *v = find(GPOINTER_TO_INT(u)); if (v) zap(v, s); g_free(s); }
 
 // With `vim` on, letters are commands unless something in the page is being written in. Only the page
@@ -2003,7 +2135,7 @@ static void step_forward(View *v) {
 }
 
 // Hands the cookies of a site to the engine for calls, so that nobody has to sign in twice.
-typedef struct { char *url, *base; } Moving;
+typedef struct { char *url, *base; int jar; } Moving;
 static void on_cookies(GObject *o, GAsyncResult *r, gpointer u) {
     Moving *m = u;
     GList *all = webkit_cookie_manager_get_all_cookies_finish(WEBKIT_COOKIE_MANAGER(o), r, NULL);
@@ -2021,21 +2153,27 @@ static void on_cookies(GObject *o, GAsyncResult *r, gpointer u) {
             end ? g_date_time_to_unix(end) : 0, soup_cookie_get_secure(c), soup_cookie_get_http_only(c), same == SOUP_SAME_SITE_POLICY_NONE ? 0 : same == SOUP_SAME_SITE_POLICY_LAX ? 1 : 2);
     }
     char *flat = escape(out->str);
-    say("cookies 0 %s", flat);
+    say("cookies %d %s", m->jar, flat);
     g_free(flat);
     g_string_free(out, TRUE);
     g_list_free_full(all, (GDestroyNotify)soup_cookie_free);
     g_free(m->url); g_free(m->base); g_free(m);
 }
 
-static void move_cookies(const char *url) {
+// `rest` is the container, 0 for none, and the address.
+static void move_cookies(const char *rest) {
+    char *url = NULL;
+    int jar = (int)strtol(rest, &url, 10);
+    while (*url == ' ') url++;
+    WebKitWebContext *from = jar ? jar_context(jar) : context;
+    if (!from) { say("cookies %d ", jar); return; }
     GUri *u = g_uri_parse(url, G_URI_FLAGS_NONE, NULL);
     const char *host = u ? g_uri_get_host(u) : NULL;
     if (host) {
         const char *base = soup_tld_get_base_domain(host, NULL);
         Moving *m = g_new0(Moving, 1);
-        m->url = g_strdup(url); m->base = g_strdup(base ? base : host);
-        webkit_cookie_manager_get_all_cookies(webkit_web_context_get_cookie_manager(context), NULL, on_cookies, m);
+        m->url = g_strdup(url); m->base = g_strdup(base ? base : host); m->jar = jar;
+        webkit_cookie_manager_get_all_cookies(webkit_web_context_get_cookie_manager(from), NULL, on_cookies, m);
     }
     if (u) g_uri_unref(u);
 }
@@ -2096,18 +2234,40 @@ static void take_tabs(const char *rest) {
 static void open_own(const char *url) { say("ext-open %s", url); }
 static void say_line(const char *line) { say("%s", line); }
 
+// Runs `each` for the usual data and that of every container.
+static int for_all_data(void (*each)(WebKitWebsiteDataManager *, const char *), const char *word) {
+    int n = 1;
+    open_jars();
+    for (int i = 0; i < MAX_JARS; i++) if (jars[i].c) n++;
+    each(webkit_web_context_get_website_data_manager(context), word);
+    for (int i = 0; i < MAX_JARS; i++) if (jars[i].c) each(webkit_web_context_get_website_data_manager(jars[i].c), word);
+    return n;
+}
+
+// The browser hears once, when all of them are done.
+static int clearing;
+static bool all_clear = true;
+static void one_clear(bool ok) {
+    all_clear &= ok;
+    if (--clearing > 0) return;
+    say("cleared %d", all_clear);
+    all_clear = true;
+}
 static void on_cleared(GObject *o, GAsyncResult *r, gpointer u) {
     (void)u;
-    say("cleared %d", webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL));
+    one_clear(webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL));
 }
 static void on_removed(GObject *o, GAsyncResult *r, gpointer u) {
     (void)u;
-    say("cleared %d", webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL));
+    one_clear(webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL));
 }
 // The signs of all sites are in one file that cannot be asked for those of one, so they are fetched again.
 static void forget_icons(void) {
-    WebKitFaviconDatabase *icons = webkit_web_context_get_favicon_database(context);
-    if (icons) webkit_favicon_database_clear(icons);
+    for (int i = -1; i < MAX_JARS; i++) {
+        WebKitWebContext *c = i < 0 ? context : jars[i].c;
+        WebKitFaviconDatabase *icons = c ? webkit_web_context_get_favicon_database(c) : NULL;
+        if (icons) webkit_favicon_database_clear(icons);
+    }
 }
 
 // Data is kept by registered domain, so `www.example.com` finds `example.com`.
@@ -2120,10 +2280,16 @@ static void on_site_data(GObject *o, GAsyncResult *r, gpointer u) {
         if (h >= n && !strcmp(host + h - n, name) && (h == n || host[h - n - 1] == '.')) mine = g_list_prepend(mine, l->data);
     }
     if (mine) webkit_website_data_manager_remove(WEBKIT_WEBSITE_DATA_MANAGER(o), WEBKIT_WEBSITE_DATA_ALL, mine, NULL, on_removed, NULL);
-    else say("cleared 1");
+    else one_clear(true);
     g_list_free(mine);
     g_list_free_full(all, (GDestroyNotify)webkit_website_data_unref);
     g_free(host);
+}
+static void clear_one(WebKitWebsiteDataManager *m, const char *word) { (void)word; webkit_website_data_manager_clear(m, WEBKIT_WEBSITE_DATA_ALL, 0, NULL, on_cleared, NULL); }
+static void forget_one(WebKitWebsiteDataManager *m, const char *host) {
+    // The stored files of a site are found by its name, but not the notes on which files it needs.
+    webkit_website_data_manager_clear(m, WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE, 0, NULL, NULL, NULL);
+    webkit_website_data_manager_fetch(m, WEBKIT_WEBSITE_DATA_ALL, NULL, on_site_data, g_strdup(host));
 }
 
 static bool within(const char *host, const char *name) {
@@ -2132,11 +2298,12 @@ static bool within(const char *host, const char *name) {
 }
 
 // Forgets every site but those named, as a run of the browser begins. Nothing may load before it is done.
-static int sweeping, emptying;
+static int sweeping; // how many are not done yet
+static bool swept_late;
 static void on_swept(GObject *o, GAsyncResult *r, gpointer u) {
     (void)u;
     webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL);
-    sweeping = 0;
+    sweeping--;
 }
 static void on_sweep(GObject *o, GAsyncResult *r, gpointer u) {
     char **keep = u;
@@ -2147,7 +2314,7 @@ static void on_sweep(GObject *o, GAsyncResult *r, gpointer u) {
         if (!stays) gone = g_list_prepend(gone, l->data);
     }
     if (gone) webkit_website_data_manager_remove(WEBKIT_WEBSITE_DATA_MANAGER(o), WEBKIT_WEBSITE_DATA_ALL, gone, NULL, on_swept, NULL);
-    else sweeping = 0;
+    else sweeping--;
     g_list_free(gone);
     g_list_free_full(all, (GDestroyNotify)webkit_website_data_unref);
     g_strfreev(keep);
@@ -2161,31 +2328,35 @@ static void on_again(GObject *o, GAsyncResult *r, gpointer u) {
     for (GList *l = all; l; l = l->next)
         for (guint i = 0; i < forgotten->len; i++) if (within(forgotten->pdata[i], webkit_website_data_get_name(l->data))) { gone = g_list_prepend(gone, l->data); break; }
     if (gone) webkit_website_data_manager_remove(WEBKIT_WEBSITE_DATA_MANAGER(o), WEBKIT_WEBSITE_DATA_ALL, gone, NULL, on_swept, NULL);
-    else sweeping = 0;
+    else sweeping--;
     g_list_free(gone);
     g_list_free_full(all, (GDestroyNotify)webkit_website_data_unref);
 }
-static gboolean sweep_late(gpointer u) { (void)u; sweeping = -1; emptying = 0; return G_SOURCE_REMOVE; }
-static void on_emptied(GObject *o, GAsyncResult *r, gpointer u) { (void)u; webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL); emptying = 0; }
+static void again_one(WebKitWebsiteDataManager *m, const char *word) { (void)word; webkit_website_data_manager_fetch(m, WEBKIT_WEBSITE_DATA_ALL, NULL, on_again, NULL); }
+static gboolean sweep_late(gpointer u) { (void)u; swept_late = true; return G_SOURCE_REMOVE; }
+static void on_emptied(GObject *o, GAsyncResult *r, gpointer u) { (void)u; webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, NULL); sweeping--; }
+static void sweep_one(WebKitWebsiteDataManager *m, const char *keep) {
+    webkit_website_data_manager_clear(m, WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE, 0, NULL, on_emptied, NULL);
+    webkit_website_data_manager_fetch(m, WEBKIT_WEBSITE_DATA_ALL, NULL, on_sweep, g_strsplit(keep, " ", -1));
+}
 static void sweep(const char *keep) {
-    sweeping = emptying = 1;
+    swept_late = false;
     guard_keep(keep);
-    forget_icons();
     guint late = g_timeout_add_seconds(5, sweep_late, NULL);
-    webkit_website_data_manager_clear(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE, 0, NULL, on_emptied, NULL);
-    webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_ALL, NULL, on_sweep, g_strsplit(keep, " ", -1));
-    while (sweeping > 0 || emptying > 0) g_main_context_iteration(NULL, TRUE);
-    if (sweeping < 0) say("log The sites of the last run could not be forgotten in time."); else g_source_remove(late);
-    sweeping = 0;
+    // Two things are to be done for each.
+    sweeping = 2 * for_all_data(sweep_one, keep);
+    forget_icons();
+    while (sweeping > 0 && !swept_late) g_main_context_iteration(NULL, TRUE);
+    if (swept_late) say("log The sites of the last run could not be forgotten in time."); else g_source_remove(late);
 }
 
 static void forget_again(void) {
     if (!forgotten) return;
     for (int i = 0; i < MAX_VIEWS; i++) if (views[i].web) close_view(&views[i]);
-    sweeping = 1;
+    swept_late = false;
     g_timeout_add_seconds(3, sweep_late, NULL);
-    webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_ALL, NULL, on_again, NULL);
-    while (sweeping > 0) g_main_context_iteration(NULL, TRUE);
+    sweeping = for_all_data(again_one, "");
+    while (sweeping > 0 && !swept_late) g_main_context_iteration(NULL, TRUE);
 }
 
 static void run(char *line) {
@@ -2210,6 +2381,18 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "media-sites")) { g_strfreev(media_sites); media_sites = *rest ? g_strsplit(rest, " ", -1) : NULL; return; }
+    if (!strcmp(c, "jar-sites")) { g_strfreev(jar_sites); jar_sites = *rest ? g_strsplit(rest, " ", -1) : NULL; return; }
+    if (!strcmp(c, "drop-jar")) {
+        int id = atoi(rest);
+        if (id <= 0) return;
+        for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id && views[i].jar == id) close_view(&views[i]);
+        for (int i = 0; i < MAX_JARS; i++) if (jars[i].c && jars[i].id == id) {
+            webkit_website_data_manager_clear(webkit_web_context_get_website_data_manager(jars[i].c), WEBKIT_WEBSITE_DATA_ALL, 0, NULL, on_jar_empty, GINT_TO_POINTER(id));
+            return;
+        }
+        delete_jar(id);
+        return;
+    }
     if (!strcmp(c, "light-sites")) { g_free(light_sites); light_sites = g_strdup_printf(" %s ", rest); return; }
     if (!strcmp(c, "sponsor")) { sponsor_on = *rest == '1'; dress_all(); return; }
     if (!strcmp(c, "tube")) {
@@ -2250,6 +2433,7 @@ static void run(char *line) {
     if (!strcmp(c, "ext-shim")) {
         char *shim = NULL;
         if (g_file_get_contents(rest, &shim, NULL, NULL)) ext_start(context, shim, &(ExtHost){ list_tabs, dress_all, open_own, say_line, place_for, set_ways, apart_context });
+        if (shim && !ext_ready) { ext_ready = true; for (int i = 0; i < MAX_JARS; i++) if (jars[i].c) ext_prepare(jars[i].c); }
         g_free(shim);
         return;
     }
@@ -2287,18 +2471,16 @@ static void run(char *line) {
     if (!strcmp(c, "tracker-hosts")) { names_block(rest); return; }
     if (!strcmp(c, "clear-data")) {
         guard_forget(NULL);
+        clearing += for_all_data(clear_one, "");
         forget_icons();
-        webkit_website_data_manager_clear(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_ALL, 0, NULL, on_cleared, NULL);
         return;
     }
     if (!strcmp(c, "forget-site")) {
         guard_forget(rest);
-        forget_icons();
         if (!forgotten) forgotten = g_ptr_array_new();
         g_ptr_array_add(forgotten, g_strdup(rest));
-        // The stored files of a site are found by its name, but not the notes on which files it needs.
-        webkit_website_data_manager_clear(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE, 0, NULL, NULL, NULL);
-        webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_ALL, NULL, on_site_data, g_strdup(rest));
+        clearing += for_all_data(forget_one, rest);
+        forget_icons();
         return;
     }
     if (!strcmp(c, "sweep")) { sweep(rest); return; }
@@ -2340,6 +2522,7 @@ static void run(char *line) {
         spelling = on;
         set_spelling(context);
         if (lone) set_spelling(lone);
+        for (int i = 0; i < MAX_JARS; i++) if (jars[i].c) set_spelling(jars[i].c);
         return;
     }
     if (!strcmp(c, "dns")) {
@@ -2371,12 +2554,16 @@ static void run(char *line) {
     int id = (int)strtol(rest, &arg, 10);
     while (*arg == ' ') arg++;
     View *v = find(id);
-    if (!strcmp(c, "load") || !strcmp(c, "load-private")) {
+    // `load`, `load-private`, or `load-c3` for the third container.
+    if (!strcmp(c, "load") || g_str_has_prefix(c, "load-")) {
+        int jar = c[4] == '-' && c[5] == 'c' ? atoi(c + 6) : 0;
+        if (c[4] == '-' && !jar && strcmp(c, "load-private")) return;
         guard_settle();
+        if (v && !v->own && !v->alone && v->jar != jar) { close_view(v); v = NULL; }
         // An extension's page and the web never share a view.
         if (v && (v->own || ext_is_url(arg))) { close_view(v); v = NULL; }
         bool fresh = !v;
-        if (!v) v = open_view(id, arg, NULL, c[4] == '-');
+        if (!v) v = open_view(id, arg, NULL, c[4] == '-' && !jar, jar);
         // WebKit connects to a site before it asks whether the page may be opened.
         if (v && guard_stops(v->web, arg)) return;
         if (v) { guard_fresh(v->web); if (!fresh || !wake(v, arg)) webkit_web_view_load_uri(v->web, arg); ext_opened(id, arg); }
@@ -2432,12 +2619,13 @@ static void run(char *line) {
     else if (!strcmp(c, "article")) use_tools(v, "article", "", "", on_article, GINT_TO_POINTER(id));
     else if (!strcmp(c, "act")) { char *plain = unescape(arg); use_tools(v, "act", plain, "", on_text, GINT_TO_POINTER(id)); g_free(plain); }
     else if (!strcmp(c, "unzap")) unzap(v);
-    else if (g_str_has_prefix(c, "zap")) {
+    else if (!strcmp(c, "pick-show")) { char *plain = unescape(arg); use_tools(v, "pick-show", plain, "", NULL, NULL); g_free(plain); }
+    else if (g_str_has_prefix(c, "zap") || !strcmp(c, "pick") || !strcmp(c, "pick-over") || !strcmp(c, "pick-off")) {
         int x = 0, y = 0;
         char at[64];
-        if (sscanf(arg, "%d %d", &x, &y) < 2 && strcmp(c, "zap-off")) return;
+        if (sscanf(arg, "%d %d", &x, &y) < 2 && strcmp(c, "zap-off") && strcmp(c, "pick-off")) return;
         g_snprintf(at, sizeof at, "%d %d", (int)((x - left_of(v)) / zoom), (int)(y / zoom));
-        use_tools(v, c, at, "", strcmp(c, "zap") ? NULL : on_zap, GINT_TO_POINTER(id));
+        use_tools(v, c, at, "", !strcmp(c, "zap") ? on_zap : !strcmp(c, "pick") ? on_pick : NULL, GINT_TO_POINTER(id));
     }
     else if (!strcmp(c, "mute")) { v->muted = *arg == '1'; webkit_web_view_set_is_muted(v->web, v->quiet || v->muted || g_getenv("PLATELET_MUTE")); }
     else if (!strcmp(c, "unfull")) webkit_web_view_evaluate_javascript(v->web, "document.exitFullscreen()", -1, WORLD, NULL, NULL, NULL, NULL);
@@ -2570,31 +2758,17 @@ int main(int argc, char **argv) {
     naps = g_strdup_printf("%s/platelet-%d-naps", beside, (int)getppid());
     g_free(beside);
 
-    char *data = g_build_filename(g_get_user_data_dir(), place_name(), "webkit", NULL);
-    char *cache = g_build_filename(g_get_user_cache_dir(), place_name(), "webkit", NULL);
-    char *filters = g_build_filename(data, "filters", NULL);
-    char *cookies = g_build_filename(data, "cookies.sqlite", NULL);
+    char *filters = g_build_filename(g_get_user_data_dir(), place_name(), "webkit", "filters", NULL);
     g_mkdir_with_parents(filters, 0700);
-    WebKitWebsiteDataManager *store = webkit_website_data_manager_new("base-data-directory", data, "base-cache-directory", cache, NULL);
-    webkit_website_data_manager_set_itp_enabled(store, TRUE);
-    // Under memory pressure WebKit frees caches early, and a page past the limit is stopped, not swapped.
-    WebKitMemoryPressureSettings *memory = webkit_memory_pressure_settings_new();
-    webkit_memory_pressure_settings_set_memory_limit(memory, 2048);
-    webkit_memory_pressure_settings_set_conservative_threshold(memory, 0.25);
-    webkit_memory_pressure_settings_set_strict_threshold(memory, 0.5);
     // Ids of windows that pages open, apart from the browser's own and from those of an earlier run.
     popup_id = 1000000 + (int)(g_get_real_time() / 1000000 % 900000) * 1000;
-    context = g_object_new(WEBKIT_TYPE_WEB_CONTEXT, "website-data-manager", store, "memory-pressure-settings", memory, NULL);
-    webkit_memory_pressure_settings_free(memory);
-    webkit_web_context_set_cache_model(context, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
-    webkit_cookie_manager_set_persistent_storage(webkit_web_context_get_cookie_manager(context), cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+    context = kept_context("webkit");
     g_signal_connect(webkit_web_context_get_cookie_manager(context), "changed", G_CALLBACK(ext_cookies_differ), NULL);
-    g_signal_connect(context, "download-started", G_CALLBACK(on_download), NULL);
-    g_signal_connect(context, "initialize-web-extensions", G_CALLBACK(on_new_process), NULL);
-    char *icons = g_build_filename(cache, "icons", NULL);
-    webkit_web_context_set_favicon_database_directory(context, icons);
+
     filter_store = webkit_user_content_filter_store_new(filters);
-    guard_start(&(GuardHost){ say_line, may, every_decided, dress_all }, filter_store, data, icons);
+    char *data = g_build_filename(g_get_user_data_dir(), place_name(), "webkit", NULL);
+    guard_start(&(GuardHost){ say_line, may, every_decided, dress_all }, filter_store, data, webkit_web_context_get_website_data_manager(context));
+    g_free(data);
     webkit_user_content_filter_store_load(filter_store, "ads", NULL, on_filter_loaded, NULL);
 
     GtkClipboard *board = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);

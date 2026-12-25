@@ -41,6 +41,7 @@ test "words stay readable, whatever the theme says" {
                 assert platelet.theme.contrast(s.on_primary, s.primary) > 4.5
                 assert platelet.theme.contrast(s.primary, s.surface) > 4.4
                 assert platelet.theme.contrast(s.on_primary_container, s.primary_container) > 4.5
+                assert platelet.theme.contrast(s.on_tertiary, s.tertiary) > 4.4 && platelet.theme.contrast(s.on_tertiary_container, s.tertiary_container) > 4.5
                 assert platelet.theme.contrast(s.on_secondary_container, s.secondary_container) > 4.5
                 assert platelet.theme.contrast(s.on_surface_variant, s.surface_container_highest) > 4.4
             }

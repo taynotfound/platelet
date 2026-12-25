@@ -363,8 +363,15 @@ fn tend_aside(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, plate
     let before = a.toast.len() + a.aside.hand.len()
     a.aside_sync()
     let changed = before != a.toast.len() + a.aside.hand.len()
+    a.style_write()
     if !a.aside_on() || !a.aside.notes { a.write_notes(); return changed }
-    if !a.aside.loaded {
+    if a.aside.restyle.on {
+        let path = a.style_wants()
+        if !path.is_empty() {
+            a.style_read(std.sys.Fs.read_text(path) catch { _ => "" })
+            changed = true
+        }
+    } else if !a.aside.loaded {
         let file = std.sys.Fs.read_text(a.aside.path) catch { _ => "" }
         a.load_notes(file)
         changed = true
@@ -376,7 +383,7 @@ fn tend_aside(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, plate
         a.aside_paste(text)
         changed = true
     }
-    a.note_follows()
+    if !a.aside.restyle.on { a.note_follows() }
     if a.aside.stale || a.aside.click is .Some(_) || a.aside_inner() - 36.0 != a.aside.rows_for {
         let laid = platelet.state.Laid {}
         let _ = r.with_window(ui.app.MAIN) { mut sh => laid = measure_note(a, sh) }
@@ -694,6 +701,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     let naps = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/platelet-${std.sys.Process.pid()}-naps"
     std.sys.Fs.remove_tree(naps) catch { _ => {} }
     if a.past.folder.is_empty() { return }
+    if a.aside.restyle.dirty { platelet.chores.write_private("${a.past.folder}/sites/${a.aside.restyle.site}.css", a.aside.restyle.text) }
     if a.aside.dirty { platelet.chores.write_private(a.aside.path, platelet.aside.write_notes(a.aside.book)) }
     if a.past.tabs && !a.first { std.sys.Fs.write("${a.past.folder}/tabs", std.bytes.of_str(a.session())) catch { _ => {} } }
     if a.past.fresh_visits { std.sys.Fs.write("${a.past.folder}/history", std.bytes.of_str(platelet.keep.write_visits(a.past.visits))) catch { _ => {} } }

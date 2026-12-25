@@ -7,6 +7,7 @@ const crypto = require('crypto'), fs = require('fs'), path = require('path');
 const SLOW = 15000, BRIEF = 10000, LATER = process.env.PLATELET_DEBUG ? 2000 : 60000;
 // Hosts without a certificate for good reasons, as in ../guard.c.
 const near_home = h => !h.includes('.') || /^[\d.]+$/.test(h) || h.includes(':') || /\.(localhost|local|lan|internal|home\.arpa|onion)$/.test(h);
+const number = h => /^[\d.]+$/.test(h) || h.includes(':');
 const host = url => { try { return new URL(url).hostname; } catch { return ''; } };
 const web = url => /^https?:/.test(url || '');
 // Two hosts are of one site when they share the part one can register. Chromium knows the list of endings, but
@@ -24,7 +25,8 @@ class Guard {
         this.seed = crypto.randomBytes(12).toString('hex');
         this.file = path.join(app.getPath('userData'), 'used-sites');
         this.used = null;
-        this.doomed = new Set();
+        // The sites to forget in each session, as a site may only pass the reader on in one container.
+        this.doomed = new Map();
         // Decided when Chromium starts: cookies of others are kept away, and no click is reported.
         app.commandLine.appendSwitch('test-third-party-cookie-phaseout');
         app.commandLine.appendSwitch('no-pings');
@@ -197,39 +199,52 @@ class Guard {
         if (v.alone) return;
         this.note_port(v.wc.getURL());
         if (!this.level) return;
-        for (const hop of hops) if (hop !== g.at && hop !== g.from && !this.read_used().has(hop)) this.doomed.add(hop);
+        const s = v.wc.session;
+        for (const hop of hops) if (hop !== g.at && hop !== g.from && !this.read_used().has(hop)) this.doomed.set(s, (this.doomed.get(s) || new Set()).add(hop));
         if (this.doomed.size && !this.timer) this.timer = setTimeout(() => {
             this.timer = null;
-            const gone = [...this.doomed].filter(s => !this.used.has(s));
+            for (const [s, all] of this.doomed) {
+                const gone = [...all].filter(x => !this.used.has(x));
+                if (gone.length) this.forget_in(s, gone).catch(() => { });
+            }
             this.doomed.clear();
-            if (gone.length) this.forget(gone, false).catch(() => { });
         }, LATER);
     }
 
     /* ---- forgetting ---- */
 
     // Forgets sites with all that belongs to them, on whichever host below them and wherever they were embedded.
-    async forget(sites, used = true) {
-        const s = session.defaultSession, all = await s.cookies.get({});
-        const hosts = new Set(sites.flatMap(h => [h, site(h), 'www.' + site(h)]));
+    async forget(sites) {
+        const own = this.ported(o => sites.some(x => site(x) === o));
+        await Promise.all(this.h.homes().map(s => this.forget_in(s, sites)));
+        for (const o of own) this.used.delete(o);
+        for (const h of sites) this.used.delete(site(h));
+        this.write_used();
+    }
+
+    async forget_in(s, sites) {
+        const all = await s.cookies.get({});
+        // An address of numbers has no names below it, and one made up would be refused with all the others.
+        const hosts = new Set(sites.flatMap(h => number(h) ? [h] : [h, site(h), 'www.' + site(h)]));
         for (const c of all) { const h = c.domain.replace(/^\./, ''); if (sites.some(x => site(x) === site(h))) hosts.add(h); }
         const own = this.ported(o => sites.some(x => site(x) === o));
         await s.clearData({ origins: [...hosts].flatMap(h => [`https://${h}`, `http://${h}`]).concat(own), originMatchingMode: 'third-parties-included' });
         // Kept files are not sorted by site in a way that could be asked for.
         await s.clearCache();
-        if (used) { for (const o of own) this.used.delete(o); for (const h of sites) this.used.delete(site(h)); this.write_used(); }
         await s.cookies.flushStore();
     }
 
     // Forgets every site but those named.
     async sweep(names) {
-        const keep = names.split(' ').filter(Boolean), s = session.defaultSession;
+        const keep = names.split(' ').filter(Boolean);
         this.used = new Set([...this.read_used()].filter(u => keep.some(k => site(k) === (web(u) ? site(host(u)) : u))));
         this.write_used();
-        if (!keep.length) await s.clearData();
-        else await s.clearData({ excludeOrigins: keep.flatMap(h => [`https://${h}`, `http://${h}`, `https://${site(h)}`, `http://${site(h)}`]).concat(this.ported(() => true)) });
-        await s.clearCache();
-        await s.cookies.flushStore();
+        await Promise.all(this.h.homes().map(async s => {
+            if (!keep.length) await s.clearData();
+            else await s.clearData({ excludeOrigins: keep.flatMap(h => [`https://${h}`, `http://${h}`, `https://${site(h)}`, `http://${site(h)}`]).concat(this.ported(() => true)) });
+            await s.clearCache();
+            await s.cookies.flushStore();
+        }));
     }
 
     // The same as the last thing before the end. Chromium only marks what it stored as deleted, and the words stay
@@ -238,7 +253,7 @@ class Guard {
         await this.sweep(names);
         const all = ['Local Storage', 'Session Storage', 'IndexedDB', 'Service Worker', 'WebStorage', 'File System', 'blob_storage', 'databases', 'shared_proto_db', 'Cache', 'Code Cache', 'Network Persistent State', 'TransportSecurity', 'Trust Tokens', 'Trust Tokens-journal', 'Cookies', 'Cookies-journal', 'used-sites'];
         const some = ['DIPS', 'DIPS-wal', 'DIPS-journal', 'DIPS-shm', 'Network Persistent State', 'SharedStorage', 'SharedStorage-wal', 'InterestGroups', 'PrivateAggregation'];
-        for (const f of names.trim() ? some : [...some, ...all]) fs.rmSync(path.join(app.getPath('userData'), f), { recursive: true, force: true });
+        for (const s of this.h.homes()) for (const f of names.trim() ? some : [...some, ...all]) fs.rmSync(path.join(s.getStoragePath(), f), { recursive: true, force: true });
     }
 }
 

@@ -1,0 +1,36 @@
+namespace platelet.css
+
+test "one property is set, changed and taken out" {
+    let a = put("", "h1.title", "color", "#ff0000")
+    assert a == "h1.title {\n    color: #ff0000 !important;\n}\n"
+    let b = put(a, "h1.title", "font-size", "20px")
+    assert value(b, "h1.title", "color") == "#ff0000" && value(b, "h1.title", "font-size") == "20px"
+    assert put(b, "h1.title", "font-size", "") == a
+    assert value(put(b, "h1.title", "color", "blue"), "h1.title", "color") == "blue"
+    assert put(a, "h1.title", "color", "") == ""
+    assert put("", "x", "color", "") == "" && put("a", "x{}", "color", "red") == "a"
+}
+
+test "what was written by hand stays" {
+    let own = "/* mine { } */\n@import url(\"a;b.css\");\nh1{color:red;background:url(data:x;y)}\n@media print {\n  p { color: black }\n}\n"
+    let b = put(own, "p", "color", "blue")
+    assert b.starts_with(own) && value(b, "p", "color") == "blue"
+    let c = put(own, "h1", "color", "green")
+    assert c.contains("background:url(data:x;y);") && c.contains("color: green !important;") && c.contains("/* mine { } */") && c.contains("@media print {\n  p { color: black }\n}")
+    // Taking a rule out leaves its neighbours.
+    let two = "a {\n    color: red;\n}\n\nb {\n    color: blue;\n}\n"
+    assert put(two, "a", "color", "") == "b {\n    color: blue;\n}\n" && put(two, "b", "color", "") == "a {\n    color: red;\n}\n"
+}
+
+test "hidden things keep their mark, and broken sheets do no harm" {
+    let gone = "div.ad { display: none !important } /* hidden by hand */\n"
+    let b = put(gone, "div.ad", "color", "red")
+    assert b.starts_with(gone) && value(b, "div.ad", "color") == "red"
+    for bad in ["{", "}", "a {", "/*", "'", "a { color: 'x", "}}}{{{", "a{b{c}"] { let _ = put(bad, "a", "color", "red"); let _ = value(bad, "a", "color") }
+}
+
+test "parts of a page are read" {
+    let p = read_parts("h1#x\th1\t3\th1 Hello\t32\t0\t4\t1\nbroken\ndiv\tdiv\t1\tdiv\t16\t8\t0\t0")
+    assert p.len() == 2 && p[0].count == 3 && p[0].size == 32 && p[0].bold && p[1].pad == 8
+    assert pixels("18px", 0) == 18 && pixels("1em", 7) == 7 && pixels("", 5) == 5
+}
