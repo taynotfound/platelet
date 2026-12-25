@@ -23,7 +23,8 @@ permissions:
 env:
   BLOOD_VERSION: "0.0.23"
   BLOOD_INSTALLER_SHA256: "efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3"
-  BLOOD_CC: clang
+  # Older ones do not know #embed.
+  BLOOD_CC: clang-19
   WGPU_URL: "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip"
   WGPU_SHA256: "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
   APPIMAGETOOL_URL: "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"

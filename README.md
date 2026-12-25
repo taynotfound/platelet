@@ -501,7 +501,7 @@ the order of the browsers changes from round to round. The test pages are five l
 
 ## Build it
 
-There is no release to download yet. You need Linux on x86-64, the [Blood compiler](https://blood-lang.org) 0.0.23, clang,
+There is no release to download yet. You need Linux on x86-64, the [Blood compiler](https://blood-lang.org) 0.0.23, clang 19 or newer,
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29 and the headers of WebKitGTK 4.1.
 
 

@@ -6,7 +6,7 @@ runs:
     - shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends clang lld pkg-config file curl unzip libssl-dev \
+        sudo apt-get install -y --no-install-recommends clang-19 lld-19 pkg-config file curl unzip libssl-dev \
           libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfontconfig-dev \
           libfreetype-dev libharfbuzz-dev libdbus-1-dev
     - shell: bash
