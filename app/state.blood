@@ -101,7 +101,7 @@ pub struct Addon { pub slug: str, pub name: str, pub on: bool = true, pub why: s
 
 /// Where Platelet's colours come from.
 pub struct Tint {
-    pub want: platelet.tint.Source = platelet.tint.Source.Wallpaper
+    pub want: platelet.tint.Source = platelet.tint.Source.Desktop
     pub found: platelet.tint.Found = platelet.tint.Found { rgb: 0, from: .Platelet, path: "" }
     pub light: platelet.theme.Scheme = platelet.theme.light()
     pub dark: platelet.theme.Scheme = platelet.theme.dark()
@@ -893,6 +893,10 @@ fn App.paint(mut a: App) {
     } else {
         a.tint.light = platelet.theme.light_of(rgb)
         a.tint.dark = platelet.theme.dark_of(rgb)
+        // A desktop's theme is light or dark. The other one is made from its accent.
+        if a.tint.found.from == .Desktop {
+            if platelet.desk.from_line(a.tint.found.path) is .Some(d) { if d.dark() { a.tint.dark = d.scheme() } else { a.tint.light = d.scheme() } }
+        }
     }
     a.tint.light.round = a.style.round()
     a.tint.dark.round = a.style.round()
@@ -981,9 +985,9 @@ fn App.youtube_switch(mut a: App, line: str) {
 /// The settings file: one setting per line.
 fn App.settings_text(a: App) -> str {
     let text = "theme ${bit(a.dark)}\nblock ${bit(a.extras.block)}\ndark ${bit(a.extras.dark)}\nclean ${bit(a.extras.clean)}\nsponsor ${bit(a.extras.sponsor)}\ntube ${bit(a.extras.tube)}\nnews ${bit(a.extras.news)}\nrules ${a.extras.rules} ${a.extras.fetched}\n"
-    text.push("tint ${match a.tint.want { .Wallpaper => "wallpaper", .Accent => "accent", .Platelet => "platelet" }}\n")
+    text.push("tint ${match a.tint.want { .Desktop => "desktop", .Wallpaper => "wallpaper", .Accent => "accent", .Platelet => "platelet" }}\n")
     // Kept so that the window opens in the right colours at once.
-    text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Platelet => 0 }} ${a.tint.found.path}\n")
+    text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Desktop => 3, .Platelet => 0 }} ${a.tint.found.path}\n")
     text.push("vault-server ${a.vault.server.value}\nvault-email ${a.vault.email.value}\n")
     text.push("tube-shorts ${bit(a.extras.tube_shorts)}\ntube-promos ${bit(a.extras.tube_promos)}\ntube-ends ${bit(a.extras.tube_ends)}\ntube-autoplay ${bit(a.extras.tube_autoplay)}\n")
     text.push("setup ${bit(!a.first)}\nkeep-tabs ${bit(a.past.tabs)}\nkeep-history ${bit(a.past.history)}\nfollow ${bit(a.past.follow)} ${a.past.since}\nhttps-first ${bit(a.guard.first)}\nguard ${a.guard.level}\nbad-sites ${bit(a.guard.bad)} ${a.guard.bad_at}\nsleep ${bit(a.sleep)}\nlittle ${bit(a.little_links)}\nagents ${bit(a.agents)}\nlook ${a.style.write()}\nsearch ${a.search.main}\ntiles ${a.tiles.len()}\n")
@@ -1095,13 +1099,13 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "tile" => { let gap = value.find(" ") ?? continue; a.tiles.push(platelet.look.Tile { url: value[0..gap].clone(), name: value[gap + 1..value.len()].clone() }) }
             "vault-server" => a.vault.server.set(value)
             "vault-email" => a.vault.email.set(value)
-            "tint" => a.tint.want = match value { "accent" => .Accent, "platelet" => .Platelet, _ => .Wallpaper }
+            "tint" => a.tint.want = match value { "accent" => .Accent, "platelet" => .Platelet, "wallpaper" => .Wallpaper, _ => .Desktop }
             "tint-found" => {
                 let p = value.split(" ")
                 if p.len() < 2 { continue }
                 let rgb = std.num.parse_u64(p[0]) ?? continue
                 let start = p[0].len() + p[1].len() + 2
-                a.use_tint(platelet.tint.Found { rgb: (rgb & 0xFFFFFF).to_u32(), from: match p[1] { "1" => .Wallpaper, "2" => .Accent, _ => .Platelet }, path: if start < value.len() { value[start..value.len()].clone() } else { "" } })
+                a.use_tint(platelet.tint.Found { rgb: (rgb & 0xFFFFFF).to_u32(), from: match p[1] { "1" => .Wallpaper, "2" => .Accent, "3" => .Desktop, _ => .Platelet }, path: if start < value.len() { value[start..value.len()].clone() } else { "" } })
             }
             "addon" => {
                 let p = value.split(" ")
@@ -1835,6 +1839,8 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .Tint { found } => {
             let old = a.tint.found
             if found.rgb == old.rgb && found.from == old.from && found.path == old.path { return }
+            // A desktop that turns dark or light takes Platelet along. The switch in the bar still has the last word.
+            if found.from == .Desktop { if platelet.desk.from_line(found.path) is .Some(d) { a.dark = d.dark() } }
             a.use_tint(move found)
             a.save()
         }

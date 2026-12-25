@@ -1,0 +1,49 @@
+namespace platelet.desk
+
+const KDE: str = "[Colors:Button]\nBackgroundNormal=41,41,41\nDecorationFocus=1,2,3\n[Colors:Header]\nBackgroundNormal=20,20,20\n[Colors:Header][Inactive]\nBackgroundNormal=9,9,9\n[Colors:Selection]\nBackgroundNormal=146,110,228\nForegroundNormal=252,252,252\n[Colors:View]\nBackgroundNormal=40,40,40\n[Colors:Window]\nBackgroundNormal=33,33,33\nForegroundInactive=161,169,177\nForegroundNormal=252,252,252\n"
+
+test "a KDE scheme is read, and written down and back" {
+    let d = from_kde(KDE) ?? adwaita(false, .None)
+    assert d.window == 0x212121 && d.text == 0xFCFCFC && d.accent == 0x926EE4 && d.dark()
+    assert (d.header ?? 0) == 0x141414 && (d.view ?? 0) == 0x282828 && (d.button ?? 0) == 0x292929
+    let own = from_kde("${KDE}[General]\nAccentColor=0,200,0\n") ?? d
+    assert own.accent == 0x00C800
+    let back = from_line(d.write()) ?? adwaita(false, .None)
+    assert back.write() == d.write()
+    assert from_kde("") is .None && from_line("") is .None && from_line("212121 fcfcfc") is .None
+    let s = d.scheme()
+    assert s.surface == colour(0x212121) && s.frame == colour(0x141414) && s.surface_container == colour(0x282828)
+}
+
+test "GTK's names are read, the newer ones first" {
+    let old = from_gtk("@define-color theme_bg_color #2e3440;\n@define-color theme_fg_color @ink;\n@define-color ink rgb(216, 222, 233);\n@define-color theme_selected_bg_color #88c0d0;\n") ?? adwaita(false, .None)
+    assert old.window == 0x2E3440 && old.text == 0xD8DEE9 && old.accent == 0x88C0D0
+    let new = from_gtk("@define-color window_bg_color #fff;\n@define-color theme_bg_color #000000;\n@define-color window_fg_color black;\n@define-color accent_bg_color #11223344;") ?? old
+    assert new.window == 0xFFFFFF && new.text == 0 && new.accent == 0x112233 && !new.dark()
+    // A name that points to itself ends, and a colour that is worked out counts as missing.
+    assert from_gtk("@define-color window_bg_color @window_bg_color;") is .None
+    assert from_gtk("@define-color window_bg_color mix(#fff, #000, 0.5);\n@define-color window_fg_color #000;\n@define-color accent_color #00f;") is .None
+}
+
+test "pywal's list is read" {
+    let d = from_wal("#101010\n#1\n#2\n#3\n#4080ff\n#5\n#6\n#e0e0e0\n#8\n#9\n#a\n#b\n#c\n#d\n#e\n#f\n") ?? adwaita(false, .None)
+    assert d.window == 0x101010 && d.text == 0xE0E0E0 && d.accent == 0x4080FF
+    assert from_wal("#101010\n") is .None
+}
+
+test "words stay readable, whatever the theme says" {
+    for window in [0x000000u32, 0x212121, 0x2E3440, 0x5A5A5A, 0xA0A0A0, 0xEFF0F1, 0xFFFFFF, 0xFDF6E3] {
+        for accent in [0x926EE4u32, 0xFFEE00, 0x101010, 0xFFFFFF, 0x808080, 0xFF0000] {
+            for text in [0x000000u32, 0xFFFFFF, 0x777777] {
+                let s = Desk { window, text, accent, on_accent: .Some(0xFFFFFF), view: .Some(0xFFFFFF), button: .Some(0x303030), header: .Some(0x000000), muted: .Some(0x808080) }.scheme()
+                assert platelet.theme.contrast(s.on_surface, s.surface) > 6.5
+                for on in [s.surface_container, s.surface_container_high, s.surface_container_highest, s.frame] { assert platelet.theme.contrast(s.on_surface, on) > 4.5 }
+                assert platelet.theme.contrast(s.on_primary, s.primary) > 4.5
+                assert platelet.theme.contrast(s.primary, s.surface) > 4.4
+                assert platelet.theme.contrast(s.on_primary_container, s.primary_container) > 4.5
+                assert platelet.theme.contrast(s.on_secondary_container, s.secondary_container) > 4.5
+                assert platelet.theme.contrast(s.on_surface_variant, s.surface_container_highest) > 4.4
+            }
+        }
+    }
+}

@@ -1,0 +1,249 @@
+/// The colours of the desktop's own theme, so that Platelet's window looks like the others beside it.
+/// Read from KDE's colour schemes, from GTK's style sheets, or from what pywal left behind.
+namespace platelet.desk
+
+/// What a theme says. Everything but the first two and the accent may be missing, and is then mixed from them.
+@derive(Copy)
+pub struct Desk {
+    pub window: u32
+    pub text: u32
+    pub accent: u32
+    pub on_accent: Option<u32> = .None
+    /// The ground of lists and text fields, of buttons, and of the title bar.
+    pub view: Option<u32> = .None
+    pub button: Option<u32> = .None
+    pub header: Option<u32> = .None
+    pub muted: Option<u32> = .None
+}
+
+fn colour(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn hex(rgb: Option<u32>) -> str { if rgb is .Some(c) { platelet.look.hex(c) } else { "-" } }
+
+/// One line, for the settings file and to see whether anything changed.
+pub fn Desk.write(d: Desk) -> str {
+    "${platelet.look.hex(d.window)} ${platelet.look.hex(d.text)} ${platelet.look.hex(d.accent)} ${hex(d.on_accent)} ${hex(d.view)} ${hex(d.button)} ${hex(d.header)} ${hex(d.muted)}"
+}
+
+pub fn from_line(line: str) -> Option<Desk> {
+    let p = line.trim().split(" ")
+    if p.len() != 8 { return .None }
+    let window = platelet.look.colour(p[0]) ?? return .None
+    let text = platelet.look.colour(p[1]) ?? return .None
+    let accent = platelet.look.colour(p[2]) ?? return .None
+    .Some(Desk { window, text, accent, on_accent: platelet.look.colour(p[3]), view: platelet.look.colour(p[4]), button: platelet.look.colour(p[5]), header: platelet.look.colour(p[6]), muted: platelet.look.colour(p[7]) })
+}
+
+/// Whether the theme is a dark one.
+pub fn Desk.dark(d: Desk) -> bool { platelet.theme.contrast(colour(d.window), colour(0xFFFFFF)) > platelet.theme.contrast(colour(d.window), colour(0)) }
+
+/// `ink`, moved towards `far` until it can be read on `ground`.
+fn readable(ink: ui.Color, ground: ui.Color, far: ui.Color, want: f32) -> ui.Color {
+    for i in 0..20u64 {
+        let c = ui.Color.mix_srgb(ink, far, i.to_f32() * 0.05)
+        if platelet.theme.contrast(c, ground) >= want { return c }
+    }
+    far
+}
+
+/// Black or white, whichever reads better.
+fn plain_on(ground: ui.Color) -> ui.Color {
+    if platelet.theme.contrast(colour(0xFFFFFF), ground) >= platelet.theme.contrast(colour(0), ground) { colour(0xFFFFFF) } else { colour(0) }
+}
+
+/// The ground a theme names, or one mixed `much` towards the words. A theme whose grounds are all alike still needs
+/// cards that stand out.
+fn ground(from: Option<u32>, window: ui.Color, text: ui.Color, much: f32) -> ui.Color {
+    let made = ui.Color.mix_srgb(window, text, much)
+    let c = if from is .Some(rgb) { colour(rgb) } else { return made }
+    if platelet.theme.contrast(c, window) < 1.03 || platelet.theme.contrast(c, text) < 5.5 { made } else { c }
+}
+
+/// Platelet's colours, made of the theme's.
+pub fn Desk.scheme(d: Desk) -> platelet.theme.Scheme {
+    let window = colour(d.window)
+    let far = plain_on(window)
+    let text = readable(colour(d.text), window, far, 7.05)
+    let accent = colour(d.accent)
+    let s = if d.dark() { platelet.theme.dark_of(d.accent) } else { platelet.theme.light_of(d.accent) }
+    s.surface = window
+    s.surface_container = ground(d.view, window, text, 0.05)
+    s.surface_container_high = ground(d.button, window, text, 0.09)
+    s.surface_container_highest = ui.Color.mix_srgb(s.surface_container_high, text, 0.07)
+    s.frame = if d.header is .Some(rgb) && platelet.theme.contrast(colour(rgb), text) >= 5.5 && platelet.theme.contrast(colour(rgb), window) >= 1.03 { colour(rgb) }
+        else { ui.Color.mix_srgb(window, colour(0), if d.dark() { 0.22 } else { 0.07 }) }
+    s.on_surface = text
+    let muted = if d.muted is .Some(rgb) { colour(rgb) } else { ui.Color.mix_srgb(text, window, 0.3) }
+    s.on_surface_variant = readable(muted, s.surface_container_highest, text, 4.6)
+    s.outline = ui.Color.mix_srgb(window, text, 0.45)
+    s.outline_variant = ui.Color.mix_srgb(window, text, 0.2)
+    // The accent is also the colour of small headings, so it has to be readable on the window.
+    s.primary = readable(accent, window, far, 4.5)
+    let on = if d.on_accent is .Some(rgb) { colour(rgb) } else { plain_on(s.primary) }
+    s.on_primary = if platelet.theme.contrast(on, s.primary) > 4.5 { on } else { plain_on(s.primary) }
+    s.primary_container = ui.Color.mix_srgb(window, accent, 0.35)
+    s.on_primary_container = readable(text, s.primary_container, plain_on(s.primary_container), 4.6)
+    s.secondary_container = ui.Color.mix_srgb(window, accent, 0.22)
+    s.on_secondary_container = readable(text, s.secondary_container, plain_on(s.secondary_container), 4.6)
+    s
+}
+
+fn kde_colour(text: str, group: str, key: str) -> Option<u32> { platelet.tint.triple(platelet.tint.ini(text, "Colors:$group", key)) }
+
+/// KDE's `kdeglobals`, or a `.colors` file, which is written the same way.
+pub fn from_kde(text: str) -> Option<Desk> {
+    let window = kde_colour(text, "Window", "BackgroundNormal") ?? return .None
+    let ink = kde_colour(text, "Window", "ForegroundNormal") ?? return .None
+    let accent = platelet.tint.triple(platelet.tint.ini(text, "General", "AccentColor")) ?? kde_colour(text, "Selection", "BackgroundNormal") ?? kde_colour(text, "Button", "DecorationFocus") ?? return .None
+    .Some(Desk {
+        window, text: ink, accent, on_accent: kde_colour(text, "Selection", "ForegroundNormal"), view: kde_colour(text, "View", "BackgroundNormal")
+        button: kde_colour(text, "Button", "BackgroundNormal"), header: kde_colour(text, "Header", "BackgroundNormal"), muted: kde_colour(text, "Window", "ForegroundInactive")
+    })
+}
+
+/// A colour as a style sheet writes it: `#abc`, `#aabbcc`, `rgb(1, 2, 3)`, `rgba(…)` without its last part, a name.
+fn css_colour(text: str) -> Option<u32> {
+    let t = text.trim().lower()
+    if t == "white" { return .Some(0xFFFFFF) }
+    if t == "black" { return .Some(0) }
+    if t.starts_with("rgb(") || t.starts_with("rgba(") {
+        let open = t.find("(") ?? return .None
+        let numbers: str = t[open + 1..t.len()].clone()
+        return platelet.tint.triple(numbers.replace(")", ""))
+    }
+    if !t.starts_with("#") { return .None }
+    if t.len() == 4 { return platelet.look.colour("#${t[1..2]}${t[1..2]}${t[2..3]}${t[2..3]}${t[3..4]}${t[3..4]}") }
+    if t.len() == 9 { return platelet.look.colour(t[0..7]) }
+    platelet.look.colour(t)
+}
+
+/// What `@define-color name` says. The last one counts, and one name may point to another.
+fn defined(css: str, name: str, deep: u64) -> Option<u32> {
+    let said = ""
+    for l in css.split("@define-color ") {
+        if !l.starts_with(name) || l.len() <= name.len() || (l.byte(name.len()) != ' ' && l.byte(name.len()) != '\t') { continue }
+        let end = l.find(";") ?? continue
+        if end > name.len() { said = l[name.len() + 1..end].trim().clone() }
+    }
+    if said.is_empty() { return .None }
+    if said.starts_with("@") { return if deep == 0 { .None } else { defined(css, said[1..said.len()], deep - 1) } }
+    css_colour(said)
+}
+
+/// The first of several names that is defined.
+fn first(css: str, names: [str]) -> Option<u32> {
+    for n in names { if defined(css, n, 4) is .Some(c) { return .Some(c) } }
+    .None
+}
+
+/// GTK's style sheets, libadwaita's names before the older ones. Breeze adds an ending of its own.
+pub fn from_gtk(css: str) -> Option<Desk> {
+    let window = first(css, ["window_bg_color", "theme_bg_color", "bg_color", "theme_bg_color_breeze"]) ?? return .None
+    let text = first(css, ["window_fg_color", "theme_fg_color", "fg_color", "theme_fg_color_breeze"]) ?? return .None
+    let accent = first(css, ["accent_bg_color", "accent_color", "theme_selected_bg_color", "selected_bg_color", "theme_selected_bg_color_breeze"]) ?? return .None
+    .Some(Desk {
+        window, text, accent, on_accent: first(css, ["accent_fg_color", "theme_selected_fg_color", "selected_fg_color", "theme_selected_fg_color_breeze"])
+        view: first(css, ["view_bg_color", "theme_base_color", "base_color", "theme_base_color_breeze"]), button: first(css, ["card_bg_color", "theme_button_background_normal_breeze"])
+        header: first(css, ["headerbar_bg_color", "theme_header_background_breeze"]), muted: .None
+    })
+}
+
+/// pywal's list of sixteen colours, one on each line: the ground, …, the words at 8 and an accent at 5.
+pub fn from_wal(text: str) -> Option<Desk> {
+    let l = text.trim().split("\n")
+    if l.len() < 16 { return .None }
+    let window = css_colour(l[0]) ?? return .None
+    let ink = css_colour(l[7]) ?? return .None
+    let accent = css_colour(l[4]) ?? return .None
+    .Some(Desk { window, text: ink, accent })
+}
+
+/// GNOME's own look, which is built into its libraries and lies in no file.
+pub fn adwaita(dark: bool, accent: Option<u32>) -> Desk {
+    let a = accent ?? 0x3584E4
+    if dark { Desk { window: 0x222226, text: 0xFFFFFF, accent: a, on_accent: .Some(0xFFFFFF), view: .Some(0x1D1D20), button: .Some(0x343437), header: .Some(0x2E2E32) } }
+    else { Desk { window: 0xFAFAFB, text: 0x333338, accent: a, on_accent: .Some(0xFFFFFF), view: .Some(0xFFFFFF), button: .Some(0xEBEBED), header: .Some(0xEBEBED) } }
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+    // Style sheets of whole themes have some hundred thousand letters. Anything longer is something else.
+    if text.len() > 2_000_000 { "" } else { text }
+}
+
+/// A style sheet with the ones it takes in, which come first as in GTK.
+fn sheet(path: str, deep: u64) -> str needs { std.sys.Fs } {
+    let css = read(path)
+    if css.is_empty() || deep == 0 { return css }
+    let slash = path.rfind("/") ?? return css
+    let out = ""
+    for part in css.split("@import ") {
+        let end = part.find(";") ?? continue
+        let named: str = part[0..end].clone()
+        let name = named.replace("url(", "").replace(")", "").replace("\"", "").replace("'", "").trim().clone()
+        if !name.ends_with(".css") || name.contains("\n") || name.contains("://") { continue }
+        out.push(sheet(if name.starts_with("/") { name } else { "${path[0..slash]}/$name" }, deep - 1))
+        out.push("\n")
+    }
+    out.push(css)
+    out
+}
+
+/// The colours of a KDE scheme by its name, such as "BreezeDark".
+fn kde_scheme(home: str, name: str) -> Option<Desk> needs { std.sys.Fs } {
+    if name.is_empty() || name.contains("/") { return .None }
+    for folder in ["$home/.local/share/color-schemes", "/usr/share/color-schemes"] {
+        if from_kde(read("$folder/$name.colors")) is .Some(d) { return .Some(d) }
+    }
+    .None
+}
+
+fn kde(config: str, home: str) -> Option<Desk> needs { std.sys.Fs } {
+    let text = read("$config/kdeglobals")
+    if from_kde(text) is .Some(d) { return .Some(d) }
+    // A desktop nobody changed names only a scheme or a whole look, or nothing.
+    let accent = platelet.tint.triple(platelet.tint.ini(text, "General", "AccentColor"))
+    let look = platelet.tint.ini(text, "KDE", "LookAndFeelPackage")
+    if look.is_empty() { look = platelet.tint.ini(read("/etc/xdg/kdeglobals"), "KDE", "LookAndFeelPackage") }
+    if look.is_empty() || look.contains("/") { look = "org.kde.breeze.desktop" }
+    let from_look = ""
+    for folder in ["$home/.local/share/plasma/look-and-feel", "/usr/share/plasma/look-and-feel"] {
+        if from_look.is_empty() { from_look = platelet.tint.ini(read("$folder/$look/contents/defaults"), "kdeglobals][General", "ColorScheme") }
+    }
+    for name in [platelet.tint.ini(text, "General", "ColorScheme"), from_look, "BreezeLight"] {
+        let d = kde_scheme(home, name) ?? continue
+        if accent is .Some(c) { d.accent = c }
+        return .Some(d)
+    }
+    .None
+}
+
+fn gtk(config: str, home: str, desktop: str) -> Option<Desk> needs { std.sys.Fs, std.sys.Process } {
+    let ini = read("$config/gtk-3.0/settings.ini")
+    let name = platelet.tint.ask("gsettings", ["get", "org.gnome.desktop.interface", "gtk-theme"])
+    if desktop.contains("XFCE") { let x = platelet.tint.ask("xfconf-query", ["-c", "xsettings", "-p", "/Net/ThemeName"]); if !x.is_empty() { name = x } }
+    // Window managers have no settings service; their people write this file.
+    if name.is_empty() || (name == "Adwaita" && !desktop.contains("GNOME")) { let x = platelet.tint.ini(ini, "Settings", "gtk-theme-name"); if !x.is_empty() { name = x } }
+    let mode = platelet.tint.ask("gsettings", ["get", "org.gnome.desktop.interface", "color-scheme"])
+    let dark = mode.contains("dark") || name.lower().contains("dark") || platelet.tint.ini(ini, "Settings", "gtk-application-prefer-dark-theme") == "1" || platelet.tint.ini(ini, "Settings", "gtk-application-prefer-dark-theme") == "true"
+    // Themes for libadwaita, and tools like matugen, write into the user's own sheet.
+    for v in ["gtk-4.0", "gtk-3.0"] { if from_gtk(sheet("$config/$v/gtk.css", 2)) is .Some(d) { return .Some(d) } }
+    if !name.is_empty() && !name.contains("/") {
+        for folder in ["$home/.themes", "$home/.local/share/themes", "/usr/share/themes"] {
+            for v in ["gtk-4.0", "gtk-3.0"] {
+                if dark { if from_gtk(sheet("$folder/$name/$v/gtk-dark.css", 2)) is .Some(d) { return .Some(d) } }
+                if from_gtk(sheet("$folder/$name/$v/gtk.css", 2)) is .Some(d) { return .Some(d) }
+            }
+        }
+    }
+    if desktop.contains("GNOME") || name.starts_with("Adwaita") || !mode.is_empty() { return .Some(adwaita(dark, .None)) }
+    .None
+}
+
+/// The theme of this desktop, or none when it has none that can be read.
+pub fn find(config: str, home: str, desktop: str) -> Option<Desk> needs { std.sys.Fs, std.sys.Process } {
+    if desktop.contains("KDE") { return kde(config, home) }
+    let bare = !desktop.contains("GNOME") && !desktop.contains("XFCE") && !desktop.contains("Cinnamon") && !desktop.contains("MATE")
+    if bare { if from_wal(read("$home/.cache/wal/colors")) is .Some(d) { return .Some(d) } }
+    gtk(config, home, desktop)
+}

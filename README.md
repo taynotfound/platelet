@@ -4,29 +4,29 @@
 
 # Platelet
 
-**A browser that starts a big engine only when a page needs one.**
+**A lightweight web browser for Linux, written in [Blood](https://blood-lang.org/).**
 
-Text pages are drawn by Platelet's own light engine. WebKit takes the pages that need scripts.
-Chromium comes in for protected films and calls. Platelet switches by itself.
+Most browsers start a full web engine for everything. Platelet draws plain text pages itself and only starts
+WebKit when a page needs scripts. Chromium is used for protected video, such as Netflix, and for calls.
 
-For Linux, in Material 3, written in [Blood](https://blood-lang.org/). No account, no telemetry.
+No account and no telemetry.
 
-[Memory](#memory-comes-first) · [Features](#features) · [Benchmarks](#benchmarks) · [Build it](#build-it) · [Not there yet](#not-there-yet)
+[Memory](#memory) · [Features](#features) · [Benchmarks](#benchmarks) · [Building](#building) · [Known problems](#known-problems)
 
 <img src="docs/pictures/side-tabs.png" width="900" alt="Platelet with tabs at the side, showing the Wikipedia article about platelets">
 
 </div>
 
-## Three engines, one browser
+## Engines
 
-| Engine | Draws | Runs |
+| Engine | Used for | When it runs |
 |---|---|---|
-| **Light**, Platelet's own | Articles, documentation, simple pages | Inside the browser, with no web engine started |
-| **Full**, WebKitGTK | Pages that depend on scripts, sign-in forms or video | From the first page that needs it until the last one closes |
-| **Calls**, castLabs' Electron with Widevine | Protected films and music, calls, WebGPU, web push | Only for those. Not in the package: 124 MB, fetched after you agree |
+| Light (Platelet's own) | articles, documentation, simple pages | always, it is part of the browser |
+| Full (WebKitGTK) | anything with scripts, logins or normal video | while a tab needs it |
+| Calls (castLabs Electron with Widevine) | protected video and music, calls, WebGPU, web push | while a tab needs it. It is a separate 124 MB download and Platelet asks first |
 
-Platelet looks at the page and picks. In doubt it takes the full engine, because a page that works beats a small one.
-The button in the address bar shows which engine is at work. Your own choice for a site always wins.
+Platelet picks the engine for each page, and uses WebKit if it is unsure. The button in the address bar shows which one is
+active. You can also set the engine for a site yourself.
 
 <table>
 <tr>
@@ -39,26 +39,27 @@ The button in the address bar shows which engine is at work. Your own choice for
 </tr>
 </table>
 
-## Memory comes first
+## Memory
 
-- **Reading starts no web engine.** Neither does the built-in Hacker News reader.
-- **Engines quit** when no tab needs them.
-- **Background tabs leave memory** after about half a minute. They come back with their history and scroll position.
-- **What must stay awake does:** pinned tabs, tabs playing sound, and sites that may send notifications.
-- **Web push you do not use costs nothing.** Without a subscription nothing runs for it. With one, a program of 4 MB waits.
+Reading a text page or Hacker News starts no web engine at all. If you do open heavier sites, their engine is stopped again
+once no tab uses it.
 
-How that compares with Firefox and Chromium is for the [benchmarks](#benchmarks) to say. They have not run yet.
+Background tabs are put to sleep after about half a minute and keep their history and scroll position. Pinned tabs, tabs that
+play sound and sites that may send you notifications stay awake.
+
+Numbers compared to Firefox and Chromium will be under [Benchmarks](#benchmarks) once they have been measured.
 
 ## Features
 
-### Reading and watching
+### Reading and video
 
-- Ad and tracker blocking with EasyList, EasyPrivacy, lists and rules of your own. YouTube's video ads go too
-- Dark mode on every site, by Dark Reader
-- SponsorBlock, and a calmer YouTube: switches for Shorts, promotions, end cards and autoplay
-- **Picture-in-picture** (Alt+P): the video goes on in a small window and keeps its place
-- Reader view, saving as PDF, spell checking, two tabs side by side
-- Hide a part of a page for good, or give a site its own styles and zoom
+- Ad and tracker blocking with EasyList and EasyPrivacy, plus your own lists and rules. Also blocks YouTube's video ads
+- Dark mode for every site (uses Dark Reader)
+- SponsorBlock, and switches to hide Shorts, promotions, end cards and autoplay on YouTube
+- Picture-in-picture (Alt+P)
+- Reader view, save as PDF, spell checking, split view
+- Hide parts of a page permanently, or give a site its own CSS and zoom
+- A Hacker News reader
 
 <table>
 <tr>
@@ -71,70 +72,75 @@ How that compares with Firefox and Chromium is for the [benchmarks](#benchmarks)
 </tr>
 </table>
 
-### An AI beside the page, whichever you like
+### AI side panel
 
-- **A side panel** (Ctrl+Shift+A) for Claude, ChatGPT, Gemini, Mistral, DuckDuckGo, one on your own computer, or any address
-- "Ask about this page" puts the page's text into the AI's input field. **Nothing is sent until you send it.** Private tabs
-  are refused and password fields are never read
-- **Notes** in the same panel: a general one, and one for each site
-- An MCP server lets AI tools list, open and read tabs. Pressing and filling in things is a second switch. Both are off at first
+Ctrl+Shift+A opens a panel next to the page. It can show Claude, ChatGPT, Gemini, Mistral, DuckDuckGo, a model running on your
+own computer, or any other address.
+
+"Ask about page" copies the page's text into the chat's input field, and you decide whether to send it. This is disabled in
+private tabs, and password fields are never read.
+
+The panel also has notes, one general and one per site. There is an MCP server too, so AI tools can list, open and read tabs.
+Clicking and typing need a second permission. Both are off by default.
 
 <img src="docs/pictures/side-panel.png" width="900" alt="The side panel with an AI beside an article">
 
-### Signing in
+### Passwords and passkeys
 
-- Bitwarden built in, without its command line program. It fills in logins and offers to save new ones
-- **Passkeys** in three places: your Bitwarden vault, a **security key on USB**, or your **phone by QR code**
-- Passkeys work inside frames too, as far as the pages around them allow, and in both the full engine and the one for calls
-- Each use takes a click
+- Bitwarden is built in and needs no extension. It fills logins and offers to save new ones
+- Passkeys from your Bitwarden vault, a USB security key, or your phone via QR code
+- Passkeys also work inside embedded frames, if the site allows it
 
 <img src="docs/pictures/passkey.png" width="900" alt="The card that asks before a passkey is used">
 
-### Privacy and safety
+### Privacy
 
-- Encrypted DNS, HTTPS only, a proxy of your own, Global Privacy Control, tracking tags cut from links
-- Private tabs, and forgetting every site at the next start except those you keep
-- Scripts and sound switched for each site
-- **VPN and proxy extensions** for all that Platelet sends. If the proxy fails, nothing goes around it
-- Page processes in a cage in the AppImage: no files but their cache, no network of their own, no D-Bus, no display
-<!-- privacy -->
+- HTTPS first. Platelet asks before it opens a page without encryption
+- Cookies from other sites are blocked. You can allow them for a single site
+- Protection against fingerprinting, at a normal and a strict level
+- The lock icon shows what was blocked, and can delete everything a site has stored
+- Private tabs, and an option to forget all sites when you close the browser, except the ones you choose
+- Encrypted DNS, your own proxy, Global Privacy Control, tracking parameters removed from links
+- VPN and proxy extensions. If their connection drops, Platelet does not connect without them
+- Optional warnings about phishing sites, checked on your computer
+- In the AppImage, page processes are sandboxed: no access to your files, the network, D-Bus or the display
 
 <details>
-<summary>What the cage and the sync leave open</summary>
+<summary>Limits of the sandbox and of sync</summary>
 
-The cage uses Landlock and seccomp. It needs no rights and no setting, but Linux 6.12 or newer for all of it. It is
-only there when the engine is built with `WEBKIT_ROOT`, as for the AppImage.
+The sandbox uses Landlock and seccomp and needs Linux 6.12 or newer to be complete. It is only there when the engine is built with `WEBKIT_ROOT`, as for the AppImage.
 
 - Page processes may talk to the sound server.
 - The engine for calls can reach the X11 display, where any program can watch the others, and read files in the home
   folder that are not hidden.
-- WebKit's processes for the window and the network are not caged at all.
-- The key to what your computers share, and the password of a WebDAV server, lie in a file only you can read. Whoever keeps
-  the shared files sees their number, size and times, and could put back an older one.
+- WebKit's window and network processes are not sandboxed.
+- The sync key and the WebDAV password are stored in a file only your user can read. Whoever runs the sync server can see how
+  many files there are, their size and time, and could restore an older version.
 
 Platelet has had no security audit. Blood calls itself early pre-alpha, and its cryptography and TLS are unaudited. The
 WebKitGTK inside an AppImage is only as current as that AppImage.
 
-There is no private channel for reports yet. Please do not put the details of a security hole into a public issue: say that
-you have one, and ask for a way to send it.
+There is no private way to report security problems yet. Please open an issue that only says you found one, without details, and
+ask how to send it.
 
 </details>
 
 ### Tabs and windows
 
-- Tabs on top or at either side, in groups, pinned or private, with search among open tabs
-- **Any site as an app**: the command `app` puts it into your menu, in a window without bars
-- Profiles with their own sign-ins, tabs and settings: `platelet --profile work`
-- A small window for links from other programs, which can be kept as a tab
+- Tabs on top or on either side, tab groups, pinned and private tabs, search through open tabs
+- Install any site as an app with its own window and menu entry (command `app`)
+- Close tabs automatically if you have not looked at them for a day, a week or a month (off by default)
+- Profiles: `platelet --profile work`
+- Links from other programs can open in a small window first
 <!-- tabs -->
 
-### Mouse, touchpad, keyboard
+### Mouse and keyboard
 
-- **Mouse gestures** with the right button, off until you switch them on. Each can be changed
-- **Swipe** with two fingers to go back and forward, on Wayland
-- **Autoscroll** by middle click, off at first
-- All commands in one list (Ctrl+Shift+P), and keys of your own
-- **A window manager mode** for Hyprland, Sway, i3 and the like: the page, one line, and letters as keys
+- Mouse gestures with the right button (off by default, can be changed)
+- Two-finger swipe to go back and forward, on Wayland
+- Autoscroll with the middle button (off by default)
+- Command list with Ctrl+Shift+P, and your own shortcuts
+- A mode for Hyprland, Sway, i3 and similar: only the page and one status line, with Vim-like keys
 
 <table>
 <tr>
@@ -203,10 +209,11 @@ mouse:r none
 
 </details>
 
-### Yours to shape
+### Themes
 
-Six skins, fourteen themes or a colour of your own, or colours taken from your wallpaper. A look is one line of text you can
-keep and share. Ten search engines are there, and you can add more.
+Platelet uses the colours of your KDE or GTK theme, including KDE colour schemes, libadwaita, pywal and matugen, and changes with
+it. On KDE it also uses your font. You can pick your wallpaper as the source instead, one of fourteen themes, or a colour you pick. There are six skins that change the shapes.
+You can export a look as one line of text to share it.
 
 <table>
 <tr>
@@ -215,28 +222,29 @@ keep and share. Ten search engines are there, and you can add more.
 </tr>
 </table>
 
-### Moving in, moving out, keeping in step
+### Import, export and sync
 
-- **Moving in** from Firefox, Zen, Chrome, Chromium, Brave, Vivaldi and others: bookmarks, history, tabs with their groups,
-  search engines, extensions, passwords into your Bitwarden vault, and the sign-ins of sites you pick
-- **Moving out** as well: bookmarks, history and tabs as files, passwords as CSV
-- **Encrypted sync** through a folder (Syncthing or the like) or a WebDAV server such as Nextcloud: bookmarks, open tabs, groups,
-  history, extensions and settings, each with a switch. Everything is sealed with your passphrase first (Argon2id, AES-256-GCM)
+Import from Firefox, Zen, Chrome, Chromium, Brave, Vivaldi and others: bookmarks, history, tabs and tab groups, search engines
+and extensions. Passwords go into your Bitwarden vault. Logins can be copied for the sites you select.
+
+You can export bookmarks, history and tabs as files, and passwords as CSV.
+
+Sync works through a shared folder (Syncthing for example) or a WebDAV server like Nextcloud. The data is encrypted with your
+passphrase before it leaves your computer (Argon2id, AES-256-GCM).
 
 <img src="docs/pictures/move.png" width="900" alt="The page for moving in, with what was found in another browser">
 
-### The newer parts of the web
+### Web push, WebGPU and blood:// sites
 
-- **Web push**: messages from closed sites, over [ntfy](https://ntfy.sh), an ntfy server of your own, Mozilla's service or any
-  autopush server. Off until you choose one
-- **WebGPU** for the sites that need it, in the engine for calls. Platelet offers it, or use the command `webgpu`
-- `blood://` sites: programs written in Blood, run in a sandbox and drawn natively
+- Web push through [ntfy](https://ntfy.sh) or your own ntfy or autopush server (off by default)
+- WebGPU for sites that need it
+- `blood://` sites are small programs written in Blood that run in a sandbox
 
 <details>
-<summary>What a push service learns, and what push costs</summary>
+<summary>Privacy and memory use of web push</summary>
 
 The service learns your internet address, when a message comes, how long it is and which server sent it. It cannot read
-messages. Mozilla has no published word on other browsers using its service.
+messages.
 
 Push needs the engine for calls. It starts for each message, with some 200 MB for about half a minute. In between, one
 small program waits, with 4 MB. Private tabs get no messages.
@@ -246,11 +254,10 @@ small program waits, with 4 MB. Private tabs get no messages.
 ### Extensions
 
 Some extensions made for Firefox or Chrome work, from `platelet://extensions` or the stores themselves. Dark Reader,
-Violentmonkey, Stylus and Return YouTube Dislike are among those seen doing their job. Those that stop requests, such as
-uBlock Origin, do not work; ad blocking is built in instead.
+Violentmonkey, Stylus and Return YouTube Dislike work, for example. Extensions that block requests, like uBlock Origin, do not.
 
 <details>
-<summary>Which extensions were tried, and how they did</summary>
+<summary>List of tested extensions</summary>
 
 Firefox's 100 most used extensions were checked on 25 December 2026: 52 were started, 48 are refused for what they
 ask for. Any other can be tried from `platelet://extensions`.
@@ -346,160 +353,31 @@ container. Rules that go by tab find nothing to go by.
 
 </details>
 
-## Side by side with others
+## Comparison
 
 | | Platelet | Firefox | Brave | Vivaldi |
-|---|---|---|---|---|
-| Ad and tracker blocking built in | yes | [through add-ons](https://www.firefox.com/en-US/features/adblocker/) | [yes](https://brave.com/shields/) | [yes](https://vivaldi.com/features/ad-blocker/) |
-| Tabs at the side | yes | [yes](https://www.firefox.com/en-US/features/vertical-tabs/) | [yes](https://brave.com/features/) | [yes](https://vivaldi.com/features/tab-management/) |
-| Picture-in-picture | yes | [yes](https://www.firefox.com/en-US/features/picture-in-picture/) | | |
-| Extensions | some | [yes](https://www.firefox.com/en-US/features/) | [Chrome Web Store](https://brave.com/features/) | [Chrome's](https://vivaldi.com/features/) |
-| Windows and macOS | no | [yes](https://www.firefox.com/en-US/features/) | [yes](https://brave.com/download/) | [yes](https://vivaldi.com/download/) |
-| Releases you can just download | not yet | [yes](https://www.firefox.com/en-US/browsers/desktop/) | [yes](https://brave.com/download/) | [yes](https://vivaldi.com/download/) |
+|:---|:---:|:---:|:---:|:---:|
+| Text pages without a web engine | yes | no | no | no |
+| Bitwarden | built in | extension | extension | extension |
+| SponsorBlock | built in | extension | extension | extension |
+| Ad blocker | built in | extension | built in | built in |
+| Vertical tabs | yes | yes | yes | yes |
+| Sync | own folder or WebDAV | Mozilla account | Brave's servers | Vivaldi account |
 
-Links are where each entry was checked, in December 2026. An empty cell was not checked.
+The others also run on Windows and macOS, support far more extensions, and have been tested by many more people.
+
+<sub>As of December 2026. Sources: [Firefox](https://www.firefox.com/en-US/features/), [Brave](https://brave.com/features/), [Brave Sync](https://github.com/brave/brave-browser/wiki/Brave-Sync-v2), [Vivaldi](https://vivaldi.com/features/), [Bitwarden](https://bitwarden.com/help/getting-started-browserext/), [SponsorBlock](https://sponsor.ajay.app/)</sub>
 
 ## Benchmarks
 
-Memory, start time and size beside Firefox and Chromium, measured by a [workflow](.github/workflows/benchmark.yml) anyone
-can read. It writes this section, and the raw numbers into [results.json](docs/benchmarks/results.json).
+Measured on GitHub's servers by [this workflow](.github/workflows/benchmark.yml). The raw numbers are in
+[results.json](docs/benchmarks/results.json).
 
 <!-- benchmarks:start -->
-> **Placeholders, not measurements.** Nothing has been measured yet. The hatched bars all have the same length and say nothing. Real numbers will come from the benchmark workflow on GitHub.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-5-tabs-idle-dark.svg">
-  <img alt="Memory, five tabs, a minute after loading" src="docs/benchmarks/memory-5-tabs-idle-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-1-tab-idle-dark.svg">
-  <img alt="Memory, one tab, a minute after loading" src="docs/benchmarks/memory-1-tab-idle-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/first-window-dark.svg">
-  <img alt="Time until the first window shows" src="docs/benchmarks/first-window-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/package-size-dark.svg">
-  <img alt="Size of the download" src="docs/benchmarks/package-size-light.svg" width="760">
-</picture>
-
-<details>
-<summary>The other graphs</summary>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-5-tabs-loaded-dark.svg">
-  <img alt="Memory, five tabs, just loaded" src="docs/benchmarks/memory-5-tabs-loaded-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-1-tab-loaded-dark.svg">
-  <img alt="Memory, one tab, just loaded" src="docs/benchmarks/memory-1-tab-loaded-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/page-title-dark.svg">
-  <img alt="Start until the page's title is in the window" src="docs/benchmarks/page-title-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/speedometer-dark.svg">
-  <img alt="Speedometer 3" src="docs/benchmarks/speedometer-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/unpacked-size-dark.svg">
-  <img alt="Size once unpacked" src="docs/benchmarks/unpacked-size-light.svg" width="760">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/live-memory-5-tabs-idle-dark.svg">
-  <img alt="Live sites (they change daily): memory, five tabs, after a minute" src="docs/benchmarks/live-memory-5-tabs-idle-light.svg" width="760">
-</picture>
-
-</details>
-
-<details>
-<summary>Every figure as a table</summary>
-
-> **Placeholders, not measurements.** Nothing has been measured yet. The hatched bars all have the same length and say nothing. Real numbers will come from the benchmark workflow on GitHub.
-
-**Memory (MB)**
-
-| | 1 tab, loaded | 1 tab, 1 min | 5 tabs, loaded | 5 tabs, 1 min |
-|---|---:|---:|---:|---:|
-| Platelet | – | – | – | – |
-| Platelet, tabs never sleep | – | – | – | – |
-| Platelet, full engine only | – | – | – | – |
-| Platelet, full engine, no sleep | – | – | – | – |
-| Firefox | – | – | – | – |
-| Chromium | – | – | – | – |
-
-**Time (ms)**
-
-| | First window | Page title |
-|---|---:|---:|
-| Platelet | – | – |
-| Platelet, tabs never sleep | – | – |
-| Platelet, full engine only | – | – |
-| Platelet, full engine, no sleep | – | – |
-| Firefox | – | – |
-| Chromium | – | – |
-
-**Size (MB)**
-
-| | Download | Unpacked |
-|---|---:|---:|
-| Platelet | – | – |
-| Firefox | – | – |
-| Chromium | – | – |
-
-**Speedometer 3**
-
-| | Score |
-|---|---:|
-| Platelet | – |
-| Firefox | – |
-| Chromium | – |
-
-**Live sites (MB)**
-
-A group of its own: these sites change from day to day, and their figures cannot be repeated.
-
-| | 5 tabs, loaded | 5 tabs, 1 min |
-|---|---:|---:|
-| Platelet | – | – |
-| Platelet, tabs never sleep | – | – |
-| Firefox | – | – |
-| Chromium | – | – |
-
-</details>
-
-<details>
-<summary>How it is measured</summary>
-
-`bench/run.py` does it, started by `.github/workflows/benchmark.yml`. Every run has a fresh profile, and
-the order of the browsers changes from round to round. The test pages are five local ones written by
-`bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
-
-- Memory is PSS summed over the whole process tree, so that shared memory is counted once.
-- Platelet puts background tabs to sleep after about 30 seconds, and their pages leave memory. That is part of
-  the result, so the figures are given with sleep and without. Firefox and Chromium run as they come.
-- "Full engine only" makes Platelet use WebKitGTK for the test pages; otherwise it picks for itself, and draws
-  simple pages with its own light engine, which shows far less of a page's design than the others do.
-- GitHub's runners have no graphics card. Figures from a desktop with one will differ.
-- The page's title in the window is not the same as the page being drawn completely.
-- The downloads are not alike: Platelet's AppImage carries WebKitGTK with it and leaves out the engine for
-  calls (124 MB, fetched when first wanted); Firefox and Chromium use more libraries of the system.
-- The Chromium here is Google's "Chrome for Testing" build.
-
-</details>
+No results yet.
 <!-- benchmarks:end -->
 
-## Build it
+## Building
 
 There is no release to download yet. You need Linux on x86-64, the [Blood compiler](https://blood-lang.org) 0.0.23, clang 19 or newer,
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29 and the headers of WebKitGTK 4.1.
@@ -513,15 +391,15 @@ engine/build.sh engine
 PLATELET_ENGINE=$PWD/engine ./platelet
 ```
 
-This quick way uses your system's WebKitGTK and **leaves out the cage around pages**. It has not been tried on a clean machine.
+This uses your system's WebKitGTK and has no sandbox around pages.
 
 <details>
-<summary>All libraries, the cage, the AppImage, tests</summary>
+<summary>All dependencies, sandbox, AppImage and tests</summary>
 
 You also need the headers of libsoup 3, OpenSSL, libgcrypt, SQLite, Wayland, xkbcommon, xcb, fontconfig, FreeType, HarfBuzz
-and D-Bus. [ci.yml](.github/workflows/ci.yml) names the Ubuntu packages and spells every step out, but has never run.
+and D-Bus. [ci.yml](.github/workflows/ci.yml) lists the Ubuntu packages and all steps.
 
-**With the cage**
+**With the sandbox**
 
     CC=clang WEBKIT_ROOT=/path/to/webkit/usr engine/build.sh OUT_FOLDER
 
@@ -549,40 +427,31 @@ nothing about you.
 
 </details>
 
-## Not there yet
+## Known problems
 
-**Limits**
+- The light engine shows much less of a page's design than a normal browser.
+- Extensions do not work if they block requests, need a program outside the browser, or load their code as modules.
+- The calls engine has no extensions, spell checking, `window.prompt()` or location.
+- With a proxy, pages that would use the light engine open in WebKit, and `blood://` sites do not load.
+- Push messages that are not text arrive broken. Buttons on notifications are missing.
+- No automatic updates yet, and no Windows or macOS version.
 
-- The light engine shows far less of a page's design than a full web engine.
-- Extensions that stop requests, need a program outside the browser, or load their code as modules do not work. Neither does
-  the [Claude extension](ROADMAP.md).
-- The engine for calls runs no extensions, and has no spell checking, no `window.prompt()` and no location.
-- With a proxy, pages of the light engine load in the full one, and Blood sites do not load at all.
-- Push messages that are not text arrive damaged, and buttons on notifications are not shown.
-- No updates by itself, and no Windows or macOS version.
+These are finished but have only been tested with simulated devices or test servers: USB security keys, passkeys by phone,
+sync with Nextcloud, public push services. Netflix, calls on Meet or Teams and VPN extensions that need an account have not been
+tested with a real account.
 
-**Built, but not tried with the real thing**
+See the [roadmap](ROADMAP.md) for what is planned.
 
-- Security keys and phones as passkeys: only ones in software
-- A film on Netflix: the site opens and a Widevine test film plays, but that needs an account
-- Calls with another person on Meet or Teams, and a real camera
-- Sync with a real Nextcloud
-- Public push services: only a server of our own for tests
-- VPN extensions with an account
+## AI use
 
-What comes next is in the [roadmap](ROADMAP.md).
-
-## How it was made
-
-Platelet is written with AI agents (Claude) doing the programming. Its author directs them, and reviews and approves all of
-the code before it goes live. Who did what is in the [AI declaration](AI-DECLARATION.md).
+The code is written by AI (Claude) and directed and reviewed by Tay März. Details are in [AI-DECLARATION.md](AI-DECLARATION.md).
 
 ## Licence and credit
 
-Platelet is by **Tay März, [taymaerz.de](https://taymaerz.de)**.
+Made by Tay März ([taymaerz.de](https://taymaerz.de)).
 
-**Source available, not open source.** The [licence](LICENSE) is a draft and not in force until its author approves it. As
-drafted, you may use, read and change Platelet for free. Changed copies may be passed on, not for money, with credit, under
-another name, and with their source. Unchanged copies may not be passed on.
+The source is available, but the [licence](LICENSE) is not an open source licence. You may use and change Platelet for free, and
+share changed versions under a different name, with credit and source code, but not commercially.
+Sharing unchanged copies is not allowed.
 
-Third party parts keep their own licences: [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+Licences of the libraries used are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

@@ -2,7 +2,7 @@
 
 Platelet is by [Tay März](https://taymaerz.de). This file lists what belongs to others: what is copied into
 this repository, what goes into the AppImage, and what is fetched while Platelet runs. Platelet's own licence
-([LICENSE](LICENSE), a draft) does not apply to any of it.
+([LICENSE](LICENSE)) does not apply to any of it.
 
 ## Copied into this repository
 

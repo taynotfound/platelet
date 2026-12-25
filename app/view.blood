@@ -333,7 +333,7 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     for i in shown { if a.tabs[i].pinned { small += 1 } }
     // Pinned tabs show their picture only.
     let each = std.num.min<f32>(220.0, std.num.max<f32>(52.0, (a.w - 72.0 - group_w(a) - small.to_f32() * 52.0) / std.num.max<u64>(n - small, 1).to_f32() - 4.0))
-    v.row("tabs", ui.Box { h: .Fixed(a.top_h()), style: v.style(ui.Style { bg: .Some(s.surface_container) }), gap: 4.0, align: .End, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+    v.row("tabs", ui.Box { h: .Fixed(a.top_h()), style: v.style(ui.Style { bg: .Some(s.frame) }), gap: 4.0, align: .End, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } }) { mut v =>
         if a.groups.len() > 0 { group_chip(a, mut v, s, group_w(a) - 4.0, a.top_h() - 12.0) }
         for i in shown {
             let active = i == a.active
@@ -367,7 +367,7 @@ fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     let thin = a.style.narrow
     let w = a.side_w()
     let h: f32 = if a.style.tight { 36.0 } else { 44.0 }
-    v.col("side", ui.Box { w: .Fixed(w), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(s.surface_container), clip_children: true }) }) { mut v =>
+    v.col("side", ui.Box { w: .Fixed(w), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(s.frame), clip_children: true }) }) { mut v =>
         if thin {
             icon_button(mut v, s, "wide", .Sidebar, 40.0, true, s.surface_container, .LookPart { part: .Narrow })
             icon_button(mut v, s, "new", .Plus, 40.0, true, s.surface_container, .NewTab)
@@ -1410,8 +1410,8 @@ fn engine_card(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key
 /// The choice of where the colours come from.
 fn tints(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
     let from = a.tint.found.from
-    let said = if !a.style.theme.is_empty() { "From the theme you picked below" } else if from == a.tint.want { match from { .Wallpaper => "Taken from your wallpaper", .Accent => "Your desktop's accent colour", .Platelet => "Platelet's own red" } }
-        else if from == .Accent { "No colour in the wallpaper, so your accent colour" } else { "Your desktop names no colour, so Platelet's red" }
+    let said = if !a.style.theme.is_empty() { "From the theme you picked below" } else if from == a.tint.want { match from { .Desktop => "Same as your other programs", .Wallpaper => "Taken from your wallpaper", .Accent => "Your desktop's accent colour", .Platelet => "Platelet's own red" } }
+        else if from == .Wallpaper { "No system theme found, so your wallpaper" } else if from == .Accent { "Only an accent colour was found" } else { "Your desktop names no colour, so Platelet's red" }
     v.col("tints", ui.Box { gap: 14.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(24.0) }) }) { mut v =>
         v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
             badge(mut v, "b", .Drop, 6, s.primary_container, s.on_primary_container)
@@ -1422,18 +1422,18 @@ fn tints(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
             for i in 0..3u64 { v.rect("dot$i", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: v.style(ui.Style { bg: .Some(match i { 0 => s.primary, 1 => s.tertiary, _ => s.secondary_container }), radius: s.pill() }) }) }
         }
         v.row("pick", ui.Box { gap: 3.0 }) { mut v =>
-            for i in 0..3u64 {
-                let want: platelet.tint.Source = match i { 0 => .Wallpaper, 1 => .Accent, _ => .Platelet }
+            for i in 0..4u64 {
+                let want: platelet.tint.Source = match i { 0 => .Desktop, 1 => .Wallpaper, 2 => .Accent, _ => .Platelet }
                 let here = a.tint.want == want && a.style.theme.is_empty()
                 let bg = if here { s.primary } else { s.surface_container_highest }
                 let ink = if here { s.on_primary } else { s.on_surface }
                 let left = s.r(if here || i == 0 { 20.0 } else { 6.0 })
-                let right = s.r(if here || i == 2 { 20.0 } else { 6.0 })
+                let right = s.r(if here || i == 3 { 20.0 } else { 6.0 })
                 let st = v.style(ui.Style {
                     bg: .Some(bg), color: .Some(ink), radii: .Some(ui.CornerRadii { tl: left, tr: right, br: right, bl: left }), pad: ui.Insets.xy(8.0, 10.0), text_align: .Some(.Center)
                     hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)), pressed_bg: .Some(platelet.theme.state(bg, ink, 0.12)), font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center)
                 })
-                v.button_box("p$i", match i { 0 => "Wallpaper", 1 => "Accent colour", _ => "Platelet red" }, .Fixed((width - 38.0) / 3.0), .Fixed(40.0), st, .TintFrom { want })
+                v.button_box("p$i", match i { 0 => "System theme", 1 => "Wallpaper", 2 => "Accent colour", _ => "Platelet red" }, .Fixed((width - 41.0) / 4.0), .Fixed(40.0), st, .TintFrom { want })
             }
         }
     }

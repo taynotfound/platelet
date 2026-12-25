@@ -3,9 +3,10 @@
 namespace platelet.tint
 
 @derive(Copy, Eq)
-pub enum Source { Wallpaper, Accent, Platelet }
+pub enum Source { Desktop, Wallpaper, Accent, Platelet }
 
-/// A colour and where it came from. `path` is the wallpaper, so that it is only decoded once.
+/// A colour and where it came from. `path` is the wallpaper, so that it is only decoded once. For
+/// the desktop's theme it holds all of its colours, as `Desk.write` puts them.
 pub struct Found { pub rgb: u32, pub from: Source, pub path: str }
 
 /// The biggest wallpaper that is decoded. Larger ones cost too much memory for one colour.
@@ -90,7 +91,7 @@ fn picture(name: str, home: str, dark: bool) -> str needs { std.sys.Fs } {
 }
 
 /// What a command prints, without the quotes GNOME's tools add.
-fn ask(program: str, args: [str]) -> str needs { std.sys.Process } {
+pub fn ask(program: str, args: [str]) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     for x in args { cmd.args.push(x.clone()) }
     let out = std.sys.Process.run(cmd) catch { _ => return "" }
@@ -189,10 +190,13 @@ fn colour_of(path: str) -> Option<u32> needs { std.sys.Fs } {
     standout(full.pixels, full.w.to_u64(), full.h.to_u64())
 }
 
-/// Looks up the colour for `want`, falling back from the wallpaper to the accent to Platelet's red.
+/// Looks up the colour for `want`, falling back from the desktop's theme to the wallpaper to the accent to Platelet's red.
 /// `known` is the last answer, which spares decoding an unchanged wallpaper.
 pub fn find(want: Source, config: str, home: str, desktop: str, dark: bool, known: Found) -> Found needs { std.sys.Fs, std.sys.Process } {
-    if want == .Wallpaper {
+    if want == .Desktop {
+        if platelet.desk.find(config, home, desktop) is .Some(d) { return Found { rgb: d.accent, from: .Desktop, path: d.write() } }
+    }
+    if want == .Desktop || want == .Wallpaper {
         let path = wallpaper(config, home, desktop, dark)
         if !path.is_empty() {
             if path == known.path && known.from == .Wallpaper { return known.clone() }

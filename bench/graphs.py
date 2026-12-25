@@ -121,9 +121,6 @@ def picture(name, title, prefix):
 
 
 def where(data):
-    if data.get("status") != "measured":
-        return ("> **Placeholders, not measurements.** Nothing has been measured yet. The hatched bars all have the same "
-                "length and say nothing. Real numbers will come from the benchmark workflow on GitHub.\n")
     m, v = data.get("machine", {}), data.get("versions", {})
     versions = ", ".join(f"{NAMES.get(k, k)} {x}" for k, x in v.items() if x)
     return (f"Measured {data.get('date')} on {data.get('where')}, commit `{str(data.get('commit'))[:12]}`, "
@@ -160,7 +157,7 @@ def main():
     with open(source) as f:
         data = json.load(f)
     os.makedirs(OUT, exist_ok=True)
-    for name, group, metric, title, unit, better, rows in FIGURES:
+    for name, group, metric, title, unit, better, rows in FIGURES if data.get("status") == "measured" else []:
         for theme in THEMES:
             with open(os.path.join(OUT, f"{name}-{theme}.svg"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(svg(data, group, metric, title, unit, better, rows, theme))
@@ -198,13 +195,18 @@ def write_readme(data):
         whole = f.read()
     if whole.count(START) != 1 or whole.count(END) != 1 or whole.index(START) > whole.index(END):
         sys.exit(f"README.md needs {START} and {END}, once each and in this order.")
+    before, after = whole.split(START)[0], whole.split(END)[1]
+    if data.get("status") != "measured":
+        # A row of empty graphs says less than one line.
+        with open(readme, "w", encoding="utf-8", newline="\n") as f:
+            f.write(before + START + "\nNo results yet.\n" + END + after)
+        return
     block = [where(data)]
     block += [picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in FIGURES if n in IN_README]
     block.append(folded("The other graphs", "\n".join(
         picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in FIGURES if n not in IN_README)))
     block.append(folded("Every figure as a table", tables(data)))
     block.append(folded("How it is measured", METHOD))
-    before, after = whole.split(START)[0], whole.split(END)[1]
     with open(readme, "w", encoding="utf-8", newline="\n") as f:
         f.write(before + START + "\n" + "\n".join(block) + END + after)
 

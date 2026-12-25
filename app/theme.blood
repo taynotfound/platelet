@@ -21,6 +21,8 @@ pub struct Scheme {
     pub surface_container: ui.Color
     pub surface_container_high: ui.Color
     pub surface_container_highest: ui.Color
+    /// Behind the tabs.
+    pub frame: ui.Color
     pub on_surface: ui.Color
     pub on_surface_variant: ui.Color
     pub outline: ui.Color
@@ -43,7 +45,7 @@ pub fn light() -> Scheme {
         secondary_container: c(0xFFDAD6), on_secondary_container: c(0x5D3F3C)
         tertiary: c(0x8A5100), on_tertiary: c(0xFFFFFF)
         tertiary_container: c(0xFFDCBD), on_tertiary_container: c(0x693C00), error_container: c(0xFFDAD6), on_error_container: c(0x93000A)
-        surface: c(0xFFF8F7), surface_container: c(0xFCEAE8)
+        surface: c(0xFFF8F7), surface_container: c(0xFCEAE8), frame: c(0xFCEAE8)
         surface_container_high: c(0xF7E4E2), surface_container_highest: c(0xF1DEDC)
         on_surface: c(0x231918), on_surface_variant: c(0x534341)
         outline: c(0x857370), outline_variant: c(0xD8C2BF)
@@ -57,7 +59,7 @@ pub fn dark() -> Scheme {
         secondary_container: c(0x5D3F3C), on_secondary_container: c(0xFFDAD6)
         tertiary: c(0xFFB86F), on_tertiary: c(0x4A2800)
         tertiary_container: c(0x6E4000), on_tertiary_container: c(0xFFDCBD), error_container: c(0x93000A), on_error_container: c(0xFFDAD6)
-        surface: c(0x1A1110), surface_container: c(0x271D1C)
+        surface: c(0x1A1110), surface_container: c(0x271D1C), frame: c(0x271D1C)
         surface_container_high: c(0x322826), surface_container_highest: c(0x3D3231)
         on_surface: c(0xF1DEDC), on_surface_variant: c(0xD8C2BF)
         outline: c(0xA08C8A), outline_variant: c(0x534341)
@@ -186,7 +188,7 @@ fn on_ground(rgb: u32, main: f32, on_main: f32, box: f32, on_box: f32, ground: G
         primary: tone(h, c, main), on_primary: tone(h, c, on_main), primary_container: tone(h, soft * c, box), on_primary_container: tone(h, c, on_box)
         secondary_container: tone(h, c2, box), on_secondary_container: tone(h, c2, on_box)
         tertiary: tone(third, c3, main), on_tertiary: tone(third, c3, on_main), tertiary_container: tone(third, soft * c3, box), on_tertiary_container: tone(third, c3, on_box), error_container: ui.Color.from_rgb(if main > 50.0 { 0x93000A } else { 0xFFDAD6 }, 1.0), on_error_container: ui.Color.from_rgb(if main > 50.0 { 0xFFDAD6 } else { 0x93000A }, 1.0)
-        surface: tone(ground.h, ground.c, ground.steps[0]), surface_container: tone(ground.h, ground.c, ground.steps[1]), surface_container_high: tone(ground.h, ground.c, ground.steps[2]), surface_container_highest: tone(ground.h, ground.c, ground.steps[3])
+        surface: tone(ground.h, ground.c, ground.steps[0]), surface_container: tone(ground.h, ground.c, ground.steps[1]), frame: tone(ground.h, ground.c, ground.steps[1]), surface_container_high: tone(ground.h, ground.c, ground.steps[2]), surface_container_highest: tone(ground.h, ground.c, ground.steps[3])
         on_surface: tone(ground.h, std.num.min<f32>(ground.c, 0.02), ink), on_surface_variant: tone(h, n2, ink_two), outline: tone(h, n2, line), outline_variant: tone(h, n2, line_two)
     }
 }
