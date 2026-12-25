@@ -98,15 +98,14 @@ jobs:
             --unpacked chromium="$RUNNER_TEMP/browsers/chrome-linux64" \
             --rounds "$ROUNDS" --seed "$GITHUB_RUN_NUMBER" "${extra[@]}" \
             --out docs/benchmarks/results.json
-          python3 bench/graphs.py
-          cat docs/benchmarks/README.md >> "$GITHUB_STEP_SUMMARY"
+          python3 bench/graphs.py >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: benchmarks
           path: |
-            docs/benchmarks/
-            README.md
+            docs/benchmarks/results.json
+            docs/benchmarks/*.svg
           if-no-files-found: error
 
   propose:
@@ -123,6 +122,11 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: benchmarks
+          path: docs/benchmarks
+
+      # Into the README of the default branch, which may be newer than the one that was measured.
+      - name: Graphs and tables
+        run: python3 bench/graphs.py
 
       - name: Pull request
         env:
@@ -137,4 +141,4 @@ jobs:
           git commit -m "Benchmarks of $GITHUB_REF_NAME"
           git push origin "$branch"
           gh pr create --base "$BASE" --head "$branch" --title "Benchmarks of $GITHUB_REF_NAME" \
-            --body "Measured by run $GITHUB_RUN_ID. Read the failures list in docs/benchmarks/README.md before merging."
+            --body "Measured by run $GITHUB_RUN_ID. If runs failed, the tables in README.md list them. Read that before merging."

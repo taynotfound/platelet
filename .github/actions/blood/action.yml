@@ -1,0 +1,28 @@
+name: blood
+description: The compiler, what it needs to build the browser, and wgpu. The versions stand in the workflow.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends clang lld pkg-config file curl unzip libssl-dev \
+          libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfontconfig-dev \
+          libfreetype-dev libharfbuzz-dev libdbus-1-dev
+    - shell: bash
+      run: |
+        curl -fsSL -o install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+        echo "$BLOOD_INSTALLER_SHA256  install.sh" | sha256sum -c
+        sh install.sh --version "$BLOOD_VERSION"
+        rm install.sh
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+    - shell: bash
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" "$WGPU_URL"
+        echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
+        unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+        sudo cp -r "$RUNNER_TEMP/wgpu/include/webgpu" /usr/local/include/
+        sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+        sudo ldconfig
+    - shell: bash
+      run: blood pkg fetch

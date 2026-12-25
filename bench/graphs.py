@@ -3,8 +3,8 @@
 
     python3 bench/graphs.py [docs/benchmarks/results.json]
 
-It writes a light and a dark SVG for every figure and docs/benchmarks/README.md, and replaces what
-stands between the two benchmark markers in README.md. A figure without a measurement is drawn as a
+It writes a light and a dark SVG for every figure into docs/benchmarks, replaces what stands between the
+two benchmark markers in README.md, and prints all tables. A figure without a measurement is drawn as a
 hatched, empty bar that says so, and reads "–" in the tables. Nothing is ever filled in by hand.
 """
 import json
@@ -16,6 +16,7 @@ from xml.sax.saxutils import escape
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "benchmarks")
 WAITING = "waiting for the first CI run"
+START, END = "<!-- benchmarks:start -->", "<!-- benchmarks:end -->"
 
 NAMES = {
     "platelet": "Platelet",
@@ -82,7 +83,7 @@ def svg(data, group, metric, title, unit, better, rows, theme):
         f'<line x1="0" y1="0" x2="0" y2="7" stroke="{c["theirs"]}" stroke-width="2"/></pattern></defs>',
         f'<text x="0" y="17" font-size="15" font-weight="600" fill="{c["ink"]}">{escape(title)}</text>',
         f'<text x="0" y="36" font-size="12" fill="{c["soft"]}">{unit}, {better} is better'
-        f'{"" if biggest else " · no measurement yet"}</text>',
+        f'{"" if biggest else " · placeholder, no measurement yet"}</text>',
     ]
     for i, variant in enumerate(rows):
         y = top + i * row
@@ -121,8 +122,8 @@ def picture(name, title, prefix):
 
 def where(data):
     if data.get("status") != "measured":
-        return ("**No figures yet.** The hatched bars are placeholders, not measurements. The numbers will come from "
-                "the benchmark workflow on GitHub.\n")
+        return ("> **Placeholders, not measurements.** Nothing has been measured yet. The hatched bars all have the same "
+                "length and say nothing. Real numbers will come from the benchmark workflow on GitHub.\n")
     m, v = data.get("machine", {}), data.get("versions", {})
     versions = ", ".join(f"{NAMES.get(k, k)} {x}" for k, x in v.items() if x)
     return (f"Measured {data.get('date')} on {data.get('where')}, commit `{str(data.get('commit'))[:12]}`, "
@@ -137,9 +138,7 @@ def table(data, group, rows, columns):
     return head + body
 
 
-METHOD = """## How it is measured
-
-`bench/run.py` does it, started by `.github/workflows/benchmark.yml`. Every run has a fresh profile, and
+METHOD = """`bench/run.py` does it, started by `.github/workflows/benchmark.yml`. Every run has a fresh profile, and
 the order of the browsers changes from round to round. The test pages are five local ones written by
 `bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
 
@@ -166,37 +165,48 @@ def main():
             with open(os.path.join(OUT, f"{name}-{theme}.svg"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(svg(data, group, metric, title, unit, better, rows, theme))
 
+    write_readme(data)
+    print(tables(data))
+
+
+def tables(data):
+    """Every figure as text. The README folds it away; the workflow shows it as the summary of its run."""
     memory = [("1 tab, loaded", "memory_1_tab_loaded_mb"), ("1 tab, 1 min", "memory_1_tab_idle_mb"),
               ("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")]
-    text = ["# Benchmarks\n", "<!-- Written by bench/graphs.py. Do not edit by hand. -->\n", where(data),
-            "## Memory (MB)\n", table(data, "local", ALL, memory),
-            "## Time (ms)\n", table(data, "local", ALL, [("First window", "first_window_ms"), ("Page title", "page_title_ms")]),
-            "## Size (MB)\n", table(data, "sizes", PRODUCTS, [("Download", "package_mb"), ("Unpacked", "unpacked_mb")]),
-            "## Speedometer 3\n", table(data, "local", PRODUCTS, [("Score", "speedometer")]),
-            "## Live sites (MB)\n",
+    text = [where(data),
+            "**Memory (MB)**\n", table(data, "local", ALL, memory),
+            "**Time (ms)**\n", table(data, "local", ALL, [("First window", "first_window_ms"), ("Page title", "page_title_ms")]),
+            "**Size (MB)**\n", table(data, "sizes", PRODUCTS, [("Download", "package_mb"), ("Unpacked", "unpacked_mb")]),
+            "**Speedometer 3**\n", table(data, "local", PRODUCTS, [("Score", "speedometer")]),
+            "**Live sites (MB)**\n",
             "A group of its own: these sites change from day to day, and their figures cannot be repeated.\n",
             table(data, "live", ["platelet", "platelet-awake", "firefox", "chromium"],
-                  [("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")]),
-            "## Graphs\n"]
-    text += [picture(n, t, "") for n, _, _, t, *_ in FIGURES]
+                  [("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")])]
     if data.get("failures"):
-        text.append("## Runs that failed\n" + "".join(f"\n- {NAMES.get(x['variant'], x['variant'])}: {x['what']}" for x in data["failures"]) + "\n")
-    text.append(METHOD)
-    with open(os.path.join(OUT, "README.md"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(text))
+        text.append("**Runs that failed**\n")
+        text.append("".join(f"- {NAMES.get(x['variant'], x['variant'])}: {x['what']}\n" for x in data["failures"]))
+    return "\n".join(text)
 
+
+def folded(title, body):
+    return f"<details>\n<summary>{title}</summary>\n\n{body}\n</details>\n"
+
+
+def write_readme(data):
     readme = os.path.join(ROOT, "README.md")
-    start, end = "<!-- benchmarks:start -->", "<!-- benchmarks:end -->"
     with open(readme, encoding="utf-8") as f:
         whole = f.read()
-    if start in whole and end in whole:
-        block = [where(data)] + [picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in FIGURES if n in IN_README]
-        block.append(table(data, "local", PRODUCTS[:1] + ["platelet-awake", "firefox", "chromium"],
-                           [("1 tab, 1 min (MB)", "memory_1_tab_idle_mb"), ("5 tabs, 1 min (MB)", "memory_5_tabs_idle_mb"),
-                            ("First window (ms)", "first_window_ms")]))
-        whole = whole.split(start)[0] + start + "\n" + "\n".join(block) + end + whole.split(end, 1)[1]
-        with open(readme, "w", encoding="utf-8", newline="\n") as f:
-            f.write(whole)
+    if whole.count(START) != 1 or whole.count(END) != 1 or whole.index(START) > whole.index(END):
+        sys.exit(f"README.md needs {START} and {END}, once each and in this order.")
+    block = [where(data)]
+    block += [picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in FIGURES if n in IN_README]
+    block.append(folded("The other graphs", "\n".join(
+        picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in FIGURES if n not in IN_README)))
+    block.append(folded("Every figure as a table", tables(data)))
+    block.append(folded("How it is measured", METHOD))
+    before, after = whole.split(START)[0], whole.split(END)[1]
+    with open(readme, "w", encoding="utf-8", newline="\n") as f:
+        f.write(before + START + "\n" + "\n".join(block) + END + after)
 
 
 if __name__ == "__main__":

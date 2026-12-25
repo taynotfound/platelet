@@ -786,7 +786,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
     // Report the missing renderer before a display connection can mask it.
     fputs("ui linux: built without the wgpu-native v29 renderer; rebuild with webgpu/webgpu.h "
           "and webgpu/wgpu.h on the include path. For a custom prefix use a BLOOD_CC wrapper "
-          "(see pkg/ui/README.md).\n", stderr);
+          "(see \"Build it\" in README.md).\n", stderr);
     errno = ENOSYS;
     return 0;
 #endif
