@@ -20,7 +20,7 @@ watch="-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 e=$here/..
 # shellcheck disable=SC2086
 {
-    gcc -std=gnu17 -O1 "$e/key.c" "$e/ctap.c" "$e/usb.c" "$e/phone.c" "$e/hybrid.c" "$e/qr.c" "$e/names.c" "$here/keys/devices_fake.c" -o "$tmp/platelet-key" "$@"
+    gcc -std=gnu17 -O1 "$e/key.c" "$e/ctap.c" "$e/usb.c" "$e/phone.c" "$e/hybrid.c" "$e/qr.c" "$e/names.c" "$e/lists.c" "$here/keys/devices_fake.c" -o "$tmp/platelet-key" "$@"
     gcc -std=gnu17 $watch "$here/keys/ctap_fuzz.c" -o "$tmp/ctap-fuzz" "$@"
     gcc -std=gnu17 $watch "$here/keys/hybrid_fuzz.c" -o "$tmp/hybrid-fuzz" "$@"
     gcc -std=gnu17 $watch "$here/keys/bluez_test.c" "$e/usb.c" -o "$tmp/bluez-test" "$@"

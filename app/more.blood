@@ -25,6 +25,8 @@ pub struct Past {
     pub marks: Vec<platelet.keep.Mark> = []
     pub visits: Vec<platelet.keep.Visit> = []
     pub closed: Vec<platelet.keep.Open> = []
+    /// Tabs that were closed because nobody looked at them for long.
+    pub old: Vec<platelet.keep.Open> = []
     /// Folder for all of it. Empty in tests.
     pub folder: str = ""
     /// The open tabs as they were last written.
@@ -315,7 +317,7 @@ pub fn App.session(a: App) -> str {
     for i in 0..a.tabs.len() {
         if a.tabs[i].alone || a.tabs[i].url.starts_with("platelet-ext://") { continue }
         if i <= a.active { front = list.len() }
-        list.push(platelet.keep.Open { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone(), full: a.tabs[i].full, pinned: a.tabs[i].pinned, group: a.tabs[i].group })
+        list.push(a.open_of(i))
     }
     platelet.keep.write_tabs(front, list, a.groups)
 }
@@ -362,7 +364,7 @@ pub fn App.restore_tabs(mut a: App, text: str) -> bool {
     if s.tabs.is_empty() || (s.tabs.len() == 1 && s.tabs[0].url == platelet.url.HOME) { return false }
     a.tabs = []
     for t in s.tabs {
-        a.tabs.push(Tab { id: a.next_id, url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group })
+        a.tabs.push(Tab { id: a.next_id, url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group, seen: t.seen * 3600 })
         a.next_id += 1
     }
     a.groups = s.groups.clone()
@@ -622,7 +624,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Move { act } => a.move_act(act)
         .Sync { act } => a.sync_act(act)
-        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.fresh_visits = true; a.toast = "History cleared." }
+        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.old = []; a.save_old(); a.past.fresh_visits = true; a.toast = "History cleared." }
         .ClearData => a.clear_sites()
         .ForgetData => a.forget_here()
         .StopFetch { seq } => a.tell("dl-stop $seq")
@@ -632,7 +634,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Inspect => { if a.status is .Web { a.tell("inspect ${a.tabs[a.active].id}") } }
         .KeepPart { part } => {
             match part {
-                .Tabs => { a.past.tabs = !a.past.tabs; a.past.told = ""; if !a.past.tabs { a.write("tabs", "") } }
+                .Tabs => { a.past.tabs = !a.past.tabs; a.past.told = ""; if !a.past.tabs { a.write("tabs", "") }; a.save_old() }
                 .History => a.past.history = !a.past.history
                 .Follow => { a.past.follow = !a.past.follow; if a.past.follow { a.import(true) } }
             }

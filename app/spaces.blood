@@ -1,0 +1,81 @@
+/// Keeping many tabs in order: old ones that close by themselves, containers, and going from one
+/// group of tabs to the next.
+namespace platelet.state
+
+/// Seconds between two looks for old tabs.
+const ROUND: u64 = 600
+/// The list of tabs closed by age never grows past this.
+const MOST_OLD: u64 = 2000
+
+/// The choices for when a tab is old, in days.
+pub const AGES: [(str, u64); 4] = [("off", 0), ("day", 1), ("week", 7), ("month", 30)]
+
+/// Closes the tabs nobody has looked at for as long as the reader chose, and notes them so that they
+/// can be found again. Pinned, private and heard ones stay, and so do calls and what is on screen.
+pub fn App.retire(mut a: App) {
+    if a.tab_age == 0 || a.now == 0 || a.now < a.aged_at + ROUND { return }
+    a.aged_at = a.now
+    a.tabs[a.active].seen = a.now
+    let front = a.tabs[a.active].id
+    let pair = if a.pair_of(front) is .Some(o) { a.tabs[o].id } else { 0 }
+    let go: Vec<bool> = []
+    let n: u64 = 0
+    for i in 0..a.tabs.len() {
+        // A tab whose time is not known starts to age now.
+        if a.tabs[i].seen == 0 { a.tabs[i].seen = a.now }
+        let t = a.tabs[i]
+        let old = a.now >= t.seen + a.tab_age * 86400
+        let stays = !old || i == a.active || t.id == pair || t.id == a.pip || t.pinned || t.alone || t.loud || (t.live && t.media)
+        go.push(!stays)
+        if !stays { n += 1 }
+    }
+    if n == 0 { return }
+    for i in 0..go.len() {
+        if !go[i] { continue }
+        if a.tabs[i].live { a.tell("close ${a.tabs[i].id}") }
+        if a.tabs[i].url != platelet.url.HOME { a.past.old.push(a.open_of(i)) }
+    }
+    // All at once: taking them out one by one would move the rest every time.
+    let all = std.mem.replace(mut a.tabs, [])
+    let i: u64 = 0
+    for t in move all { if !go[i] { a.tabs.push(move t) }; i += 1 }
+    a.active = a.tab_at(front) ?? 0
+    a.tab_menu = .None
+    a.tabs_moved = true
+    a.drop_orphans()
+    if a.past.old.len() > MOST_OLD { a.past.old = a.past.old[a.past.old.len() - MOST_OLD..a.past.old.len()].to_vec() }
+    a.save_old()
+    a.toast = "${if n == 1 { "An old tab was" } else { "$n old tabs were" }} closed. The command \"tabs-old\" lists them."
+}
+
+/// Tab `ix` as it is kept.
+fn App.open_of(a: App, ix: u64) -> platelet.keep.Open {
+    let t = a.tabs[ix]
+    platelet.keep.Open { url: t.url.clone(), title: t.title.clone(), full: t.full, pinned: t.pinned, group: t.group, seen: t.seen / 3600 }
+}
+
+/// Whoever does not want tabs kept between runs does not want these on disk either.
+fn App.save_old(mut a: App) { let text = if a.past.tabs && !a.past.old.is_empty() { platelet.keep.write_tabs(0, a.past.old, []) } else { "".clone() }; a.write("tabs-old", move text) }
+
+/// Without a word, lists the tabs closed by age, the last one first. Otherwise sets the age.
+fn App.old_tabs(mut a: App, word: str, mut cmds: ui.Cmds<Msg>) {
+    for x in AGES { if x.0 == word { a.tab_age = x.1; a.aged_at = 0; a.save(); return } }
+    if !word.is_empty() { a.toast = "Tabs can close after a day, a week or a month, or off."; return }
+    if a.past.old.is_empty() { a.toast = if a.tab_age == 0 { "Tabs do not close by age. The settings have a choice for it." } else { "No tab was closed by age yet." }; return }
+    a.open_deck(.Links, "", mut cmds)
+    let i = a.past.old.len()
+    while i > 0 {
+        i -= 1
+        let t = a.past.old[i]
+        a.deck.links.push(Item { label: if t.title.is_empty() { platelet.keep.bare(t.url) } else { t.title.clone() }, note: platelet.keep.bare(t.url), act: "tab-back $i" })
+    }
+    a.fill_deck()
+}
+
+/// Opens a tab again that was closed by age.
+fn App.bring_back(mut a: App, i: u64) {
+    if i >= a.past.old.len() { return }
+    let t = a.past.old.remove(i) ?? return
+    a.save_old()
+    a.add_beside(a.active, Tab { id: a.next_id, group: a.group, url: t.url.clone(), title: t.title.clone(), full: t.full }, true)
+}

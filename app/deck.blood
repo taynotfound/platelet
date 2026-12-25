@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 288] = [
+pub const COMMANDS: [str; 291] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -18,6 +18,7 @@ pub const COMMANDS: [str; 288] = [
     "tab-mute", "Mute or unmute this tab", ""
     "tab-twin", "Open this tab twice", ""
     "tab-others", "Close the other tabs", ""
+    "tabs-old", "Tabs closed by age, or when to: day, week, month or off", ""
     "private", "New private tab", "ctrl+shift+n"
     "groups", "Tab groups", "ctrl+shift+e"
     "split", "Show two pages side by side", ""
@@ -337,6 +338,8 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "tab-mute" => .Mute { ix: t }
         "tab-twin" => .Twin { ix: t }
         "tab-others" => .CloseOthers { ix: t }
+        "tabs-old" => { a.old_tabs(rest, mut cmds); return }
+        "tab-back" => { a.bring_back(std.num.parse_u64(rest) ?? return); return }
         "private" => .NewPrivate
         "groups" => .Groups { mover: 0 }
         "side" => { a.aside_command("side"); return }

@@ -464,6 +464,7 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
         a.backdrop_h = b.h.to_f32()
         changed = true
     }
+    a.retire()
     a.doze()
     a.trade()
     a.remember()
@@ -590,6 +591,7 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     a.media_folder = "$data/platelet/media-engine"
     a.read_push(std.sys.Fs.read_text("$data/$place/push") catch { _ => "" })
     a.past.marks = platelet.keep.read_marks(std.sys.Fs.read_text("$data/$place/bookmarks") catch { _ => "" })
+    a.past.old = platelet.keep.read_tabs(std.sys.Fs.read_text("$data/$place/tabs-old") catch { _ => "" }).tabs
     a.past.visits = platelet.keep.read_visits(std.sys.Fs.read_text("$data/$place/history") catch { _ => "" })
     for g in (std.sys.Fs.read_text("$data/$place/bookmarks-gone") catch { _ => "" }).split("\n") { if !g.is_empty() { a.past.gone.push(g.clone()) } }
     let calls = std.sys.Fs.exists("${std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder}/electron") catch { _ => false }

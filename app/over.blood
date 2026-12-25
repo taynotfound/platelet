@@ -372,6 +372,18 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
         setting(mut v, s, "little", "Small window for links", "Links from other programs open in one, and you choose which to keep", a.little_links, Row { icon: .Some(.Open), petals: 8, radii: .Some(joined(s, 5, 7)), room }, .LittleLinks)
         setting(mut v, s, "sweep", "Forget sites when I leave", "Sign-ins and what sites stored. The site menu has a switch for those to keep", a.sweep_on, Row { icon: .Some(.Lock), petals: 10, radii: .Some(joined(s, 6, 7)), room }, .Do { text: "sweep" })
     }
+    v.row("age-note", ui.Box { pad: ui.Insets { left: 16.0, top: 10.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        note(mut v, s, "n", fit(mut v, if a.tab_age == 0 { "Tabs stay open until you close them." } else { "Tabs not looked at for this long close by themselves. Pinned ones and those with sound stay." }, width - 32.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+    }
+    v.row("age", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let names = ["Never close", "After a day", "After a week", "After a month"]
+        for i in 0..4u64 {
+            let to = "tabs-old ${platelet.state.AGES[i].0}"
+            if a.tab_age == platelet.state.AGES[i].1 { v.row_ix(i, ui.Box { w: .Fixed(136.0) }) { mut v => filled(mut v, s, "b", names[i], 136.0, .Do { text: to }) } }
+            else { v.row_ix(i, ui.Box { w: .Fixed(136.0) }) { mut v => tonal(mut v, s, "b", names[i], 136.0, .Do { text: to }) } }
+        }
+        if a.past.old.len() > 0 { tonal(mut v, s, "list", "Closed ones", 112.0, .Do { text: "tabs-old" }) }
+    }
     v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         tonal(mut v, s, "default", "Open links here", 144.0, .Default)
         tonal(mut v, s, "import", "Move in", 120.0, .Import)

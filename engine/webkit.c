@@ -41,6 +41,9 @@ typedef struct {
     bool own;  // shows an extension's page, not the web
     bool muted, quiet; // the tab, and the site, are to be silent
     bool typed; // keys were pressed since the page came
+    gint64 chose; // when it was last given files to send, or 0
+    int sending; // requests under way that may carry them
+    bool must; // told to sleep even with files picked in it
     bool alone; // a private tab: nothing of it is kept, and extensions do not see it
     bool hushed; // the reader wants no more questions from this page
     char *sought; // what is searched for in the page
@@ -375,6 +378,7 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
     if (!v->own) guard_moved(web, event);
     if (event == WEBKIT_LOAD_COMMITTED) {
         v->hushed = v->typed = v->gpu = false;
+        v->chose = v->sending = 0;
         keys_came(web, v->id);
         say("history %d %d %d", v->id, webkit_web_view_can_go_back(web), webkit_web_view_can_go_forward(web));
     }
@@ -737,6 +741,8 @@ static void on_files(GtkNativeDialog *d, int response, gpointer u) {
         for (GSList *n = names; n; n = n->next) g_ptr_array_add(a, n->data);
         g_ptr_array_add(a, NULL);
         webkit_file_chooser_request_select_files(r, (const char *const *)a->pdata);
+        View *v = find(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "view")));
+        if (v) v->chose = g_get_monotonic_time();
         g_ptr_array_unref(a);
         g_slist_free_full(names, g_free);
     } else webkit_file_chooser_request_cancel(r);
@@ -744,10 +750,24 @@ static void on_files(GtkNativeDialog *d, int response, gpointer u) {
     g_object_unref(d);
 }
 
+// Counts what a page sends once it was given files, so that it does not sleep in the middle.
+static void on_sent(WebKitWebResource *r, gpointer u) { (void)r; View *v = view_of(u); if (v && v->sending > 0) v->sending--; }
+static void on_request(WebKitWebView *web, WebKitWebResource *r, WebKitURIRequest *q, gpointer u) {
+    (void)u;
+    View *v = view_of(web);
+    const char *how = webkit_uri_request_get_http_method(q);
+    if (!v || !v->chose || !how || (strcmp(how, "POST") && strcmp(how, "PUT") && strcmp(how, "PATCH"))) return;
+    v->sending++;
+    // Only `finished` comes in every case, also after `failed`.
+    g_signal_connect_object(r, "finished", G_CALLBACK(on_sent), web, 0);
+}
+
 // The page's view is in a window nobody sees, so the desktop's dialog opens by itself.
 static gboolean on_choose(WebKitWebView *web, WebKitFileChooserRequest *r, gpointer u) {
-    (void)web; (void)u;
+    (void)u;
+    View *v = view_of(web);
     GtkFileChooserNative *d = gtk_file_chooser_native_new("Choose a file", NULL, GTK_FILE_CHOOSER_ACTION_OPEN, "Open", "Cancel");
+    if (v) g_object_set_data(G_OBJECT(d), "view", GINT_TO_POINTER(v->id));
     gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), webkit_file_chooser_request_get_select_multiple(r));
     GtkFileFilter *f = webkit_file_chooser_request_get_mime_types_filter(r);
     if (f) {
@@ -1501,6 +1521,7 @@ static View *open_view(int id, const char *url, View *from, bool alone) {
     g_signal_connect(v->web, "notify::estimated-load-progress", G_CALLBACK(on_progress), NULL);
     g_signal_connect(v->web, "load-changed", G_CALLBACK(on_load), NULL);
     g_signal_connect(v->web, "load-failed", G_CALLBACK(on_fail), NULL);
+    g_signal_connect(v->web, "resource-load-started", G_CALLBACK(on_request), NULL);
     g_signal_connect(v->web, "load-failed-with-tls-errors", G_CALLBACK(on_tls), NULL);
     g_signal_connect(v->web, "web-process-terminated", G_CALLBACK(on_crash), NULL);
     g_signal_connect(v->web, "create", G_CALLBACK(on_create), NULL);
@@ -1814,9 +1835,18 @@ static void on_js(GObject *o, GAsyncResult *r, gpointer u) {
 static char *naps;
 static char *nap_file(int id) { return g_strdup_printf("%s/%d", naps, id); }
 
+// Private pages leave nothing on the disk, not even there.
+static GHashTable *lone_naps;
+
 static void keep_nap(View *v) {
     WebKitWebViewSessionState *state = webkit_web_view_get_session_state(v->web);
     GBytes *bytes = webkit_web_view_session_state_serialize(state);
+    if (v->alone) {
+        if (!lone_naps) lone_naps = g_hash_table_new_full(NULL, NULL, NULL, (GDestroyNotify)g_bytes_unref);
+        g_hash_table_insert(lone_naps, GINT_TO_POINTER(v->id), bytes);
+        webkit_web_view_session_state_unref(state);
+        return;
+    }
     char *file = nap_file(v->id);
     gsize n = 0;
     const char *data = g_bytes_get_data(bytes, &n);
@@ -1831,9 +1861,11 @@ static bool wake(View *v, const char *url) {
     char *file = nap_file(v->id), *data = NULL;
     gsize n = 0;
     bool woken = false;
-    if (g_file_get_contents(file, &data, &n, NULL)) {
-        unlink(file);
-        GBytes *bytes = g_bytes_new_take(data, n);
+    GBytes *lone = lone_naps ? g_hash_table_lookup(lone_naps, GINT_TO_POINTER(v->id)) : NULL;
+    if (lone) { g_bytes_ref(lone); g_hash_table_remove(lone_naps, GINT_TO_POINTER(v->id)); }
+    if (lone || g_file_get_contents(file, &data, &n, NULL)) {
+        if (!lone) unlink(file);
+        GBytes *bytes = lone ? lone : g_bytes_new_take(data, n);
         WebKitWebViewSessionState *state = webkit_web_view_session_state_new(bytes);
         if (state) {
             webkit_web_view_restore_session_state(v->web, state);
@@ -1848,17 +1880,25 @@ static bool wake(View *v, const char *url) {
     return woken;
 }
 
-// Closes a page to save memory, unless someone has begun to write something in it.
+// Whether files someone picked may still be on their way from page `v`. It has a minute to begin.
+static bool uploads(View *v) { return v->chose && (v->sending > 0 || g_get_monotonic_time() - v->chose < 60 * G_USEC_PER_SEC); }
+
+// Closes a page to save memory, unless someone has begun to write something in it: WebKit does not
+// bring that back. One that must go does so with files picked but not sent.
 static void on_nap(GObject *o, GAsyncResult *r, gpointer u) {
     JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
     View *v = find(GPOINTER_TO_INT(u));
-    bool go = v && v != active && value && !(v->typed && jsc_value_to_boolean(value));
+    int wrote = value ? jsc_value_to_int32(value) : 0;
+    bool go = v && v != active && value && !uploads(v) && (wrote == 1 ? v->must : !(v->typed && wrote));
     if (go) { keep_nap(v); close_view(v); }
     say("napped %d %d", GPOINTER_TO_INT(u), go);
     g_clear_object(&value);
 }
-static const char *WRITING = "[...document.querySelectorAll('input,textarea,[contenteditable]')].some(e => e.checkVisibility() && e.offsetWidth > 1 && ("
-    " e.isContentEditable ? e.innerText.trim() : e.value !== e.defaultValue && !/^(hidden|button|submit|checkbox|radio|range|color)$/.test(e.type)))";
+// 0 for nothing, 1 for files picked, 2 for something written. Pages often hide the field for files
+// behind a button of their own.
+static const char *WRITING = "Math.max(0, ...[...document.querySelectorAll('input,textarea,[contenteditable]')].map(e => e.type === 'file' ? +(e.files.length > 0)"
+    " : !e.checkVisibility() || e.offsetWidth <= 1 ? 0 : e.isContentEditable ? (e.innerText.trim() ? 2 : 0)"
+    " : e.value !== e.defaultValue && !/^(hidden|button|submit|checkbox|radio|range|color)$/.test(e.type) ? 2 : 0))";
 
 static void on_text(GObject *o, GAsyncResult *r, gpointer u) {
     JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
@@ -2374,7 +2414,7 @@ static void run(char *line) {
     else if (!strcmp(c, "shield")) guard_tell(v->web, id);
     else if (!strcmp(c, "hand")) hand(v, arg);
     else if (!strcmp(c, "picked")) webkit_web_view_evaluate_javascript(v->web, "String(getSelection()).slice(0, 100000)", -1, WORLD, NULL, NULL, on_picked, GINT_TO_POINTER(id));
-    else if (!strcmp(c, "nap")) webkit_web_view_evaluate_javascript(v->web, WRITING, -1, WORLD, NULL, NULL, on_nap, GINT_TO_POINTER(id));
+    else if (!strcmp(c, "nap")) v->must = !strcmp(arg, "must"), webkit_web_view_evaluate_javascript(v->web, WRITING, -1, WORLD, NULL, NULL, on_nap, GINT_TO_POINTER(id));
     else if (!strcmp(c, "back")) webkit_web_view_go_back(v->web);
     else if (!strcmp(c, "forward")) webkit_web_view_go_forward(v->web);
     else if (!strcmp(c, "reload")) webkit_web_view_reload(v->web);
