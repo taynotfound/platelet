@@ -44,6 +44,7 @@ def run(program, door):
 bad = 0
 def check(name, ok):
     global bad; bad += not ok; print("ok  " if ok else "FAIL", name)
+    if not ok: print("     directly", direct, "\n     through the relay", relayed, "\n     still running", alive)
 
 program = sys.argv[1]
 direct, relayed, port, alive = run(program, None)

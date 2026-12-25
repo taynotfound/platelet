@@ -13,7 +13,7 @@ class Engine:
         l = socket.socket(socket.AF_UNIX)
         l.bind(place + "/s")
         l.listen(1)
-        env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", PLATELET_MUTE="1", PLATELET_TEST_KEYS=keys,
+        env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", PLATELET_MUTE="1", PLATELET_DEBUG="1", PLATELET_TEST_KEYS=keys,
                    XDG_CONFIG_HOME=home + "/config", XDG_DATA_HOME=home + "/data", XDG_CACHE_HOME=home + "/cache")
         env.pop("WAYLAND_DISPLAY", None)
         self.p = subprocess.Popen([run, place], stderr=subprocess.DEVNULL, env=env)

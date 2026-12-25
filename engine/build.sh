@@ -5,6 +5,7 @@
 set -eu
 here=$(dirname "$(readlink -f "$0")")
 out=${1:-$here}
+mkdir -p "$out"
 cc=${CC:-clang}
 if [ -n "${WEBKIT_ROOT:-}" ]; then
     r=$WEBKIT_ROOT; l=$r/lib/x86_64-linux-gnu
