@@ -433,7 +433,8 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
         if !a.decided("danger", platelet.url.host(job.url), false) { job.bad = a.bad_file() }
         if !a.ads_here() { job.trackers = a.tracker_file() }
         job.page = host
-        if job.want is .Site { .. } && platelet.url.local(platelet.url.host(job.url)) { let _ = w.near.try_send(move job) }
+        // Addresses at home are fetched by a worker of their own. A page from elsewhere cannot send its pictures there.
+        if platelet.url.local(platelet.url.host(job.url)) && (!(job.want is .Picture { .. }) || platelet.url.local(platelet.url.host(job.page))) { let _ = w.near.try_send(move job) }
         else if !(job.want is .Picture { .. }) { let _ = w.pages.try_send(move job) } else { let _ = w.pictures.try_send(move job) }
     }
     if tend_aside(mut a, mut r) { changed = true }
@@ -660,6 +661,9 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     if !little { a.expire_allowed(); a.want_bad_list() }
     if !little { a.trade() }
     if a.past.follow && !little { a.import(true) }
+    // The first drawing sets up the graphics card, which can take a second or two. The first page is asked for before
+    // that, and an engine it needs is started.
+    turn(mut a, mut r, mut l, mut l2, mut l3, w)
     while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, w)
         let bar = a.bar_h()

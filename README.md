@@ -58,19 +58,13 @@ Numbers compared to Firefox and Chromium will be under [Benchmarks](#benchmarks)
 - SponsorBlock, and switches to hide Shorts, promotions, end cards and autoplay on YouTube
 - Picture-in-picture (Alt+P)
 - Reader view, save as PDF, spell checking, split view
-- Hide parts of a page permanently, or give a site its own CSS and zoom
+- Change how a site looks (Ctrl+Shift+S): click a part of the page and change its colours, size or font, hide it, or write CSS
+  with a live preview. Saved per site
 - A Hacker News reader
 
-<table>
-<tr>
-<td width="50%"><img src="docs/pictures/hacker-news.png" width="100%" alt="The Hacker News reader with story cards"></td>
-<td width="50%"><img src="docs/pictures/picture-in-picture.png" width="100%" alt="A video in a small window above another tab"></td>
-</tr>
-<tr>
-<td align="center">Hacker News, with threads that fold</td>
-<td align="center">Picture-in-picture</td>
-</tr>
-</table>
+<img src="docs/pictures/hacker-news.png" width="900" alt="The Hacker News reader with story cards">
+
+<img src="docs/pictures/style-editor.png" width="900" alt="The style editor beside a page, with the CSS it wrote">
 
 ### AI side panel
 
@@ -130,9 +124,10 @@ ask how to send it.
 - Tabs on top or on either side, tab groups, pinned and private tabs, search through open tabs
 - Install any site as an app with its own window and menu entry (command `app`)
 - Close tabs automatically if you have not looked at them for a day, a week or a month (off by default)
+- Workspaces: show one tab group at a time, with a shortcut to switch
+- Containers: be signed in to the same site with several accounts, and choose which sites always open in which container
 - Profiles: `platelet --profile work`
 - Links from other programs can open in a small window first
-<!-- tabs -->
 
 ### Mouse and keyboard
 
@@ -370,8 +365,7 @@ The others also run on Windows and macOS, support far more extensions, and have 
 
 ## Benchmarks
 
-Measured on GitHub's servers by [this workflow](.github/workflows/benchmark.yml). The raw numbers are in
-[results.json](docs/benchmarks/results.json).
+Measured on a laptop with `bench/run.py`. The raw numbers are in [results.json](docs/benchmarks/results.json).
 
 <!-- benchmarks:start -->
 No results yet.

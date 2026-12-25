@@ -135,7 +135,7 @@ def table(data, group, rows, columns):
     return head + body
 
 
-METHOD = """`bench/run.py` does it, started by `.github/workflows/benchmark.yml`. Every run has a fresh profile, and
+METHOD = """`bench/run.py` does it, on a laptop with nothing else running. Every run has a fresh profile, and
 the order of the browsers changes from round to round. The test pages are five local ones written by
 `bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
 
@@ -167,7 +167,7 @@ def main():
 
 
 def tables(data):
-    """Every figure as text. The README folds it away; the workflow shows it as the summary of its run."""
+    """Every figure as text. The README folds it away."""
     memory = [("1 tab, loaded", "memory_1_tab_loaded_mb"), ("1 tab, 1 min", "memory_1_tab_idle_mb"),
               ("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")]
     text = [where(data),

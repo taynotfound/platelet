@@ -1,6 +1,6 @@
 # Written from pack/, engine/build.sh and the development setup.
 #
-# Checks and tests every push; packs the AppImage on a version tag, on demand, and for the benchmarks.
+# Checks and tests every push; packs the AppImage on a version tag and on demand.
 # It publishes nothing: the AppImage is only kept as an artifact of the run. Before attaching it to a
 # release, read THIRD_PARTY_NOTICES: a public AppImage brings duties of its own.
 name: ci
@@ -11,11 +11,6 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      appimage:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -147,30 +142,30 @@ jobs:
       - name: Security keys in software, and nonsense for what reads their answers
         run: engine/tests/run.sh 60
 
-      - if: inputs.appimage || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@v8.0.2
         with:
           name: browser
           path: out
 
       - name: AppImage
-        if: inputs.appimage || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSL -o appimagetool "$APPIMAGETOOL_URL"
-          curl -fsSL -o runtime "$RUNTIME_URL"
+          curl -fsSL --retry 5 --retry-all-errors -o appimagetool "$APPIMAGETOOL_URL"
+          curl -fsSL --retry 5 --retry-all-errors -o runtime "$RUNTIME_URL"
           echo "$APPIMAGETOOL_SHA256  appimagetool" | sha256sum -c
           echo "$RUNTIME_SHA256  runtime" | sha256sum -c
           chmod +x appimagetool
           cd "$GITHUB_WORKSPACE"
           chmod +x out/platelet
-          curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" "$WGPU_URL"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/wgpu.zip" "$WGPU_URL"
           echo "$WGPU_SHA256  $RUNNER_TEMP/wgpu.zip" | sha256sum -c
           unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
           pack/appimage.sh out/platelet out "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" \
             "$RUNNER_TEMP/appimagetool" "$RUNNER_TEMP/runtime" out/Platelet-x86_64.AppImage
 
-      - if: inputs.appimage || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: appimage

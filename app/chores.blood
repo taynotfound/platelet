@@ -863,7 +863,10 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         // For the owner's eyes only, and whole or not at all.
         .Sheet { path, text } => {
             let empty = text.trim().is_empty()
-            if empty { std.sys.Fs.remove(path) catch { _ => {} } } else { write_private(path, text) }
+            if empty { std.sys.Fs.remove(path) catch { _ => {} } } else {
+                std.sys.Fs.make_dir_all(platelet.url.folder(path)) catch { _ => {} }
+                write_private(path, text)
+            }
             .Sheet { ok: (std.sys.Fs.exists(path) catch { _ => false }) != empty }
         }
         .Private { path, text } => {

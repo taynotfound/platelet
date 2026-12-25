@@ -2,7 +2,6 @@
 
 ## In progress
 
-- Containers and workspaces
 - Screen reader support
 - Input methods for Chinese, Japanese and Korean
 - Dragging files into pages, touch, sharp pages on HiDPI screens

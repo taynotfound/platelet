@@ -81,12 +81,7 @@ pub fn one_time(url: str) -> bool {
 
 /// The engine for `url` as far as it can be known without fetching it.
 pub fn before(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
-    // Ahead of any choice for the site: the light engine refuses private addresses.
     if url.starts_with("platelet-ext://") { return .Some(.Full) }
-    if platelet.url.local(host) {
-        for s in sites { if s.mine && s.host == host && s.engine == .Media { return .Some(.Media) } }
-        return .Some(.Full)
-    }
     // Their pages carry a banner that leads to Platelet's own store.
     if host == "addons.mozilla.org" || host == "chromewebstore.google.com" || url.starts_with("https://chrome.google.com/webstore") { return .Some(.Full) }
     // Extensions that run scripts or styles take these, and the light engine has none.
@@ -102,7 +97,6 @@ pub fn before(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
     if learned is .Some(e) { return .Some(e) }
     if calls(host) { return .Some(.Media) }
     for a in APPS { if same_site(host, a) { return .Some(.Full) } }
-    // The light engine's client keeps out of private networks.
     if one_time(url) { return .Some(.Full) }
     .None
 }
