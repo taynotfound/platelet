@@ -17,7 +17,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: grep -qF "VERSION: str = \"${GITHUB_REF_NAME#v}\"" app/update.blood || { echo "::error::app/update.blood has another version than the tag"; exit 1; }
+      - name: Compare them
+        run: |
+          grep -qF "VERSION: str = \"${GITHUB_REF_NAME#v}\"" app/update.blood || {
+            echo "::error::app/update.blood has another version than the tag"; exit 1
+          }
 
   build:
     needs: version
