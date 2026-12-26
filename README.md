@@ -46,7 +46,7 @@ chmod +x Platelet-x86_64.AppImage
 ./Platelet-x86_64.AppImage
 ```
 
-If it says that FUSE is missing, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04), or start it with `--appimage-extract-and-run`.
+If it says that it cannot mount the AppImage, install `fuse3`, or start it with `--appimage-extract-and-run`.
 There are no automatic updates yet: new versions are on the same page.
 
 ### What to test
