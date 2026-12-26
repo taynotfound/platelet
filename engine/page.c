@@ -2,6 +2,7 @@
 // sites with each request that their visitor's data is not for sale (https://globalprivacycontrol.org). Nothing
 // outside that process can do either.
 #include <time.h>
+#include <dlfcn.h>
 #include <webkit2/webkit-web-extension.h>
 #include <libsoup/soup.h>
 #include <string.h>
@@ -85,6 +86,33 @@ static gboolean on_question(WebKitWebPage *page, WebKitUserMessage *m, gpointer 
     return TRUE;
 }
 
+// WebKit takes it for granted that a page asking for WebGL gets a drawing context that works. Some drivers give one
+// that does not even say its version, and libepoxy then ends the whole process over the first call. It asks here
+// before it does. The driver's own function may do all the same; if the context is dead, the page goes on without
+// its picture, and the engine hears of it and tries another way.
+static WebKitWebExtension *self;
+static gboolean tell_bare(gpointer u) {
+    (void)u;
+    const char *vendor = g_getenv("__EGL_VENDOR_LIBRARY_FILENAMES");
+    for (guint64 i = 1; i < 64; i++) {
+        WebKitWebPage *page = webkit_web_extension_get_page(self, i);
+        if (page) webkit_web_page_send_message_to_view(page, webkit_user_message_new("bare", g_variant_new_string(vendor ? vendor : "")), NULL, NULL, NULL);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static long nothing(void) { return 0; }
+typedef void *(*Found)(const char *);
+static void *on_missing(const char *name) {
+    static gint told;
+    Found *find = dlsym(RTLD_DEFAULT, "epoxy_eglGetProcAddress");
+    if (!find || !g_str_has_prefix(name, "gl")) return (void *)nothing;
+    const char *(*text)(unsigned) = (const char *(*)(unsigned))(*find)("glGetString");
+    if (!(text && text(0x1F02)) && g_atomic_int_compare_and_exchange(&told, 0, 1)) g_idle_add(tell_bare, NULL); // GL_VERSION
+    void *f = (*find)(name);
+    return f ? f : (void *)nothing;
+}
+
 static void on_page(WebKitWebExtension *e, WebKitWebPage *page, gpointer signal) {
     (void)e;
     g_signal_connect(page, "send-request", G_CALLBACK(on_request), signal);
@@ -101,4 +129,7 @@ static void on_page(WebKitWebExtension *e, WebKitWebPage *page, gpointer signal)
 G_MODULE_EXPORT void webkit_web_extension_initialize_with_user_data(WebKitWebExtension *e, const GVariant *data) {
     gboolean signal = data && g_variant_is_of_type((GVariant *)data, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean((GVariant *)data);
     g_signal_connect(e, "page-created", G_CALLBACK(on_page), GINT_TO_POINTER(signal));
+    self = e;
+    void (*hook)(void *(*)(const char *)) = dlsym(RTLD_DEFAULT, "epoxy_set_resolver_failure_handler");
+    if (hook) hook(on_missing);
 }

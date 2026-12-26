@@ -65,6 +65,7 @@ typedef struct {
     bool told_slow; // it was found too slow already
     char *at;      // its last address, as WebKit forgets it when the process of the page ends
     gint64 fell;   // when that last happened
+    int bared;     // how often it was loaded again because WebGL had nothing to draw with
     bool renewed; // its process was ended on purpose
     bool kin; // shares its process with the page that opened it, or that it opened
 } View;
@@ -429,12 +430,12 @@ static bool brisk_site(const char *url) {
 }
 
 // Loads `url` in a new page process that has the card.
-static void renew(View *v, const char *url) {
+static void renew(View *v, const char *url, bool card) {
     char *to = g_strdup(url);
     webkit_web_view_stop_loading(v->web);
     v->renewed = true;
     webkit_web_view_terminate_web_process(v->web);
-    set_card(v, true);
+    set_card(v, card);
     webkit_web_view_load_uri(v->web, to);
     g_free(to);
 }
@@ -446,8 +447,50 @@ static void need_card(View *v) {
     if (!brisk_sites) brisk_sites = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     if (!v->alone && g_hash_table_size(brisk_sites) < 1000) g_hash_table_add(brisk_sites, host); else g_free(host);
     v->told_slow = true;
-    if (g_get_monotonic_time() - v->came < FRESH && !v->typed && !v->posted && !v->chose && !v->sending) renew(v, url);
+    if (g_get_monotonic_time() - v->came < FRESH && !v->typed && !v->posted && !v->chose && !v->sending) renew(v, url, true);
     else if (!v->alone) say("slow %d", v->id);
+}
+
+// How pages get at WebGL: with the graphics drivers as the system has them, with Mesa's alone, or not at all. The
+// next one is taken when a page finds no drawing context, see page.c. Laptops and computers with two cards have
+// two drivers, and the first may be one that cannot draw here.
+#define VENDORS "__EGL_VENDOR_LIBRARY_FILENAMES"
+static enum { AS_IS, MESA, NO_WEBGL } webgl_way;
+
+static char *mesa_driver(void) {
+    static const char *const folders[] = { "/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d", "/usr/local/share/glvnd/egl_vendor.d" };
+    char *found = NULL;
+    for (size_t i = 0; i < G_N_ELEMENTS(folders) && !found; i++) {
+        GDir *d = g_dir_open(folders[i], 0, NULL);
+        for (const char *n; d && !found && (n = g_dir_read_name(d));) if (strstr(n, "mesa") && g_str_has_suffix(n, ".json")) found = g_build_filename(folders[i], n, NULL);
+        if (d) g_dir_close(d);
+    }
+    return found;
+}
+
+static gboolean on_page_word(WebKitWebView *web, WebKitUserMessage *m, gpointer u) {
+    (void)u;
+    if (g_strcmp0(webkit_user_message_get_name(m), "bare")) return FALSE;
+    View *v = view_of(web);
+    GVariant *p = webkit_user_message_get_parameters(m);
+    const char *had = p && g_variant_is_of_type(p, G_VARIANT_TYPE_STRING) ? g_variant_get_string(p, NULL) : "";
+    // A process from before the change says nothing about the way that is taken now.
+    if (g_strcmp0(had, g_getenv(VENDORS) ? g_getenv(VENDORS) : "") == 0 && webgl_way != NO_WEBGL) {
+        char *mesa = webgl_way == AS_IS && !g_getenv(VENDORS) ? mesa_driver() : NULL;
+        if (mesa) { g_setenv(VENDORS, mesa, TRUE); webgl_way = MESA; }
+        else {
+            webgl_way = NO_WEBGL;
+            for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id) webkit_settings_set_enable_webgl(webkit_web_view_get_settings(views[i].web), FALSE);
+        }
+        say("log WebGL found no drawing context, now %s", mesa ? "with the Mesa driver alone" : "off");
+        g_free(mesa);
+    }
+    const char *url = webkit_web_view_get_uri(web);
+    if (v && !v->own && !v->kin && on_web(url) && v->bared < 3 && g_get_monotonic_time() - v->came < FRESH && !v->typed && !v->posted && !v->chose && !v->sending) {
+        v->bared++;
+        renew(v, url, v->brisk);
+    }
+    return TRUE;
 }
 
 // The page process says how much processor time it has used, in microseconds.
@@ -535,7 +578,7 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
     }
     if (event == WEBKIT_LOAD_FINISHED) { say("done %d", v->id); note_place(v); }
     if (event == WEBKIT_LOAD_STARTED) say("start %d", v->id);
-    if (event == WEBKIT_LOAD_STARTED && !v->brisk && !v->own && !v->kin && !v->posted && brisk_site(webkit_web_view_get_uri(web))) { renew(v, webkit_web_view_get_uri(web)); return; }
+    if (event == WEBKIT_LOAD_STARTED && !v->brisk && !v->own && !v->kin && !v->posted && brisk_site(webkit_web_view_get_uri(web))) { renew(v, webkit_web_view_get_uri(web), true); return; }
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_COMMITTED) pip_drop(web);
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED || event == WEBKIT_LOAD_COMMITTED) { set_filter(v); if (!v->own) obey_site(v, webkit_web_view_get_uri(web)); }
     if (!v->own) guard_moved(web, event);
@@ -1888,6 +1931,8 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
     // A window opened by a page shares its process, and so has the card if that has it.
     if (from) from->kin = v->kin = true;
     set_card(v, from ? from->brisk : !v->own && brisk_site(url));
+    if (webgl_way == NO_WEBGL) webkit_settings_set_enable_webgl(s, FALSE);
+    g_signal_connect(v->web, "user-message-received", G_CALLBACK(on_page_word), NULL);
     // Tests set this so that they stay silent.
     if (g_getenv("PLATELET_MUTE")) webkit_web_view_set_is_muted(v->web, TRUE);
     webkit_settings_set_enable_write_console_messages_to_stdout(s, g_getenv("PLATELET_DEBUG") != NULL);
