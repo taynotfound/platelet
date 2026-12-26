@@ -196,6 +196,7 @@ pub struct App {
     pub w: f32 = 1100.0
     pub h: f32 = 760.0
     pub scale: f32 = 1.0
+    pub screen: f32 = 1.0
     /// Work for the network tasks, and textures to free; the main loop drains both.
     pub jobs: Vec<platelet.net.Job> = []
     pub dead: Vec<ui.ImageId> = []
@@ -754,11 +755,18 @@ fn App.update_switch(mut a: App, ix: u64) {
     a.save()
 }
 
+/// Dots to a point: those of the screen, times the size Platelet itself is set to.
+pub fn App.rescale(mut a: App, screen: f32) {
+    a.screen = screen
+    a.scale = screen * a.size.to_f32() / 100.0
+    a.push_size()
+}
+
 pub fn App.push_size(mut a: App) {
     let k = std.num.max<f32>(a.scale, 1.0)
     let size = "size ${(a.page_w() * k).to_u32()} ${(a.page_h() * k).to_u32()}"
     let zoom = "zoom ${k * a.zoom}"
-    if a.helper is .On || a.helper is .Starting { a.out.push(size.clone()); a.out.push(zoom.clone()) }
+    if a.helper is .On || a.helper is .Starting { a.out.push("dense $k"); a.out.push(size.clone()); a.out.push(zoom.clone()) }
     if a.media is .On || a.media is .Starting { a.media_out.push(size); a.media_out.push(zoom) }
 }
 
@@ -1488,8 +1496,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 a.h = info.h
                 a.stale = true
             }
-            a.scale = info.scale
-            a.push_size()
+            a.rescale(info.scale)
         }
         .Tick => {
             for x in std.mem.replace(mut a.todo, []) { if x.starts_with("press ") { a.press(x[6..x.len()], mut cmds) } else { a.obey(x, mut cmds) } }

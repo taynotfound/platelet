@@ -11,6 +11,8 @@
 #include "third_party/xdg-shell-client-protocol.h"
 #include "third_party/xdg-decoration-unstable-v1-client-protocol.h"
 #include "third_party/cursor-shape-v1-client-protocol.h"
+#include "third_party/fractional-scale-v1-client-protocol.h"
+#include "third_party/viewporter-client-protocol.h"
 #if UI_LINUX_HAS_TEXT_INPUT
 #include "third_party/text-input-unstable-v3-client-protocol.h"
 #endif
@@ -136,6 +138,12 @@ typedef struct LinuxShell {
     struct wl_compositor *wl_comp;
     uint32_t              wl_comp_ver;
     int32_t               wl_buffer_scale;
+    // Scales between whole numbers: the window is drawn at just that many dots, and the viewport tells its size.
+    struct wp_viewporter                    *port_mgr;
+    struct wp_viewport                      *port;
+    struct wp_fractional_scale_manager_v1   *frac_mgr;
+    struct wp_fractional_scale_v1           *frac;
+    int32_t               port_w, port_h;
     bool                  wl_scale_pending; // a new buffer scale waits for a buffer that fits it
     struct xdg_wm_base   *xdg_base;
     struct zxdg_decoration_manager_v1 *deco_mgr;
