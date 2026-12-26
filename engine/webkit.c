@@ -678,16 +678,17 @@ static char *host_of(const char *url) {
     return h;
 }
 
-// The page wants WebGPU and says that it cannot go on without. Which site that is, the view knows; the
+// The page wants WebGPU or a call and cannot go on without. Which site that is, the view knows; the
 // page's own word is not taken for it.
-static void need_gpu(View *v) {
+static void need(View *v, const char *what) {
     const char *url = webkit_web_view_get_uri(v->web);
     if (v->alone || v->own || !on_web(url)) return;
-    v->gpu = false;
     char *host = host_of(url);
-    if (*host) say("webgpu %d %s", v->id, host);
+    if (*host) say("%s %d %s", what, v->id, host);
     g_free(host);
 }
+
+static void need_gpu(View *v) { v->gpu = false; need(v, "webgpu"); }
 
 static void on_gpu(WebKitUserContentManager *m, WebKitJavascriptResult *result, gpointer u) {
     (void)m;
@@ -696,6 +697,7 @@ static void on_gpu(WebKitUserContentManager *m, WebKitJavascriptResult *result, 
     char *word = jsc_value_to_string(webkit_javascript_result_get_js_value(result));
     if (!g_strcmp0(word, "asked")) v->gpu = true;
     else if (v->gpu && !g_strcmp0(word, "needs")) need_gpu(v);
+    else if (!g_strcmp0(word, "calls")) need(v, "calls");
     g_free(word);
 }
 
@@ -1439,7 +1441,7 @@ static void dress(View *v) {
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
-    guard_dress(m, gpc);
+    guard_dress(v->web, m, gpc);
     if (!v->alone) ext_dress(m);
     pip_dress(m, WORLD);
     if (motion_script) {

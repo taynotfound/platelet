@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>calls</title><p id=t>Hello</p><script>
+// What sites for calls do in an engine that has none: calls.html?WAY, for guard_test.py.
+const say = { says: 'Your browser is not supported. Please use another one to join the meeting.', chat: 'Which browser do you use? Mine cannot print. Shall we meet?' };
+const way = location.search.slice(1), t = document.getElementById('t');
+if (say[way]) t.textContent = say[way];
+if (way === 'camera') navigator.mediaDevices.getUserMedia({ video: true, audio: true }).catch(e => { t.textContent = e.name; });
+if (way === 'looks') t.textContent = [typeof RTCPeerConnection, typeof navigator.mediaDevices, 'getUserMedia' in navigator.mediaDevices];
+</script>

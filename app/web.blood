@@ -64,6 +64,8 @@ pub enum Event {
     Zapped { id: u64, ok: bool }
     /// A page needs WebGPU, which only the engine for calls has. The host is the engine's word.
     WantsGpu { id: u64, host: str }
+    /// The same for a page that wants to make a call.
+    WantsCalls { id: u64, host: str }
     /// A line about web push, as it came. See push.blood.
     Push { line: str }
     /// The reader clicked into the page beside the one in front.
@@ -228,6 +230,7 @@ pub fn parse(line: str) -> Event {
         "zapped" => .Zapped { id, ok: rest == "1" }
         "front" => .Front { id }
         "webgpu" => .WantsGpu { id, host: word(mut rest) }
+        "calls" => .WantsCalls { id, host: word(mut rest) }
         "pdf" => .Pdf { path: unescape(rest) }
         "cookies" => .Cookies { jar: id, text: move rest }
         "signins" => .Signins { text: move rest }

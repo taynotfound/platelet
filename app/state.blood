@@ -82,6 +82,8 @@ pub struct Extras {
     pub dark: bool = true
     pub clean: bool = true
     pub sponsor: bool = true
+    /// Whether the full engine hands films to the graphics card. Read by engine/run.sh.
+    pub card: bool = false
     /// The calmer YouTube, and the Hacker News reader.
     pub tube: bool = true
     /// Parts of the calmer YouTube.
@@ -585,6 +587,7 @@ pub enum Msg {
     DarkPages
     Clean
     Sponsor
+    CardVideo
     Tube
     TubePart { part: TubePart }
     News
@@ -1006,7 +1009,7 @@ fn App.youtube_switch(mut a: App, line: str) {
 
 /// The settings file: one setting per line.
 fn App.settings_text(a: App) -> str {
-    let text = "theme ${bit(a.dark)}\nblock ${bit(a.extras.block)}\ndark ${bit(a.extras.dark)}\nclean ${bit(a.extras.clean)}\nsponsor ${bit(a.extras.sponsor)}\ntube ${bit(a.extras.tube)}\nnews ${bit(a.extras.news)}\nrules ${a.extras.rules} ${a.extras.fetched}\n"
+    let text = "theme ${bit(a.dark)}\nblock ${bit(a.extras.block)}\ndark ${bit(a.extras.dark)}\nclean ${bit(a.extras.clean)}\nsponsor ${bit(a.extras.sponsor)}\ntube ${bit(a.extras.tube)}\nnews ${bit(a.extras.news)}\ncard ${bit(a.extras.card)}\nrules ${a.extras.rules} ${a.extras.fetched}\n"
     text.push("tint ${match a.tint.want { .Desktop => "desktop", .Wallpaper => "wallpaper", .Accent => "accent", .Platelet => "platelet" }}\n")
     // Kept so that the window opens in the right colours at once.
     text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Desktop => 3, .Platelet => 0 }} ${a.tint.found.path}\n")
@@ -1066,6 +1069,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "dark" => a.extras.dark = on
             "clean" => a.extras.clean = on
             "sponsor" => a.extras.sponsor = on
+            "card" => a.extras.card = on
             "tube" => a.extras.tube = on
             "tube-shorts" => a.extras.tube_shorts = on
             "tube-promos" => a.extras.tube_promos = on
@@ -1649,6 +1653,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Clean => { a.extras.clean = !a.extras.clean; a.save() }
+        .CardVideo => { a.extras.card = !a.extras.card; a.save(); if a.helper is .On { a.toast = "From the next start of the full engine on, 20 seconds after its last tab closes." } }
         .Sponsor => { a.extras.sponsor = !a.extras.sponsor; a.save(); a.youtube_switch("sponsor ${bit(a.extras.sponsor)}") }
         .Tube => { a.extras.tube = !a.extras.tube; a.save(); a.youtube_switch(a.tube_line()) }
         .TubePart { part } => {
@@ -2107,7 +2112,8 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Parts { id, text } => { if id == shown { a.style_picked(text) } }
         .Zapped { id, ok } => { if ok { a.aside.restyle.site = "?" }; if id == shown { a.toast = if ok { "Gone, on every visit. The command \"unzap\" brings it back." } else { "That could not be hidden." } } }
         .Front { id } => a.step_over(id)
-        .WantsGpu { id, host } => a.gpu_wanted(id, host)
+        .WantsGpu { id, host } => a.other_wanted(id, host, "webgpu")
+        .WantsCalls { id, host } => a.other_wanted(id, host, "calls")
         .Push { line } => a.pushed(line)
         .Pdf { path } => a.toast = if path.is_empty() { "The page could not be saved." } else { "Saved as $path" }
         .Signins { text } => a.signins_found(text)

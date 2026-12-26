@@ -10,7 +10,8 @@ import sys
 path = sys.argv[1]
 with open(path, "rb") as f:
     data = f.read()
-old = b"/usr/lib/x86_64-linux-gnu/" + (b"enchant-2" if "enchant" in path else b"webkit2gtk-4.1")
+# Newer builds of libenchant put the path together from its folder and a name.
+old = b"/usr/lib/x86_64-linux-gnu" + (b"" if "enchant" in path else b"/webkit2gtk-4.1")
 new = b"././" + old[4:]
 count = data.count(old)
 if count == 0 and data.count(new) == 0:
