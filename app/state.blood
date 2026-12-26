@@ -1343,11 +1343,11 @@ fn App.step(mut a: App, forward: bool) {
 
 /// What the pointer does in passing, which closes nothing.
 fn passing_by(what: AsideDo) -> bool {
-    match what { .Input { verb, .. } => verb == "move", .Drag { .. } => true, .NoteDrag { .. } => true, _ => false }
+    match what { .Input { verb, .. } => platelet.web.in_passing(verb), .Drag { .. } => true, .NoteDrag { .. } => true, _ => false }
 }
 
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => verb == "move", .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
+    let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => platelet.web.in_passing(verb), .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
     // Timers and engines speak up at any moment. That closes no menu and ends no typing.
     let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
     if !passing && !clockwork { a.editing = false; a.tabs_moved = true }

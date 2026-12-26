@@ -243,7 +243,7 @@ function open(id, alone) {
 }
 
 function adopt(id, win, alone) {
-    const wc = win.webContents, v = { id, win, wc, alone, hushed: false, held: [], entries: null, kids: new Map() };
+    const wc = win.webContents, v = { id, win, wc, alone, hushed: false, held: [], pressed: new Set(), mods: 0, entries: null, kids: new Map() };
     views.set(id, v);
     wc.setFrameRate(60);
     const hush = () => wc.setAudioMuted(quiet || !!v.muted || decided.get(`sound ${host(wc.getURL())}`) === false);
@@ -470,10 +470,10 @@ async function deliver(v, e) {
     if (e.type === 'compose') return tell(v, kid, 'Input.imeSetComposition', e.more);
     if (e.type === 'edit') return tell(v, kid, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: [e.what] });
     if (e.type === 'char') return tell(v, kid, 'Input.dispatchKeyEvent', { type: 'char', text: k, key: k, modifiers });
-    const vk = CODES[k] || (/^F\d+$/.test(k) ? 111 + +k.slice(1) : /^[a-z0-9]$/i.test(k) ? k.toUpperCase().charCodeAt(0) : 0);
+    const vk = CODES[k] || { Shift: 16, Control: 17, Alt: 18 }[k] || (/^F\d+$/.test(k) ? 111 + +k.slice(1) : /^[a-z0-9]$/i.test(k) ? k.toUpperCase().charCodeAt(0) : 0);
     const name = { Space: ' ', Left: 'ArrowLeft', Up: 'ArrowUp', Right: 'ArrowRight', Down: 'ArrowDown' }[k] || k;
-    const code = /^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : k === 'Space' || !vk ? k : name;
-    return tell(v, kid, 'Input.dispatchKeyEvent', { type: e.type === 'keyDown' ? 'rawKeyDown' : 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers });
+    const code = /^(Shift|Control|Alt)$/.test(k) ? k + 'Left' : /^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : k === 'Space' || !vk ? k : name;
+    return tell(v, kid, 'Input.dispatchKeyEvent', { type: e.type === 'keyDown' ? 'rawKeyDown' : 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers, autoRepeat: !!e.modifiers?.includes('isautorepeat') });
 }
 
 // Where the caret of the page is, from caret.js. Each frame counts from its own corner. One within the page's own
@@ -488,18 +488,34 @@ ipcMain.on('caret', (event, line) => {
     say(`caret ${v.id} 1 ${[x + (kid?.x || 0), y + (kid?.y || 0), w, h].map(n => Math.round(n * zoom)).join(' ')}`);
 });
 
-function key(v, sym, mods) {
-    const m = held(mods);
-    let code = NAMES[sym];
-    if (!code && sym >= 65470 && sym <= 65481) code = 'F' + (sym - 65469);
-    if (!code) code = String.fromCodePoint(sym >= 0x01000000 ? sym - 0x01000000 : sym);
-    feed(v, { type: 'keyDown', keyCode: code, modifiers: m });
-    if (!(mods & 12)) {
-        if (code === 'Enter') feed(v, { type: 'char', keyCode: '\r', modifiers: m });
-        else if (code === 'Space') feed(v, { type: 'char', keyCode: ' ', modifiers: m });
-        else if (code.length === 1) feed(v, { type: 'char', keyCode: code, modifiers: m });
+const named = sym => NAMES[sym] || (sym >= 65470 && sym <= 65481 ? 'F' + (sym - 65469) : String.fromCodePoint(sym >= 0x01000000 ? sym - 0x01000000 : sym));
+
+// A key goes down; `char` is what it types. Down again before it was let go, it repeats.
+function press(v, code, m, char) {
+    const modifiers = v.pressed.has(code) ? [...m, 'isautorepeat'] : m;
+    v.pressed.add(code);
+    feed(v, { type: 'keyDown', keyCode: code, modifiers });
+    if (char) feed(v, { type: 'char', keyCode: char, modifiers });
+}
+
+function let_go(v, code, m) { if (v.pressed.delete(code)) feed(v, { type: 'keyUp', keyCode: code, modifiers: m }); }
+
+// Shift, Control and Alt are keys to a page too. They come as the set of those that are down now.
+function hold_mods(v, mods) {
+    for (const [bit, code] of [[1, 'Shift'], [4, 'Control'], [8, 'Alt']]) if ((mods ^ v.mods) & bit) {
+        v.mods ^= bit;
+        feed(v, { type: mods & bit ? 'keyDown' : 'keyUp', keyCode: code, modifiers: held(v.mods) });
     }
-    feed(v, { type: 'keyUp', keyCode: code, modifiers: m });
+}
+
+function let_all_go(v) {
+    for (const code of [...v.pressed]) let_go(v, code, []);
+    hold_mods(v, 0);
+}
+
+function key(v, sym, mods) {
+    const m = held(mods), code = named(sym);
+    press(v, code, m, mods & 12 ? '' : code === 'Enter' ? '\r' : code === 'Space' ? ' ' : code.length === 1 ? code : '');
     if (mods === 4) {
         if (code === 'a') feed(v, { type: 'edit', what: 'selectAll' });
         if (code === 'c') { feed(v, { type: 'edit', what: 'copy' }); copied(); }
@@ -520,15 +536,10 @@ function compose(v, line) {
 }
 
 function type(v, text) {
-    // The end of a composition is one piece, and more than a letter was no key.
-    if (v.composing || [...text].length > 1) { v.composing = false; feed(v, { type: 'text', text }); return; }
-    for (const c of text) {
-        if (c < ' ' || c > '~') { feed(v, { type: 'text', text: c }); continue; }
-        const m = /[A-Z]/.test(c) ? ['shift'] : [];
-        feed(v, { type: 'keyDown', keyCode: c, modifiers: m });
-        feed(v, { type: 'char', keyCode: c, modifiers: m });
-        feed(v, { type: 'keyUp', keyCode: c, modifiers: m });
-    }
+    // The end of a composition is one piece, more than a letter was no key, and Chromium knows only the keys of
+    // an English keyboard.
+    if (v.composing || [...text].length > 1 || text < ' ' || text > '~') { v.composing = false; feed(v, { type: 'text', text }); return; }
+    press(v, text, /[A-Z]/.test(text) ? ['shift'] : [], text);
 }
 
 const BUTTONS = [, 'left', 'middle', 'right'];
@@ -546,7 +557,7 @@ if (p && pass) put(p, pass);`;
 
 function show(v) {
     if (active === v) return;
-    if (active && !active.wc.isDestroyed()) active.wc.stopPainting();
+    if (active && !active.wc.isDestroyed()) { let_all_go(active); active.wc.stopPainting(); }
     active = v;
     fresh = null;
     if (v) { v.win.setContentSize(width, height); v.wc.startPainting(); v.wc.invalidate(); }
@@ -651,7 +662,7 @@ function run(line) {
         case 'shield': guard.tell(v); return;
         case 'stop': wc.stop(); return;
         case 'focus':
-            if (arg === '1') wc.focus();
+            if (arg === '1') wc.focus(); else let_all_go(v);
             // The window behind the page is never shown, so Chromium would say that nothing in it has the focus.
             tell(v, null, 'Emulation.setFocusEmulationEnabled', { enabled: arg === '1' }).catch(() => { });
             return;
@@ -671,6 +682,9 @@ function run(line) {
         case 'move': { const [x, y, m] = n; feed(v, { type: 'mouseMove', x, y, modifiers: [...held(m), ...v.held] }); return; }
         case 'wheel': { const [x, y, dx, dy, m] = n; feed(v, { type: 'mouseWheel', x, y, deltaX: -dx / 10, deltaY: -dy / 10, canScroll: true, modifiers: held(m) }); return; }
         case 'key': key(v, n[0], n[1]); return;
+        case 'key-up': let_go(v, named(n[0]), held(n[1])); return;
+        case 'mods': hold_mods(v, n[0]); return;
+        case 'tap': key(v, n[0], 0); let_go(v, named(n[0]), []); return;
         case 'text': type(v, arg); return;
         case 'preedit': compose(v, arg); return;
         case 'fill': {

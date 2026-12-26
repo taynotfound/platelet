@@ -980,6 +980,8 @@ fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> u
             .Send(.Web { verb: "key", rest: "$sym $m" })
         }
         .Text { text } => .Send(.Web { verb: "text", rest: text.clone() })
+        .KeyUp { key } => { let sym = platelet.web.keysym(key); if sym == 0 { .Pass } else { .Send(.Web { verb: "key-up", rest: "$sym $m" }) } }
+        .Mods => .Send(.Web { verb: "mods", rest: "$m" })
         .Composing { text, caret } => .Send(.Compose { line: "$caret $text", x: e.rect.x, y: e.rect.y })
         .Focus => .Send(.PageFocus { on: true, x: e.rect.x, y: e.rect.y })
         .Blur => .Send(.PageFocus { on: false, x: 0.0, y: 0.0 })

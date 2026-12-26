@@ -193,6 +193,8 @@ typedef struct LinuxShell {
     struct xkb_keymap    *xkb_map;
     struct xkb_state     *xkb_st;
     struct xkb_compose_state *compose; // NULL without a Compose table: keys then type as they are
+    uint8_t               key_now;       // the keycode being pressed
+    int32_t               down_as[256];  // what each held key was sent as, so that its release names the same
     bool                  compose_held; // the last key went into a sequence, so its repeats type nothing
     int32_t               rep_rate;
     int32_t               rep_delay_ms;
@@ -211,6 +213,11 @@ typedef struct LinuxShell {
     uint32_t          x11_last_rel_time;
     uint8_t           x11_last_rel_detail;
     bool              x11_has_rel;
+    // A release that may be the first half of a repeat, until the next event tells.
+    bool              x11_up_due;
+    uint8_t           x11_up_detail;
+    uint16_t          x11_up_state;
+    uint32_t          x11_mods_told;
     // Latched by X11 expose/map and Wayland frame_done on skipped frames; drained as EV_RESIZE
     // with the current dimensions.
     bool              repaint_pending;
@@ -311,6 +318,7 @@ UI_LINUX_INTERNAL void     shell_die(LinuxShell *s);
 UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st);
 UI_LINUX_INTERNAL void     compose_reset(LinuxShell *s);
 UI_LINUX_INTERNAL void     key_down(LinuxShell *s, uint32_t key);
+UI_LINUX_INTERNAL void     key_up(LinuxShell *s, uint32_t key);
 UI_LINUX_INTERNAL void     key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat);
 UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat);
 #if UI_LINUX_HAS_TEXT_INPUT

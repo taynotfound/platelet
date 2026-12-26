@@ -1636,6 +1636,44 @@ static void key(View *v, guint keyval, int mods, bool down) {
     deliver(v, e);
 }
 
+// The keys that are down in a page, so that one pressed again is a repeat and none stays down for ever.
+static struct { int id; guint sym; } pressed[16];
+static int held_mods;
+
+static void press(View *v, guint sym, int mods) {
+    int spare = -1;
+    bool on = false;
+    for (int i = 0; i < 16; i++) {
+        if (!pressed[i].sym) spare = i;
+        else if (pressed[i].id == v->id && pressed[i].sym == sym) on = true;
+    }
+    if (!on && spare >= 0) { pressed[spare].id = v->id; pressed[spare].sym = sym; }
+    key(v, sym, mods, true);
+    if (!on && spare < 0) key(v, sym, mods, false);
+}
+
+static void let_go(View *v, guint sym, int mods) {
+    for (int i = 0; i < 16; i++) if (pressed[i].sym == sym && pressed[i].id == v->id) { pressed[i].sym = 0; key(v, sym, mods, false); }
+}
+
+// Shift, Control and Alt are keys to a page too. They come as the set of those that are down now.
+static void hold_mods(View *v, int mods) {
+    static const struct { int bit; guint sym; } each[] = { { GDK_SHIFT_MASK, GDK_KEY_Shift_L }, { GDK_CONTROL_MASK, GDK_KEY_Control_L }, { GDK_MOD1_MASK, GDK_KEY_Alt_L } };
+    for (int i = 0; i < 3; i++) if ((mods ^ held_mods) & each[i].bit) {
+        key(v, each[i].sym, held_mods, mods & each[i].bit);
+        held_mods ^= each[i].bit;
+    }
+}
+
+static void let_all_go(void) {
+    for (int i = 0; i < 16; i++) if (pressed[i].sym) {
+        View *v = find(pressed[i].id);
+        guint sym = pressed[i].sym;
+        pressed[i].sym = 0;
+        if (v) key(v, sym, 0, false);
+    }
+}
+
 static void resize(int w, int h) {
     width = CLAMP(w, 1, MAX_W);
     height = CLAMP(h, 1, MAX_H);
@@ -2350,7 +2388,8 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "show")) {
-        if (active && active != v) focus(active, false);
+        let_all_go();
+        if (active && active != v) { hold_mods(active, 0); focus(active, false); }
         int other = 0, left = 0;
         sscanf(arg, "%d %d", &other, &left);
         View *had = beside;
@@ -2419,7 +2458,7 @@ static void run(char *line) {
     else if (!strcmp(c, "find-next")) webkit_find_controller_search_next(webkit_web_view_get_find_controller(v->web));
     else if (!strcmp(c, "find-prev")) webkit_find_controller_search_previous(webkit_web_view_get_find_controller(v->web));
     else if (!strcmp(c, "stop")) webkit_web_view_stop_loading(v->web);
-    else if (!strcmp(c, "focus")) focus(v, *arg == '1');
+    else if (!strcmp(c, "focus")) { if (*arg != '1') { let_all_go(); hold_mods(v, 0); } focus(v, *arg == '1'); }
     else if (!strcmp(c, "edit")) webkit_web_view_execute_editing_command(v->web, arg);
     else if (!strcmp(c, "read")) webkit_web_view_evaluate_javascript(v->web, "document.body ? document.body.innerText.slice(0, 100000) : ''", -1, WORLD, NULL, NULL, on_text, GINT_TO_POINTER(id));
     else if (!strcmp(c, "js")) webkit_web_view_evaluate_javascript(v->web, arg, -1, NULL, NULL, NULL, on_js, GINT_TO_POINTER(id));
@@ -2442,7 +2481,7 @@ static void run(char *line) {
             if (v->menu) webkit_option_menu_close(v->menu);
         }
     }
-    else if (vim && !passing && !v->own && v != aside && (!strcmp(c, "key") || !strcmp(c, "text"))) {
+    else if (vim && !passing && !v->own && v != aside && (!strcmp(c, "key") || !strcmp(c, "text") || (!g_queue_is_empty(&held) && (!strcmp(c, "key-up") || !strcmp(c, "mods"))))) {
         g_queue_push_tail(&held, g_strdup_printf("%s %d %s", c, id, arg));
         next_key();
     }
@@ -2471,8 +2510,11 @@ static void run(char *line) {
     else if (!strcmp(c, "key")) {
         v->typed = true;
         unsigned k; int mods;
-        if (sscanf(arg, "%u %d", &k, &mods) == 2) { key(v, k, mods, true); key(v, k, mods, false); }
+        if (sscanf(arg, "%u %d", &k, &mods) == 2) press(v, k, mods);
     }
+    else if (!strcmp(c, "key-up")) { unsigned k; int mods; if (sscanf(arg, "%u %d", &k, &mods) == 2) let_go(v, k, mods); }
+    else if (!strcmp(c, "mods")) hold_mods(v, atoi(arg));
+    else if (!strcmp(c, "tap")) { guint k = (guint)atoi(arg); key(v, k, 0, true); key(v, k, 0, false); }
     else if (!strcmp(c, "preedit")) {
         char *text = NULL;
         int caret = (int)strtol(arg, &text, 10);
@@ -2483,6 +2525,8 @@ static void run(char *line) {
         if (!g_utf8_validate(arg, -1, NULL)) return;
         v->typed = true;
         if (*c == 't' && ime_commit(v->web, arg)) return;
+        // One letter is a key that was pressed and will be let go.
+        if (*c == 't' && *arg && !*g_utf8_next_char(arg)) { press(v, gdk_unicode_to_keyval(g_utf8_get_char(arg)), held_mods & GDK_SHIFT_MASK); return; }
         for (const char *p = arg; *p; p = g_utf8_next_char(p)) {
             guint k = gdk_unicode_to_keyval(g_utf8_get_char(p));
             key(v, k, 0, true);

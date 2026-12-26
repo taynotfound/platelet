@@ -19,3 +19,16 @@ test "an input method learns where a page is typed in" {
     a.accept_event(.Caret { id, on: false, x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
     assert a.typing_spot() is .None
 }
+
+test "keys go down and up apart, and letting go closes nothing" {
+    let a = App { helper: .On }
+    a.visit("https://a.org/x")
+    a.status = .Web
+    let id = a.tabs[a.active].id
+    let cmds = ui.Cmds.new<Msg>()
+    a.update(.Web { verb: "key", rest: "65361 0" }, mut cmds)
+    a.editing = true
+    a.update(.Web { verb: "key-up", rest: "65361 0" }, mut cmds)
+    assert a.editing && a.out[a.out.len() - 1] == "key-up $id 65361 0"
+    assert !platelet.web.in_passing("key") && platelet.web.in_passing("mods")
+}

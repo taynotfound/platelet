@@ -273,6 +273,9 @@ pub fn mods(m: ui.Mods) -> u32 {
     bits
 }
 
+/// What tells the page where the mouse is or that a key was let go, which closes nothing of the browser's.
+pub fn in_passing(verb: str) -> bool { verb == "move" || verb == "key-up" || verb == "mods" }
+
 /// The X keysym of a key, or 0 for one pages never see.
 pub fn keysym(k: ui.KeyIn) -> u32 {
     match k {

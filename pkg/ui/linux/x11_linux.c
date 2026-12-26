@@ -1286,8 +1286,33 @@ UI_LINUX_INTERNAL void x11_key_plain(LinuxShell *s, uint8_t detail, uint16_t sta
     if (!s->xkb_st) return;
     bool core = false;
     xkb_keysym_t sym = x11_key_sym(s, detail, state, &core);
+    s->key_now = detail;
     if (!core) key_down_repeat(s, detail, is_rep);
     else if (sym != XKB_KEY_NoSymbol) key_down_sym_repeat(s, sym, xkb_keysym_to_utf32(sym), is_rep);
+}
+
+// The server tells the modifiers from before a key, so what a modifier key itself changes is added here.
+static void x11_tell_mods(LinuxShell *s, xkb_keysym_t sym, bool down) {
+    uint32_t bit = sym == XKB_KEY_Shift_L || sym == XKB_KEY_Shift_R ? MOD_SHIFT
+        : sym == XKB_KEY_Control_L || sym == XKB_KEY_Control_R ? MOD_PRIMARY
+        : sym == XKB_KEY_Alt_L || sym == XKB_KEY_Alt_R || sym == XKB_KEY_Meta_L ? MOD_ALT
+        : sym == XKB_KEY_Super_L || sym == XKB_KEY_Super_R ? MOD_SUPER : 0u;
+    if (bit == 0u) return;
+    uint32_t mods = down ? xkb_mods(s->xkb_st) | bit : xkb_mods(s->xkb_st) & ~bit;
+    if (mods == s->x11_mods_told) return;
+    s->x11_mods_told = mods;
+    ui_linux_push(s, (HostEvent){ .kind = EV_MODS, .mods = mods, .t_ns = mono_ns() });
+}
+
+// A key that was let go for good.
+static void x11_key_up(LinuxShell *s) {
+    if (!s->x11_up_due) return;
+    s->x11_up_due = false;
+    bool core = false;
+    xkb_keysym_t sym = x11_key_sym(s, s->x11_up_detail, s->x11_up_state, &core);
+    (void)ui_linux_ibus_key(s, s->x11_up_detail, s->x11_up_state, sym, false, false);
+    key_up(s, s->x11_up_detail);
+    x11_tell_mods(s, sym, false);
 }
 
 UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
@@ -1297,6 +1322,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
     while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
         uint8_t type = ev->response_type & 0x7Fu;
         bool synthetic = (ev->response_type & 0x80u) != 0u;
+        if (type != XCB_KEY_PRESS && type != XCB_KEY_RELEASE) x11_key_up(s);
         if (type == XCB_CLIENT_MESSAGE) {
             const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
             if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
@@ -1316,9 +1342,12 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             bool is_rep = x11_repeat_consume_press(
                 &s->x11_has_rel, s->x11_last_rel_detail, s->x11_last_rel_time,
                 synthetic, (uint8_t)kp->detail, (uint32_t)kp->time, (uint32_t)XCB_CURRENT_TIME);
+            if (is_rep) s->x11_up_due = false;
+            x11_key_up(s);
             if (!s->no_key && s->xkb_st) {
                 bool core = false;
                 xkb_keysym_t sym = x11_key_sym(s, (uint8_t)kp->detail, kp->state, &core);
+                if (!is_rep) x11_tell_mods(s, sym, true);
                 if (!ui_linux_ibus_key(s, (uint8_t)kp->detail, kp->state, sym, is_rep, true)) x11_key_plain(s, (uint8_t)kp->detail, kp->state, is_rep);
             }
         } else if (type == XCB_KEY_RELEASE) {
@@ -1327,9 +1356,10 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);
             if (!s->no_key && s->xkb_st) {
-                bool core = false;
-                xkb_keysym_t sym = x11_key_sym(s, (uint8_t)kr->detail, kr->state, &core);
-                (void)ui_linux_ibus_key(s, (uint8_t)kr->detail, kr->state, sym, false, false);
+                x11_key_up(s);
+                s->x11_up_due = true;
+                s->x11_up_detail = (uint8_t)kr->detail;
+                s->x11_up_state = kr->state;
             }
         } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
             s->x11_has_rel = false;
@@ -1471,6 +1501,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
         }
         free(ev);
     }
+    // Both halves of a repeat come in one piece, so this release is a real one.
+    x11_key_up(s);
     ui_linux_ibus_pump(s);
     if (exposed) ui_linux_request_repaint(s);
 }
