@@ -271,6 +271,11 @@ typedef struct LinuxShell {
     char         ime_preedit[UI_IME_BUF_CAP];
     uint32_t     ime_preedit_len;
     UiImeCommitQueue ime_commits;
+    // Dropped files the host has not taken yet: paths with a NUL after each, and one more at the end.
+    char  *drop;
+    size_t drop_at;
+    double drop_x, drop_y;
+    struct X11Drop *x11_drop;
     struct UiLinuxIbus *ibus; // the X11 input method, once a text field had the caret
 #endif
 
@@ -323,6 +328,20 @@ UI_LINUX_INTERNAL void     key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, 
 UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat);
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL void     ui_linux_ime_queue_commit_locked(LinuxShell *s, const uint8_t *bytes, uint32_t len, bool composed, uint64_t ts);
+#endif
+
+// Files dropped onto the window (drop_linux.c).
+#if defined(UI_LINUX_SHELL_UNITY) && UI_LINUX_HAS_SHELL && UI_LINUX_HAS_TEXT_INPUT
+UI_LINUX_INTERNAL void     ui_linux_drop_next_locked(LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_drop(LinuxShell *s, const char *list, size_t len, double x, double y);
+UI_LINUX_INTERNAL void     ui_linux_x11_drop_open(LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_x11_drop_message(LinuxShell *s, const xcb_client_message_event_t *m);
+UI_LINUX_INTERNAL bool     ui_linux_x11_drop_data(LinuxShell *s, const xcb_selection_notify_event_t *sn);
+#else
+static inline void ui_linux_drop(LinuxShell *s, const char *list, size_t len, double x, double y) { (void)s; (void)list; (void)len; (void)x; (void)y; }
+static inline void ui_linux_x11_drop_open(LinuxShell *s) { (void)s; }
+static inline void ui_linux_x11_drop_message(LinuxShell *s, const xcb_client_message_event_t *m) { (void)s; (void)m; }
+static inline bool ui_linux_x11_drop_data(LinuxShell *s, const xcb_selection_notify_event_t *sn) { (void)s; (void)sn; return false; }
 #endif
 
 // Input methods on X11 (ibus_linux.c).

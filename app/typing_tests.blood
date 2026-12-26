@@ -32,3 +32,8 @@ test "keys go down and up apart, and letting go closes nothing" {
     assert a.editing && a.out[a.out.len() - 1] == "key-up $id 65361 0"
     assert !platelet.web.in_passing("key") && platelet.web.in_passing("mods")
 }
+
+test "a dropped file arrives as its path and its place" {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: ui.engine.COMMIT_DROPPED, a: 160, b: 40, t_ns: 1u64 }
+    assert ev.ime_input("/home/a/b c.txt") is .Some(ui.Input.Drop { x, y, text }) && x == 10.0 && y == 2.5 && text == "/home/a/b c.txt"
+}

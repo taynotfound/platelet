@@ -751,8 +751,23 @@ static void on_files(GtkNativeDialog *d, int response, gpointer u) {
 }
 
 // The page's view is in a window nobody sees, so the desktop's dialog opens by itself.
+// Files dropped onto a page. WebKitGTK takes them from a real drag of GTK's only, which a window in memory
+// cannot have (https://bugs.webkit.org/show_bug.cgi?id=320301). So the page's process asks for files the way
+// an upload field does, is given these without a dialog, and tools.js drops them. Their names go no other way,
+// and like any upload they are read by WebKit's network process, never by the page's.
+static GPtrArray *dropped;
+static int dropped_on;
+
 static gboolean on_choose(WebKitWebView *web, WebKitFileChooserRequest *r, gpointer u) {
-    (void)web; (void)u;
+    (void)u;
+    View *v = view_of(web);
+    if (v && dropped_on == v->id && dropped) {
+        g_ptr_array_add(dropped, NULL);
+        webkit_file_chooser_request_select_files(r, (const char *const *)dropped->pdata);
+        g_clear_pointer(&dropped, g_ptr_array_unref);
+        dropped_on = 0;
+        return TRUE;
+    }
     GtkFileChooserNative *d = gtk_file_chooser_native_new("Choose a file", NULL, GTK_FILE_CHOOSER_ACTION_OPEN, "Open", "Cancel");
     gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), webkit_file_chooser_request_get_select_multiple(r));
     GtkFileFilter *f = webkit_file_chooser_request_get_mime_types_filter(r);
@@ -2492,6 +2507,20 @@ static void run(char *line) {
             if (*c == 'd') { held_by = to; step_forward(to); }
             mouse(to, c, x - left_of(to), y, button, clicks, mods);
             if (*c == 'u') held_by = NULL;
+        }
+    }
+    else if (!strcmp(c, "drop-file")) {
+        if (!dropped || dropped_on) { if (dropped) g_ptr_array_unref(dropped); dropped = g_ptr_array_new_with_free_func(g_free); dropped_on = 0; }
+        g_ptr_array_add(dropped, g_strdup(arg));
+    }
+    else if (!strcmp(c, "drop")) {
+        int x, y;
+        if (dropped && !dropped_on && sscanf(arg, "%d %d", &x, &y) == 2) {
+            View *to = under(v, x);
+            char at[32];
+            g_snprintf(at, sizeof at, "%d %d", (int)((x - left_of(to)) / zoom), (int)(y / zoom));
+            dropped_on = to->id;
+            use_tools(to, "drop", "", at, NULL, NULL);
         }
     }
     else if (!strcmp(c, "wheel")) {

@@ -717,6 +717,7 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
 #include "wayland_linux.c"
 #include "x11_linux.c"
 #include "ibus_linux.c"
+#include "drop_linux.c"
 #endif
 
 // --- Shared dispatch -------------------------------------------------------------------------
@@ -2426,6 +2427,7 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     uint64_t n = 0u;
     pthread_mutex_lock(&s->mu);
     n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
+    ui_linux_drop_next_locked(s);
     pthread_mutex_unlock(&s->mu);
     return n;
 #endif

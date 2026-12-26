@@ -1212,6 +1212,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
     s->net_full = intern(s->xcb, "_NET_WM_STATE_FULLSCREEN");
     s->net_above = intern(s->xcb, "_NET_WM_STATE_ABOVE");
     s->net_workarea = intern(s->xcb, "_NET_WORKAREA");
+    ui_linux_x11_drop_open(s);
     X11ClipState *cs = x11_clip_acquire(s);
     if (cs) {
         cs->atom_clipboard = intern(s->xcb, "CLIPBOARD");
@@ -1329,6 +1330,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 && cm->type == s->wm_protocols && cm->data.data32[0] == s->wm_delete) {
                 ui_linux_push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
             }
+            ui_linux_x11_drop_message(s, cm);
         } else if (type == XCB_CONFIGURE_NOTIFY) {
             const xcb_configure_notify_event_t *cn = (const xcb_configure_notify_event_t *)ev;
             uint32_t nw = 0u, nh = 0u;
@@ -1429,7 +1431,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             x11_clip_handle_request(s, cs, (const xcb_selection_request_event_t *)ev);
         } else if (type == XCB_SELECTION_NOTIFY) {
             const xcb_selection_notify_event_t *sn = (const xcb_selection_notify_event_t *)ev;
-            if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
+            if (ui_linux_x11_drop_data(s, sn)) {
+                // It was no news of the clipboard.
+            } else if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
                 if (sn->property == XCB_ATOM_NONE) {
                     cs->read_done = true;
                     cs->read_ok = false;
@@ -1655,6 +1659,12 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint6
 UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
     x11_clip_release(s);
     ui_linux_ibus_free(s);
+#if UI_LINUX_HAS_TEXT_INPUT
+    free(s->x11_drop);
+    s->x11_drop = NULL;
+    free(s->drop);
+    s->drop = NULL;
+#endif
     free(s->x11_syms);
     s->x11_syms = NULL;
     s->x11_has_xkb = false;

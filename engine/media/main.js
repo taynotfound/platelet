@@ -433,7 +433,7 @@ async function under(v, x, y, holder = null) {
 }
 
 function feed(v, e) {
-    if (!v.kids.size && !v.feeding) { if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else if (e.type === 'compose') tell(v, null, 'Input.imeSetComposition', e.more).catch(() => { }); else v.wc.sendInputEvent(e); return; }
+    if (!v.kids.size && !v.feeding && e.type !== 'drop') { if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else if (e.type === 'compose') tell(v, null, 'Input.imeSetComposition', e.more).catch(() => { }); else v.wc.sendInputEvent(e); return; }
     // One after the other, but a frame that hangs does not hold up the rest for long. Of moves that have to wait, only the last one counts.
     if (e.type === 'mouseMove' && v.moving) { Object.assign(v.moving, e); return; }
     if (e.type === 'mouseMove') v.moving = e; else v.moving = null;
@@ -462,6 +462,11 @@ async function deliver(v, e) {
         // Waiting for a wheel to be done would hold up what comes after it.
         const done = tell(v, kid, 'Input.dispatchMouseEvent', { type, x: x - kid.x, y: y - kid.y, modifiers, buttons, button: e.button || 'none', clickCount: e.clickCount || 0, ...(e.type === 'mouseWheel' ? { deltaX: -e.deltaX, deltaY: -e.deltaY } : {}) });
         if (e.type === 'mouseWheel') done.catch(() => { }); else await done;
+        return;
+    }
+    if (e.type === 'drop') {
+        const x = e.x / zoom, y = e.y / zoom, kid = await under(v, x, y);
+        for (const type of ['dragEnter', 'dragOver', 'dragOver', 'drop']) await tell(v, kid, 'Input.dispatchDragEvent', { type, x: x - (kid?.x || 0), y: y - (kid?.y || 0), data: { items: [], files: e.files, dragOperationsMask: 1 } });
         return;
     }
     const kid = v.typing, k = e.keyCode;
@@ -682,6 +687,8 @@ function run(line) {
         case 'move': { const [x, y, m] = n; feed(v, { type: 'mouseMove', x, y, modifiers: [...held(m), ...v.held] }); return; }
         case 'wheel': { const [x, y, dx, dy, m] = n; feed(v, { type: 'mouseWheel', x, y, deltaX: -dx / 10, deltaY: -dy / 10, canScroll: true, modifiers: held(m) }); return; }
         case 'key': key(v, n[0], n[1]); return;
+        case 'drop-file': (v.files ??= []).push(arg); return;
+        case 'drop': if (v.files) feed(v, { type: 'drop', x: n[0], y: n[1], files: v.files }); v.files = null; return;
         case 'key-up': let_go(v, named(n[0]), held(n[1])); return;
         case 'mods': hold_mods(v, n[0]); return;
         case 'tap': key(v, n[0], 0); let_go(v, named(n[0]), []); return;

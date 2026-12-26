@@ -28,6 +28,8 @@ pub const EV_A11Y_ACTION: u32 = 17u32
 pub const EV_KEY_UP: u32 = 18u32
 /// `EV_COMMIT` `mods` bit set when active marked/preedit text preceded the commit.
 pub const COMMIT_COMPOSED: u32 = 1u32
+/// `EV_COMMIT` `mods` bit set when the text is the path of a file dropped at `a`, `b`, or a line break after the last.
+pub const COMMIT_DROPPED: u32 = 32u32
 /// Auto-repeat flag on `EV_KEY`, `EV_TEXT`, and uncomposed `EV_COMMIT` (`UI_MOD_REPEAT` in `ui_host_abi.h`).
 pub const MOD_REPEAT: u32 = 16u32
 /// Non-zero rejection code returned by `WindowHost.close` when a windowed surface is closed
@@ -533,6 +535,8 @@ pub fn HostEvent.ime_input(ev: ui.engine.HostEvent, move text: str) -> Option<ui
             let b = if ev.b < 0 { 0u32 } else { ev.b.to_u32() }
             Option<ui.Input>.Some { value: ui.Input.Preedit { text: move text, cursor_start: a, cursor_end: b } }
         }
+    } else if ev.kind == ui.engine.EV_COMMIT && (ev.mods & ui.engine.COMMIT_DROPPED) != 0u32 {
+        Option<ui.Input>.Some { value: ui.Input.Drop { x: ev.a.to_f32() / 16.0, y: ev.b.to_f32() / 16.0, text: move text } }
     } else if ev.kind == ui.engine.EV_COMMIT {
         Option<ui.Input>.Some {
             value: ui.Input.Commit { text: move text, composed: (ev.mods & ui.engine.COMMIT_COMPOSED) != 0u32 }
