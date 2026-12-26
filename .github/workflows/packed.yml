@@ -7,6 +7,8 @@ on:
       run:
         description: Number of the run that packed it
         required: true
+  # Without a number it is the run that calls this.
+  workflow_call:
 
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
         with:
           name: appimage
           path: packed
-          run-id: ${{ inputs.run }}
+          run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
 
       # A screen without a graphics card. What a desktop has anyway comes along with GTK.

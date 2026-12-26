@@ -1,0 +1,80 @@
+# A tag such as v0.1.0-alpha.1 packs an AppImage, opens pages with it on a clean Ubuntu, and only then publishes it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  open:
+    needs: build
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/packed.yml
+
+  # The licences of the packed libraries ask that their sources go along.
+  sources:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: appimage
+          path: packed
+      - name: Fetch them
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q --no-install-recommends dpkg-dev > /dev/null
+          chmod +x packed/*.AppImage
+          (cd packed && ./Platelet-x86_64.AppImage --appimage-extract 'licences/*' > /dev/null)
+          pack/sources.sh packed/squashfs-root/licences/SOURCES.txt sources
+          tar -cf library-sources.tar sources
+          ls -lh library-sources.tar
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sources
+          path: library-sources.tar
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    needs: [open, sources]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: appimage
+          path: out
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sources
+          path: out
+      - name: Publish as a testing alpha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd out
+          sha256sum Platelet-x86_64.AppImage library-sources.tar > SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Platelet ${TAG#v}" --notes-file ../.github/release-notes.md \
+            Platelet-x86_64.AppImage library-sources.tar SHA256SUMS

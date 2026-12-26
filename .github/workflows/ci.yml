@@ -1,16 +1,17 @@
 # Written from pack/, engine/build.sh and the development setup.
 #
 # Checks and tests every push; packs the AppImage on a version tag and on demand.
-# It publishes nothing: the AppImage is only kept as an artifact of the run. Before attaching it to a
-# release, read THIRD_PARTY_NOTICES: a public AppImage brings duties of its own.
+# It publishes nothing: the AppImage is only kept as an artifact of the run. release.yml publishes it, with the
+# sources that THIRD_PARTY_NOTICES asks for.
 name: ci
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # By `release`, for a version tag.
+  workflow_call:
 
 permissions:
   contents: read
