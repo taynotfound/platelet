@@ -12,6 +12,7 @@ typedef struct {
     char *id, *world, *handler, *shim, *shim_page;
     GBytes *zip;
     GHashTable *files;
+    GHashTable *joined;  // page scripts that load modules, by path, with those put in
     JSCValue *manifest;
     GPtrArray *scripts, *hosts, *open;  // Script*, char*, char* patterns pages may load
     WebKitWebView *background;
@@ -110,6 +111,50 @@ static char *read_text(Ext *x, const char *path) {
     char *t = g_utf8_make_valid(s ? s : "", (gssize)n);
     g_bytes_unref(b);
     return t;
+}
+
+// ---- Modules
+
+static char *joiner; // modules-all.js
+void ext_modules(const char *path) { g_free(joiner); joiner = g_strdup(path); }
+
+static JSCValue *give_text(const char *path, gpointer x) {
+    char *t = read_text(x, path);
+    JSCValue *v = t ? jsc_value_new_string(jsc_context_get_current(), t) : jsc_value_new_null(jsc_context_get_current());
+    g_free(t);
+    return v;
+}
+
+static char *give_names(gpointer x) {
+    GString *s = g_string_new(NULL);
+    GHashTableIter i; gpointer name;
+    for (g_hash_table_iter_init(&i, ((Ext *)x)->files); g_hash_table_iter_next(&i, &name, NULL);) if (!strpbrk(name, "\r\n")) g_string_append_printf(s, "%s\n", (char *)name);
+    return g_string_free(s, FALSE);
+}
+
+// The text of a script that runs in a page. One that loads modules gets them put in front, see modules.js.
+static char *read_script_text(Ext *x, const char *path) {
+    if (!x->joined) x->joined = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    const char *known = g_hash_table_lookup(x->joined, path);
+    if (known) return g_strdup(known);
+    char *text = read_text(x, path), *program = NULL;
+    static GRegex *call;
+    if (!call) call = g_regex_new("\\bimport\\s*(/\\*.*?\\*/\\s*)?\\(", G_REGEX_OPTIMIZE, 0, NULL);
+    if (!text || !joiner || !g_regex_match(call, text, 0, NULL) || !g_file_get_contents(joiner, &program, NULL, NULL)) return text;
+    // In a context of its own, as the code of a big extension takes memory that is only needed now.
+    JSCContext *js = jsc_context_new();
+    JSCValue *make = jsc_context_evaluate(js, program, -1);
+    JSCValue *read = jsc_value_new_function(js, "read", G_CALLBACK(give_text), x, NULL, JSC_TYPE_VALUE, 1, G_TYPE_STRING);
+    JSCValue *list = jsc_value_new_function(js, "list", G_CALLBACK(give_names), x, NULL, G_TYPE_STRING, 0);
+    JSCValue *join = jsc_value_is_function(make) ? jsc_value_function_call(make, JSC_TYPE_VALUE, read, JSC_TYPE_VALUE, list, G_TYPE_NONE) : NULL;
+    JSCValue *out = join && jsc_value_is_function(join) ? jsc_value_function_call(join, G_TYPE_STRING, path, G_TYPE_STRING, text, G_TYPE_NONE) : NULL;
+    JSCException *wrong = jsc_context_get_exception(js);
+    if (wrong) g_printerr("modules of %s: %s\n", x->id, jsc_exception_get_message(wrong));
+    if (out && jsc_value_is_string(out)) { g_free(text); text = jsc_value_to_string(out); }
+    g_hash_table_insert(x->joined, g_strdup(path), g_strdup(text));
+    g_clear_object(&out); g_clear_object(&join); g_object_unref(read); g_object_unref(list); g_object_unref(make); g_object_unref(js);
+    g_free(program);
+    return text;
 }
 
 // ---- JSON
@@ -251,7 +296,7 @@ void ext_dress(WebKitUserContentManager *m) {
             if (!s->allow[0]) continue;
             if (!s->main) add_js(m, x->shim, s->all_frames, true, x->world, s->allow, s->block);
             for (char **f = s->js; *f; f++) {
-                char *source = read_text(x, *f);
+                char *source = s->main ? read_text(x, *f) : read_script_text(x, *f);
                 if (source) add_js(m, source, s->all_frames, s->start, s->main ? NULL : x->world, s->allow, s->block);
                 g_free(source);
             }
@@ -804,7 +849,7 @@ static char *gather(Ext *x, JSCValue *q) {
     GString *s = g_string_new(NULL);
     GPtrArray *files = get_list(q, "files");
     for (guint i = 0; i < files->len; i++) {
-        char *t = read_text(x, files->pdata[i]);
+        char *t = read_script_text(x, files->pdata[i]);
         if (t) g_string_append_printf(s, "%s\n", t);
         g_free(t);
     }
@@ -1661,6 +1706,7 @@ void ext_tab_changed(WebKitWebView *web, const char *status) {
 
 static void free_ext(gpointer p) {
     Ext *x = p;
+    if (x->joined) g_hash_table_unref(x->joined);
     if (x->question) {
         webkit_script_message_reply_return_error_message(x->question->reply, "Extension context invalidated.");
         webkit_script_message_reply_unref(x->question->reply);
@@ -1704,27 +1750,6 @@ static char *read_words(Ext *x) {
     g_object_unref(words); g_object_unref(merge);
     g_free(fallback);
     return s;
-}
-
-/// Whether a content script loads itself as modules, which WebKit only runs among the page's own scripts.
-static bool needs_modules(Ext *x) {
-    JSCValue *list = get(x->manifest, "content_scripts");
-    int n = list ? get_int(list, "length") : 0;
-    bool found = false;
-    for (int i = 0; i < n && !found; i++) {
-        JSCValue *o = jsc_value_object_get_property_at_index(list, (guint)i);
-        GPtrArray *files = get_list(o, "js");
-        for (guint j = 0; j < files->len && !found; j++) {
-            const char *path = files->pdata[j];
-            char *text = read_text(x, path + (*path == '/'));
-            found = text && (strstr(text, "import(chrome.runtime") || strstr(text, "import(browser.runtime"));
-            g_free(text);
-        }
-        g_ptr_array_unref(files);
-        g_object_unref(o);
-    }
-    g_clear_object(&list);
-    return found;
 }
 
 // The whole manifest and its words travel as JSON, which is also JavaScript.
@@ -1862,8 +1887,6 @@ void ext_add(const char *id, const char *path) {
     // Firefox wants the same right for handing logins to a proxy, and that works here.
     if (has_permission(x, "webRequestBlocking") && !x->steers && !from_chrome(x) && !g_strv_contains(MOSTLY_FINE, id)) { refuse(id, "It has to stop requests as they happen, which this engine cannot do."); g_free(clean); free_ext(x); return; }
     if (has_permission(x, "nativeMessaging")) { refuse(id, "It needs a program outside the browser."); g_free(clean); free_ext(x); return; }
-
-    if (needs_modules(x)) { refuse(id, "It loads its code as modules, which this engine cannot do for extensions."); g_free(clean); free_ext(x); return; }
 
     static const char *HOSTS[] = { "permissions", "host_permissions" };
     for (int i = 0; i < 2; i++) {

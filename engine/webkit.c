@@ -2850,7 +2850,9 @@ static void run(char *line) {
     if (!strcmp(c, "passkey-way")) { keys_way(rest); return; }
     if (!strcmp(c, "passkey-key")) { keys_say(rest); return; }
     if (!strcmp(c, "ext-shim")) {
-        char *shim = NULL;
+        char *shim = NULL, *folder = g_path_get_dirname(rest), *modules = g_build_filename(folder, "modules-all.js", NULL);
+        ext_modules(modules);
+        g_free(folder); g_free(modules);
         if (g_file_get_contents(rest, &shim, NULL, NULL)) ext_start(context, shim, &(ExtHost){ list_tabs, dress_all, open_own, say_line, place_for, set_ways, apart_context });
         if (shim && !ext_ready) { ext_ready = true; for (int i = 0; i < MAX_JARS; i++) if (jars[i].c) ext_prepare(jars[i].c); }
         g_free(shim);

@@ -1,0 +1,1 @@
+const e=5,t=()=>"min";export{e as x,t as default};

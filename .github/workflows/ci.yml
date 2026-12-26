@@ -129,13 +129,15 @@ jobs:
           python3 engine/tests/passkey_test.py out/platelet-vault
           python3 engine/tests/carry_test.py out/platelet-vault
 
-      - name: Sync between two pretend computers, and moving in from pretend browsers
+      - name: Sync between two pretend computers, moving in from pretend browsers, and extensions with modules
         env:
           LD_LIBRARY_PATH: ${{ runner.temp }}/webkit/lib/x86_64-linux-gnu
         run: |
           python3 engine/tests/sync_test.py out/platelet-vault
           python3 engine/tests/move_test.py out/platelet-webkit
           xvfb-run -a python3 engine/tests/shelf_test.py out/run.sh
+          node engine/tests/modules_test.js
+          PLATELET_ENGINE=$PWD/out xvfb-run -a python3 engine/tests/modules_test.py
           python3 engine/tests/update_test.py out/platelet-webkit
           python3 engine/tests/push_note_test.py out/platelet-push
           python3 engine/tests/where_test.py out/platelet-push

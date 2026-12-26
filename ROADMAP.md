@@ -12,7 +12,6 @@ Speed and memory come first, then the gaps listed under [known problems](README.
 
 - Touch screens, tried on real ones
 - Screen readers in pages of the full engine
-- Extensions that load their code as modules
 - Extensions in the calls engine
 - Several windows, tried on several real screens
 - Dark pages without the loss of speed on pages that change all the time

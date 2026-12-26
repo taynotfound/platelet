@@ -43,5 +43,8 @@ if [ -n "${WEBKIT_ROOT:-}" ]; then
     cp --remove-destination "$out/page.so" "${page%/*}/platelet/page.so"
 fi
 
+# Modules of extensions, see modules.js.
+{ echo '((read, list) => {'; sed 's/\bexport \(const\|function\)/\1/g' "$here/third_party/module-lexer.js"; echo ';return ('; cat "$here/modules.js"; echo ')(parse, read, list) })'; } > "$out/modules-all.js"
+
 # Dark mode for pages: the library sleeps in a function until `dark.js` wants it.
 { echo 'globalThis.plateletDark = MutationObserver => {'; cat "$here/third_party/darkreader.js"; echo '};'; cat "$here/dark.js"; } > "$out/dark-all.js"

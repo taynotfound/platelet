@@ -607,7 +607,7 @@ nothing about you.
 ## Known problems
 
 - The light engine shows much less of a page's design than a normal browser.
-- Extensions do not work if they block requests, need a program outside the browser, or load their code as modules.
+- Extensions do not work if they block requests or need a program outside the browser.
 - The calls engine has no extensions.
 - With a proxy, pages that would use the light engine open in WebKit, and `blood://` sites do not load.
 - Touch screens have only been tried with simulated fingers, on Wayland and in the full engine. On X11 a touch counts as a mouse.
