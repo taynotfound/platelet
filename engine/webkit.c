@@ -2136,7 +2136,7 @@ static void deliver(View *v, GdkEvent *e) {
 
 static guint32 now(void) { return (guint32)(g_get_monotonic_time() / 1000); }
 
-static void mouse(View *v, const char *kind, double x, double y, int button, int clicks, int mods) {
+static void mouse(View *v, const char *kind, double x, double y, int button, int mods) {
     if (button == 3 && !strcmp(kind, "down")) { menu_x = (int)x; menu_y = (int)y; }
     x /= dense; y /= dense;
     if (!strcmp(kind, "move")) {
@@ -2148,14 +2148,12 @@ static void mouse(View *v, const char *kind, double x, double y, int button, int
     }
     bool down = !strcmp(kind, "down");
     if (down) { pip_touched(v->web); guard_touched(v->web); }
-    // GDK reports a double click as an extra event after the second press.
-    int presses = down && clicks >= 2 ? 2 : 1;
-    for (int i = 0; i < presses; i++) {
-        GdkEvent *e = gdk_event_new(!down ? GDK_BUTTON_RELEASE : i == 0 ? GDK_BUTTON_PRESS : clicks == 2 ? GDK_2BUTTON_PRESS : GDK_3BUTTON_PRESS);
-        e->button.time = now(); e->button.x = e->button.x_root = x; e->button.y = e->button.y_root = y;
-        e->button.button = button; e->button.state = mods | buttons;
-        deliver(v, e);
-    }
+    // GDK would report a double click with an extra event after the second press. WebKit drops the plain one then,
+    // but only if both wait in GDK's own line, and otherwise counts three. It counts plain presses well by itself.
+    GdkEvent *e = gdk_event_new(down ? GDK_BUTTON_PRESS : GDK_BUTTON_RELEASE);
+    e->button.time = now(); e->button.x = e->button.x_root = x; e->button.y = e->button.y_root = y;
+    e->button.button = button; e->button.state = mods | buttons;
+    deliver(v, e);
     guint32 mask = GDK_BUTTON1_MASK << (button - 1);
     if (down) buttons |= mask; else buttons &= ~mask;
 }
@@ -3252,7 +3250,7 @@ static void run(char *line) {
         if (sscanf(arg, "%d %d %d %d %d", &x, &y, &mods, &button, &clicks) >= 2 && button >= 1 && button <= 3) {
             View *to = under(v, x);
             if (*c == 'd') { held_by = to; step_forward(to); }
-            mouse(to, c, x - left_of(to), y, button, clicks, mods);
+            mouse(to, c, x - left_of(to), y, button, mods);
             if (*c == 'u') held_by = NULL;
         }
     }

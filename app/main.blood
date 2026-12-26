@@ -185,6 +185,14 @@ fn declare(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, plate
 fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platelet.state.Msg>) {
     declare(a, mut sh, a.win, title_of(a, a.status is .Home, a.active))
     for p in a.panes { declare(a, mut sh, p.win, title_of(a, p.status is .Home, a.tab_of(p.tab) ?? a.tabs.len())) }
+    if a.logins_open() {
+        sh.window_with(platelet.state.LOGINS_WINDOW, "Logins - Platelet", ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size { w: 460.0, h: 560.0 }, min: .Some(ui.app.Size { w: 320.0, h: 260.0 }) }
+            theme: if a.dark { .Dark } else { .Light }
+            motion: if a.lively { .Full } else { .Instant }
+        })
+        sh.on_close(.LoginsAway)
+    }
     // Replies arrive on a channel, so look for them often while any are due, and never otherwise.
     if a.waits_for_pages() || a.chores_due > a.chores.len() { sh.every("net", std.time.millis(30), .Tick) }
     if a.todo.len() > 0 { sh.every("todo", std.time.millis(1), .Tick) }
@@ -200,6 +208,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platele
     if a.wake_fd >= 0 { sh.fd(a.wake_fd, .Wire) }
     if a.media_wake >= 0 { sh.fd(a.media_wake, .MediaWire) }
     if a.push.wake >= 0 { sh.fd(a.push.wake, .PushWire) }
+    if a.find.seeks > 0 { sh.every("seek", std.time.millis(50), .FindSeek) }
     if a.glide != 0.0 { sh.every("glide", std.time.millis(8), .GlideTick) }
     if a.auto.on && !a.auto.ending { sh.every("auto", std.time.millis(16), .AutoTick) }
     if a.wants_full() != a.window_is { sh.every("full", std.time.millis(10), .FullTick) }
@@ -728,6 +737,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
         a.aside.path = ""
         a.config = ""
         a.visit(a.search.lead(start))
+        a.to_page = true
     } else {
         a.door = open_door("$folder/door")
         let before = come_back(mut a)
@@ -749,7 +759,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     // that, and an engine it needs is started.
     turn(mut a, mut r, mut l, mut l2, mut l3, w)
     let told = platelet.speak.Told { caret: (0, 0, 0) }
-    while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }, { mut s, id => s.attend(id) }) {
+    while r.next(mut a, shell, { id, s, mut v => if id == platelet.state.LOGINS_WINDOW { platelet.view.more_logins(s, mut v) } else { platelet.view.draw(s, mut v) } }, { mut s, move m, mut c => s.update(move m, mut c) }, { mut s, id => s.attend(id) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, w)
         let reader = ui.host_capabilities().has(ui.CAP_A11Y)
         if reader || told.reader {

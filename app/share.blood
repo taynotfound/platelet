@@ -222,6 +222,69 @@ pub fn App.fill_login(mut a: App, ix: u64) {
     } else { .None }
 }
 
+/// How many logins a short list has. The others are in a window of their own.
+pub const LOGINS_SHOWN: u64 = 10
+/// The number of the entry "Show more" in the list under the key.
+pub const MORE_LOGINS: u32 = 1000000
+pub const LOGINS_WINDOW: Win = Win { n: 200 }
+
+/// The window with more logins, for the tab and site it was opened for.
+pub struct MoreLogins { pub tab: u64, pub host: str }
+
+pub fn more_label(n: u64) -> str { "Show more (${n - LOGINS_SHOWN})" }
+
+pub fn App.open_logins(mut a: App) {
+    if a.vault.found.is_empty() || !(a.vault.state is .Open) { return }
+    a.logins_filter.set("")
+    a.logins = .Some(MoreLogins { tab: a.tabs[a.active].id, host: a.vault.host.clone() })
+}
+
+/// Whether that window is still about the page in front. It goes when the page or the vault does.
+pub fn App.logins_open(a: App) -> bool {
+    if a.logins is .Some(m) { return a.vault.state is .Open && m.host == a.vault.host && a.tabs[a.active].id == m.tab && platelet.url.host(a.tabs[a.active].url) == m.host }
+    false
+}
+
+/// The logins in that window: those the short list left out, or all that fit what is typed.
+pub fn App.more_logins(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let want = std.text.ascii_lower_str(a.logins_filter.value.trim())
+    for i in 0..a.vault.found.len() {
+        if want.is_empty() { if i >= LOGINS_SHOWN || a.vault.found.len() <= LOGINS_SHOWN { out.push(i) } }
+        else if std.text.ascii_lower_str(a.vault.found[i].user).contains(want) || std.text.ascii_lower_str(a.vault.found[i].name).contains(want) { out.push(i) }
+    }
+    out
+}
+
+pub fn App.fill_from_window(mut a: App, ix: u64) {
+    if a.logins_open() { a.fill_login(ix) }
+    a.logins = .None
+}
+
+/// What lies over a page and takes the keyboard from it.
+pub enum Over { Nothing, List, Menu, Ask }
+
+pub fn App.over(a: App) -> Over {
+    if a.question() is .Some(ix) { let k = a.questions[ix].kind.clone(); if k == "alert" || k == "confirm" { return .Ask } }
+    if a.menu is .Some(_) && !a.aside.menu { return .List }
+    if a.spot is .Some(_) || a.tab_menu is .Some(_) { return .Menu }
+    .Nothing
+}
+
+/// The next entry of an open list that can be chosen, `by` steps on.
+pub fn App.menu_step(mut a: App, by: i64) {
+    let m = std.mem.replace(mut a.menu, Option<platelet.web.Menu>.None)
+    if move m is .Some(menu) {
+        let n = menu.items.len().to_i64()
+        let at: i64 = if by > 0 { -1 } else { n }
+        for i in 0..menu.items.len() { if menu.items[i].picked { at = i.to_i64() } }
+        let to = at + by
+        while to >= 0 && to < n && !menu.items[to.to_u64()].on { to += by }
+        if to >= 0 && to < n { for i in 0..menu.items.len() { menu.items[i].picked = i.to_i64() == to } }
+        a.menu = .Some(move menu)
+    }
+}
+
 /// What the page's own script says of its login fields, in our own world: that there are some, or that the key
 /// in one was clicked, with where that field is.
 pub fn App.key_said(mut a: App, t: u64, line: str) {
@@ -231,12 +294,13 @@ pub fn App.key_said(mut a: App, t: u64, line: str) {
     if p[0] != "?key" || p.len() != 5 || t != a.active || a.vault.busy || a.vault.found.is_empty() || platelet.url.host(a.tabs[t].url) != a.vault.host { return }
     if a.vault.found.len() == 1 { a.fill_login(0); return }
     let items: Vec<platelet.web.Item> = []
-    for i in 0..a.vault.found.len() {
+    for i in 0..std.num.min<u64>(a.vault.found.len(), LOGINS_SHOWN) {
         let who = if a.vault.found[i].user.is_empty() { a.vault.found[i].name.clone() } else { a.vault.found[i].user.clone() }
         items.push(platelet.web.Item { ix: i.to_u32(), on: true, picked: false, label: who })
     }
     let at: Vec<f32> = []
     for i in 1..5u64 { at.push((std.num.parse_i64(p[i]) ?? 0).to_f32()) }
+    if a.vault.found.len() > LOGINS_SHOWN { items.push(platelet.web.Item { ix: MORE_LOGINS, on: true, picked: false, label: more_label(a.vault.found.len()) }) }
     a.menu = .Some(platelet.web.Menu { x: at[0], y: at[1] + at[3], w: at[2], items })
     a.key_menu = true
 }

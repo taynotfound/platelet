@@ -148,7 +148,7 @@ pub struct Ask { pub slug: str, pub name: str, pub wants: Vec<str> }
 
 /// The fields of the look, search and setup pages.
 @derive(Copy)
-pub enum Slot { GroupName, JarName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop }
+pub enum Slot { GroupName, JarName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop, Logins }
 
 /// Pixels on their way to the screen.
 pub struct Raster { pub w: u32, pub h: u32, pub rgba: Vec<u8> }
@@ -273,6 +273,8 @@ pub struct App {
     pub menu: Option<platelet.web.Menu> = Option.None
     /// That menu holds logins and not what a page asked for.
     pub key_menu: bool = false
+    pub logins: Option<MoreLogins> = Option.None
+    pub logins_filter: ui.TextField = ui.TextField {}
     /// The list of tabs the engine was last given.
     pub tabs_told: str = ""
     pub hover: u32 = 0
@@ -590,6 +592,7 @@ pub enum Msg {
     PickNumber { n: u64 }
     PreviousTab
     FindOpen
+    FindSeek
     FindNext
     FindPrevious
     FindClose
@@ -674,6 +677,12 @@ pub enum Msg {
     Compose { line: str, x: f32, y: f32 }
     Paste
     Choose { ix: i32 }
+    /// The arrow keys in an open list.
+    MenuStep { by: i64 }
+    /// The window with the logins the short list has no room for.
+    MoreLogins
+    LoginsAway
+    FillMore { ix: u64 }
     Zoom { by: f32 }
     SwitchEngine
     Panel
@@ -1067,11 +1076,12 @@ fn App.slot(mut a: App, slot: Slot, change: ui.FieldChange) {
         a.deck.field = move f
         return
     }
-    if slot is .Find { let _ = a.find.field.apply_change(change); a.seek(); return }
+    if slot is .Find { a.find.seeks = 0; let _ = a.find.field.apply_change(change); a.seek(); return }
     let _ = match slot {
         .GroupName => a.form.group.apply_change(change)
         .JarName => a.form.jar.apply_change(change)
         .Reply => a.reply.apply_change(change)
+        .Logins => a.logins_filter.apply_change(change)
         .Find => a.find.field.apply_change(change)
         .Deck => a.deck.field.apply_change(change)
         .Sift => a.sift.apply_change(change)
@@ -1569,14 +1579,14 @@ fn passing_by(what: AsideDo) -> bool {
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => platelet.web.in_passing(verb), .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
     // Timers and engines speak up at any moment. That closes no menu and ends no typing.
-    let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .GlideTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
+    let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .GlideTick || msg is .FindSeek || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
     // Clocks belong to no window, and the one used last hears them.
     if clockwork { a.attend(a.key) } else if !passing { a.key = a.win }
     if !passing && !clockwork { a.editing = false; a.tabs_moved = true }
     if !clockwork { a.tab_menu = .None }
     // Whoever goes somewhere wants to type there next. The bar lets go at once, or a password meant for
     // the page would end up in it; the page takes over as soon as it is drawn.
-    let leaves = msg is .Go || msg is .Open { .. } || msg is .PickNumber { .. } || msg is .PickId { .. } || msg is .Pick { .. } || msg is .NextTab || msg is .PreviousTab
+    let leaves = msg is .Go || msg is .Open { .. } || msg is .PickNumber { .. } || msg is .PickId { .. } || msg is .Pick { .. } || msg is .NextTab || msg is .PreviousTab || msg is .CloseTab { .. } || msg is .CloseActive
     if leaves { a.to_page = true; cmds.focus(ui.Id.none()) }
     else if msg is .FocusBar || msg is .NewTab || msg is .Edit { .. } || msg is .FindOpen || msg is .Type { .. } { a.to_page = false }
     else if a.to_page && a.status is .Web && a.framed && !a.editing && !a.deck.open { a.to_page = false; cmds.focus(page_id()) }
@@ -1740,14 +1750,18 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .AutoStop => a.auto.ending = true
         .AutoTick => a.auto_tick()
         .GlideTick => a.glide_tick()
-        .Web { verb, rest } => { if a.status is .Web && !a.catches(verb, rest) { a.tell("$verb ${a.tabs[a.active].id} $rest") } }
+        .Web { verb, rest } => {
+            // Typed right after Ctrl+F, while the page still had the keyboard.
+            if a.find.seeks > 0 && verb == "text" { a.find.field.set("${a.find.field.value}$rest"); a.seek(); cmds.focus(find_id()); return }
+            if verb == "down" { a.find.seeks = 0 }
+            if a.status is .Web && !a.catches(verb, rest) { a.tell("$verb ${a.tabs[a.active].id} $rest") } }
         .Aside { what } => a.aside_do(move what)
         .PageFocus { on, x, y } => { a.page_keys = on; if on { a.aside.keys = false; a.page_x = x; a.page_y = y }; if a.status is .Web { a.tell("focus ${a.tabs[a.active].id} ${bit(on)}") } }
         .Compose { line, x, y } => { a.page_x = x; a.page_y = y; if a.status is .Web { a.tell("preedit ${a.tabs[a.active].id} $line") } }
         .Paste => a.paste = true
         .Choose { ix } => {
             a.menu = .None
-            if std.mem.replace(mut a.key_menu, false) { if ix >= 0 { a.fill_login(ix.to_u64()) }; return }
+            if std.mem.replace(mut a.key_menu, false) { if ix == MORE_LOGINS.to_i32() { a.open_logins() } else if ix >= 0 { a.fill_login(ix.to_u64()) }; return }
             if a.status is .Web { a.tell("option ${a.tabs[a.active].id} $ix") }
         }
         .Zoom { by } => {
@@ -1840,6 +1854,10 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .VaultLock => { a.lock_vault(); a.vault.busy = true; a.ask(.Lock) }
         .Fill { ix } => a.fill_login(ix)
+        .FillMore { ix } => a.fill_from_window(ix)
+        .MoreLogins => a.open_logins()
+        .LoginsAway => a.logins = .None
+        .MenuStep { by } => a.menu_step(by)
         .OneTime { ix } => {
             if ix >= a.vault.found.len() || !a.vault.found[ix].code { return }
             a.ask(.OneTime { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone() })

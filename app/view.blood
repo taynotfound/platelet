@@ -1051,7 +1051,7 @@ fn motion_input(e: ui.InputEvent, h: Hands, web: str, device: str, empty: bool) 
     .Pass
 }
 
-fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> ui.Reply<platelet.state.Msg> {
+fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32, over: platelet.state.Over, picked: i32) -> ui.Reply<platelet.state.Msg> {
     let x = (std.num.max<f32>(e.x, 0.0) * k).to_u32()
     let y = (std.num.max<f32>(e.y, 0.0) * k).to_u32()
     let m = platelet.web.mods(e.mods)
@@ -1078,6 +1078,19 @@ fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> u
             .Send(.Web { verb: "wheel", rest: "$x $y ${(dx * far).to_i32()} ${(dy * far).to_i32()} $m ${if precise { "0" } else { "1" }}" })
         }
         .Key { key, .. } => {
+            // Something open over the page has the keyboard first.
+            match over {
+                .List => return match key {
+                    .Down => .Send(.MenuStep { by: 1 })
+                    .Up => .Send(.MenuStep { by: -1 })
+                    .Enter | .Space => .Send(.Choose { ix: picked })
+                    .Escape | .Tab => .Send(.Choose { ix: -1 })
+                    _ => .Take
+                }
+                .Ask => return match key { .Enter => .Send(.Answer { yes: true }), .Escape => .Send(.Answer { yes: false }), _ => .Take }
+                .Menu => { if key is .Escape { return .Send(.MenusAway) } }
+                .Nothing => {}
+            }
             if platelet.web.ours(key, e.mods) { return .Pass }
             for x in own { if platelet.state.same_chord(x, key, e.mods) { return .Pass } }
             if e.mods.cmd && key is .Char { ch } && (ch == 'v' || ch == 'V') { return .Send(.Paste) }
@@ -1085,7 +1098,7 @@ fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> u
             if sym == 0 { return .Pass }
             .Send(.Web { verb: "key", rest: "$sym $m" })
         }
-        .Text { text } => .Send(.Web { verb: "text", rest: text.clone() })
+        .Text { text } => if over is .List | .Ask { .Take } else { .Send(.Web { verb: "text", rest: text.clone() }) }
         .KeyUp { key } => { let sym = platelet.web.keysym(key); if sym == 0 { .Pass } else { .Send(.Web { verb: "key-up", rest: "$sym $m" }) } }
         .Mods => .Send(.Web { verb: "mods", rest: "$m" })
         .Composing { text, caret } => .Send(.Compose { line: "$caret $text", x: e.rect.x, y: e.rect.y })
@@ -1110,15 +1123,24 @@ fn web_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
         for b in a.binds { if b.keys.contains("+") || b.keys.starts_with("f") { own.push(b.keys.clone()) } }
         let h = hands(a)
         let hover = a.hover
-        v.on_input { move e => web_input(e, k, own, h, hover) }
+        let over = a.over()
+        // What Enter takes in an open list.
+        let picked: i32 = -1
+        if a.menu is .Some(m) { for it in m.items { if it.picked { picked = it.ix.to_i32() } } }
+        v.on_input { move e => web_input(e, k, own, h, hover, over, picked) }
         if a.addons.asks.len() > 0 { asks(a.addons.asks[0], mut v, s) }
         if !a.aside.menu && a.menu is .Some(m) {
             let left = m.x / k
             let top = m.y / k
-            let tall = std.num.min<f32>(m.items.len().to_f32() * 40.0 + 16.0, 340.0)
+            let tall = std.num.min<f32>(m.items.len().to_f32() * 40.0 + 16.0, if a.key_menu { 456.0 } else { 340.0 })
             let y = if top + tall > a.page_h() { std.num.max<f32>(a.page_h() - tall, 0.0) } else { top }
             v.col("veil", ui.Box { h: .Fill, pad: ui.Insets { left, top: y, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
                 v.on_click(.Choose { ix: -1 })
+                v.key(.Down, ui.Mods {}, .MenuStep { by: 1 })
+                v.key(.Up, ui.Mods {}, .MenuStep { by: -1 })
+                v.key(.Enter, ui.Mods {}, .Choose { ix: picked })
+                v.key(.Space, ui.Mods {}, .Choose { ix: picked })
+                v.key(.Escape, ui.Mods {}, .Choose { ix: -1 })
                 let card = v.style(ui.Style { bg: .Some(s.surface_container_high), radius: s.r(8.0), clip_children: true, pad: ui.Insets.xy(0.0, 8.0) })
                 v.scroll("menu", ui.Box { w: .Fixed(std.num.max<f32>(m.w / k, 160.0)), h: .Fixed(tall), style: card }) { mut v =>
                     for it in m.items {
@@ -1200,6 +1222,37 @@ fn vault_field(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key
     field_box(mut v, s, key, label, field, .VaultUnlock, send)
 }
 
+/// A login of the vault. A click fills it in.
+fn login_row(l: platelet.chores.Login, i: u64, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, room: f32, move fill: platelet.state.Msg) {
+    let bg = s.surface_container
+    let st = v.style(ui.Style { bg: .Some(bg), radius: s.r(12.0), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) })
+    let wide = if l.code { room - 76.0 } else { room }
+    v.row_ix(i, ui.Box { h: .Fixed(56.0), gap: 8.0, align: .Center }) { mut v =>
+        v.col("fill", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+            v.text("n", fit(mut v, l.name, wide, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+            v.text("u", fit(mut v, l.user, wide, ui.Font.sized(12.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface_variant), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+        }
+        v.on_click(fill)
+        if l.code { tonal(mut v, s, "code", "Code", 72.0, .OneTime { ix: i }) }
+    }
+}
+
+/// The window with the logins the short list has no room for.
+pub fn more_logins(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
+    let s = if a.dark { a.tint.dark } else { a.tint.light }
+    let .Some(m) = a.logins else { return }
+    let all = a.more_logins()
+    v.col("logins", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(s.surface_container) }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .LoginsAway)
+        heading(mut v, s, "h", "Logins for ${m.host}")
+        typed(mut v, s, "filter", "Search all ${a.vault.found.len()}", 400.0, a.logins_filter, .Logins, if all.len() > 0 { .FillMore { ix: all[0] } } else { .LoginsAway })
+        if all.is_empty() { note(mut v, s, "none", "No login fits.") }
+        v.scroll("list", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            for i in all { login_row(a.vault.found[i], i, mut v, s, 380.0, .FillMore { ix: i }) }
+        }
+    }
+}
+
 fn vault(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     v.col("vault", ui.Box { gap: 10.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
         if a.vault.busy { note(mut v, s, "busy", "Talking to Bitwarden…"); return }
@@ -1241,20 +1294,8 @@ fn vault(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
             }
             .Open => {
                 if a.vault.found.len() == 0 { note(mut v, s, "none", "No login saved for this site.") }
-                for i in 0..std.num.min<u64>(a.vault.found.len(), 8) {
-                    let l = a.vault.found[i]
-                    let bg = s.surface_container
-                    let st = v.style(ui.Style { bg: .Some(bg), radius: s.r(12.0), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) })
-                    let wide = if l.code { 204.0 } else { 280.0 }
-                    v.row_ix(i, ui.Box { h: .Fixed(56.0), gap: 8.0, align: .Center }) { mut v =>
-                        v.col("fill", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
-                            v.text("n", fit(mut v, l.name, wide, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
-                            v.text("u", fit(mut v, l.user, wide, ui.Font.sized(12.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface_variant), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
-                        }
-                        v.on_click(.Fill { ix: i })
-                        if l.code { tonal(mut v, s, "code", "Code", 72.0, .OneTime { ix: i }) }
-                    }
-                }
+                for i in 0..std.num.min<u64>(a.vault.found.len(), platelet.state.LOGINS_SHOWN) { login_row(a.vault.found[i], i, mut v, s, 280.0, .Fill { ix: i }) }
+                if a.vault.found.len() > platelet.state.LOGINS_SHOWN { tonal(mut v, s, "more-logins", platelet.state.more_label(a.vault.found.len()), 152.0, .MoreLogins) }
                 tonal(mut v, s, "lock", "Lock", 80.0, .VaultLock)
             }
         }
@@ -1992,7 +2033,7 @@ fn welcome(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 banner(mut v, s, width, "Feel at home", "Always one click away, if you like.", true)
                 v.spacer("air", .Fixed(1.0), .Fixed(4.0))
                 arrives(mut v, go, 0, 2) { mut v => at_home(a, mut v, s, width - 172.0) }
-                arrives(mut v, go, 1, 2) { mut v => note(mut v, s, "later", "Both are done as soon as you switch them, and can be undone here or in the settings.") }
+                arrives(mut v, go, 1, 2) { mut v => note(mut v, s, "later", "This takes effect as soon as you switch it, and can be undone here or in the settings.") }
                 if !a.toast.is_empty() { note(mut v, s, "said", a.toast) }
             }
             _ => {

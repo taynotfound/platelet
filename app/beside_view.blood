@@ -93,7 +93,7 @@ fn aside_choice(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pl
 /// The panel's page takes the pointer and the keyboard as the page in front does. Gestures and swipes
 /// stay out of it, as they steer the tab.
 fn aside_input(e: ui.InputEvent, k: f32, move own: Vec<str>) -> ui.Reply<platelet.state.Msg> {
-    match web_input(e, k, own, Hands { gestures: false, drawing: false, swipe: false, autoscroll: false, scrolling: false, wheel: false }, 0) {
+    match web_input(e, k, own, Hands { gestures: false, drawing: false, swipe: false, autoscroll: false, scrolling: false, wheel: false }, 0, .Nothing, -1) {
         .Send(msg) => match move msg {
             .Web { verb, rest } => .Send(aside_say(.Input { verb, rest }))
             .PageFocus { on, x, y } => .Send(aside_say(.Focus { on, x, y }))

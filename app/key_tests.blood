@@ -11,6 +11,8 @@ fn at_login() -> App {
     a
 }
 
+fn entry(ix: u32, on: bool) -> platelet.web.Item { platelet.web.Item { ix, on, picked: ix == 0, label: "x" } }
+
 fn engine_told(a: App, what: str) -> bool {
     for l in a.out { if l.contains(what) { return true } }
     false
@@ -55,4 +57,57 @@ test "a closed vault and a page on another host get nothing" {
     a.vault.host = "example.org"
     a.key_said(a.active, "?key 10 20 300 40")
     assert a.out.is_empty()
+}
+
+test "more than ten logins go on in a window, which can be searched and goes with the page" {
+    let a = at_login()
+    a.vault.host = "example.com"
+    for i in 0..14u64 { a.vault.found.push(a_login("user$i")) }
+    a.key_said(a.active, "?key 10 20 300 40")
+    assert a.menu is .Some(m) && m.items.len() == 11 && m.items[10].label == "Show more (4)"
+    send(mut a, .Choose { ix: MORE_LOGINS.to_i32() })
+    assert a.logins_open() && a.more_logins().len() == 4 && a.more_logins()[0] == 10
+    a.logins_filter.set("USER1")
+    // user1 and user10 to user13.
+    assert a.more_logins().len() == 5
+    a.out = []
+    send(mut a, .FillMore { ix: 12 })
+    assert engine_told(a, "user12") && !a.logins_open()
+    a.open_logins()
+    assert a.logins_open()
+    a.vault.host = "example.org"
+    assert !a.logins_open()
+    a.out = []
+    a.fill_from_window(3)
+    assert a.out.is_empty()
+}
+
+test "the arrow keys go over what cannot be chosen and stop at the ends" {
+    let a = App {}
+    a.menu = .Some(platelet.web.Menu { x: 0.0, y: 0.0, w: 9.0, items: [entry(0, true), entry(1, false), entry(2, true)] })
+    a.menu_step(1)
+    assert a.menu is .Some(m) && m.items[2].picked && !m.items[0].picked
+    a.menu_step(1)
+    assert a.menu is .Some(m2) && m2.items[2].picked
+    a.menu_step(-1)
+    assert a.menu is .Some(m3) && m3.items[0].picked
+}
+
+test "a page opened from outside gets the keyboard" {
+    let a = App {}
+    a.open_first("https://example.com/", true)
+    assert a.to_page
+}
+
+test "what is typed right after Ctrl+F goes into the find field, and to the page after a click there" {
+    let a = at_login()
+    let c = ui.Cmds<Msg>.new()
+    a.update(.FindOpen, mut c)
+    a.update(.Web { verb: "text", rest: "b" }, mut c)
+    a.update(.Web { verb: "text", rest: "l" }, mut c)
+    assert a.find.field.value == "bl"
+    a.update(.Web { verb: "down", rest: "1 1" }, mut c)
+    a.update(.Web { verb: "text", rest: "x" }, mut c)
+    assert a.find.field.value == "bl"
+    assert engine_told(a, "text")
 }

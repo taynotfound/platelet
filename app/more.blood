@@ -13,7 +13,9 @@ fn Allowed.line(x: Allowed) -> str { "decided ${x.kind} ${x.host} ${bit(x.on)}" 
 /// Where fetching the engine for calls stands.
 pub enum MediaOffer { None, Open, Busy, Failed { why: str }, Refused }
 
-pub struct Finder { pub open: bool = false, pub field: ui.TextField = ui.TextField {}, pub count: Option<u64> = Option.None }
+/// `seeks` is how often the caret is still asked into the field: a key pressed before the field is drawn undoes
+/// the first time.
+pub struct Finder { pub open: bool = false, pub seeks: u8 = 0, pub field: ui.TextField = ui.TextField {}, pub count: Option<u64> = Option.None }
 
 pub enum FetchState { Going, Done, Failed { why: str } }
 /// `from` is the address to try again with, "" if asking anew would not bring the same file.
@@ -433,6 +435,8 @@ pub fn App.restore_tabs(mut a: App, text: str) -> bool {
 pub fn App.open_first(mut a: App, url: str, beside: bool) {
     if beside { a.new_tab() }
     a.visit(url)
+    // Whoever opens a page from outside wants to type there, as after any other way to it.
+    a.to_page = true
 }
 
 /// Someone at the door who waits for the text of tab `tab`, until `until`.
@@ -662,7 +666,8 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if n == 9 { a.pick(last) }
         }
         .PreviousTab => a.pick(a.next_here(-1))
-        .FindOpen => { if a.status is .Web || a.status is .Ready { a.find.open = true; a.find.field.select_all(); cmds.focus(find_id()) } }
+        .FindOpen => { if a.status is .Web || a.status is .Ready { a.find.open = true; a.find.field.select_all(); a.find.seeks = 5; cmds.focus(find_id()) } }
+        .FindSeek => { if a.find.seeks > 0 { a.find.seeks -= 1; cmds.focus(find_id()) } }
         .FindNext => { if a.status is .Web { a.tell("find-next ${a.tabs[a.active].id}") } else { a.find_light(1) } }
         .FindPrevious => { if a.status is .Web { a.tell("find-prev ${a.tabs[a.active].id}") } else { a.find_light(-1) } }
         .FindClose => a.close_find()

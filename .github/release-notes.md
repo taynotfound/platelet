@@ -10,6 +10,10 @@
 - The pointer hides over a film that fills the screen, and pages can show a hand, a cross and other pointers
 - Pages glide under the mouse wheel in both engines
 - A golden key in a login field shows that Bitwarden has a login for the site. One click fills it in
+- With more than ten logins for a site, "Show more" opens a window with the rest and a search
+- Double clicks reach pages again
+- The arrow keys, Enter and Escape work in lists and menus of a page
+- What you type right after Ctrl+F goes into the find field
 - The setup asks whether Platelet should be the default browser and be pinned to the task bar. The settings have the same switches
 - Extensions that load their code as modules work, for example Control Panel for YouTube
 - Preparing the ad blocking rules no longer slows everything else down
