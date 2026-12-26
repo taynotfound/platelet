@@ -48,6 +48,7 @@ typedef struct {
     bool alone; // a private tab: nothing of it is kept, and extensions do not see it
     bool hushed; // the reader wants no more questions from this page
     char *sought; // what is searched for in the page
+    char *vouched; // the certificate that was let through last, as it is named in `decided`
     bool filtered; // the ad filter is on
     bool gpu; // the page has asked for WebGPU
 } View;
@@ -407,12 +408,64 @@ static gboolean on_fail(WebKitWebView *web, WebKitLoadEvent event, char *uri, GE
     return TRUE;
 }
 
+// A certificate that nobody known vouches for, such as a router's own. The reader may take this very one
+// for this site: `decided cert:SUM HOST 1`. A site that once asked for safe connections only (HSTS) is out
+// of the question, and only WebKit's store knows that, so the answer comes a little later.
+typedef struct { int id; char *uri, *host, *kind; GTlsCertificate *cert; WebKitWebContext *context; } Doubt;
+static bool may(const char *kind, const char *url, bool usual);
+
+static void on_strict(GObject *o, GAsyncResult *r, gpointer u) {
+    Doubt *d = u;
+    GError *error = NULL;
+    GList *all = webkit_website_data_manager_fetch_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, &error);
+    // Where that cannot be told, the careful answer counts.
+    bool strict = error != NULL;
+    for (GList *l = all; l; l = l->next) {
+        const char *name = webkit_website_data_get_name(l->data);
+        size_t n = strlen(name), h = strlen(d->host);
+        if (h >= n && !strcmp(d->host + h - n, name) && (h == n || d->host[h - n - 1] == '.')) strict = true;
+    }
+    if (g_hostname_is_ip_address(d->host)) strict = false;
+    View *v = find(d->id);
+    if (!v || !v->web) { }
+    else if (strict) {
+        say("failed-at %d %s", v->id, d->uri);
+        say("fail %d The site's certificate is not valid. The site asked for safe connections only, so there is no way around that.", v->id);
+    }
+    // Once in a page is enough: if WebKit refuses it all the same, the reader hears of it.
+    else if (may(d->kind, d->uri, false) && g_strcmp0(v->vouched, d->kind)) {
+        g_free(v->vouched);
+        v->vouched = g_strdup(d->kind);
+        webkit_web_context_allow_tls_certificate_for_host(d->context, d->cert, d->host);
+        webkit_web_view_load_uri(v->web, d->uri);
+    }
+    else say("stopped %d %s %s", v->id, d->kind, d->uri);
+    g_clear_error(&error);
+    g_list_free_full(all, (GDestroyNotify)webkit_website_data_unref);
+    g_object_unref(d->cert); g_object_unref(d->context);
+    g_free(d->uri); g_free(d->host); g_free(d->kind); g_free(d);
+}
+
 static gboolean on_tls(WebKitWebView *web, char *uri, GTlsCertificate *c, GTlsCertificateFlags flags, gpointer u) {
-    (void)c; (void)flags; (void)u;
+    (void)flags; (void)u;
     View *v = view_of(web);
-    if (v && guard_failed(web, uri)) return TRUE;
-    if (v) say("failed-at %d %s", v->id, uri);
-    if (v) say("fail %d The site's certificate is not valid, so the connection is not safe.", v->id);
+    if (!v || guard_failed(web, uri)) return TRUE;
+    GUri *at = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
+    GByteArray *raw = NULL;
+    g_object_get(c, "certificate", &raw, NULL);
+    if (at && g_uri_get_host(at) && raw) {
+        char *sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, raw->data, raw->len);
+        WebKitWebContext *context = webkit_web_view_get_context(web);
+        Doubt *d = g_new(Doubt, 1);
+        *d = (Doubt){ v->id, g_strdup(uri), g_strdup(g_uri_get_host(at)), g_strconcat("cert:", sum, NULL), g_object_ref(c), g_object_ref(context) };
+        g_free(sum);
+        webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_HSTS_CACHE, NULL, on_strict, d);
+    } else {
+        say("failed-at %d %s", v->id, uri);
+        say("fail %d The site's certificate is not valid, so the connection is not safe.", v->id);
+    }
+    if (raw) g_byte_array_unref(raw);
+    if (at) g_uri_unref(at);
     return TRUE;
 }
 
@@ -1589,6 +1642,7 @@ static void close_view(View *v) {
     keys_left(v->id);
     pip_drop(v->web);
     g_free(v->sought);
+    g_free(v->vouched);
     gtk_widget_destroy(v->window);
     memset(v, 0, sizeof *v);
 }

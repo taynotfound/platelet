@@ -1961,7 +1961,7 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
                     .Ready => document(a, mut v, s)
                     .Web => if a.pip_in_front() { pip_page(a, mut v, s) } else { web_page(a, mut v, s) }
                     .Site => blood_site(a, mut v, s)
-                    .Failed { why } => if a.guard.stopped is .Some(x) { stopped_page(mut v, s, x, a.page_w()) } else { notice(mut v, s, "This page did not load", why, if a.steer_waits() { a.steer_name() } else { "" }) }
+                    .Failed { why } => if a.guard.stopped is .Some(x) { stopped_page(a, mut v, s, x, a.page_w()) } else { notice(mut v, s, "This page did not load", why, if a.steer_waits() { a.steer_name() } else { "" }) }
                 }
             } }
             let scrolls = a.status is .Ready

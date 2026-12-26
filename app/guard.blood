@@ -9,7 +9,7 @@ pub const UNUSED: u64 = 90
 const BAD_LIST: str = "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"
 
 /// A page that was not opened. `plain` means that it knows no encryption, `danger` that it is on the list of
-/// sites that steal passwords.
+/// sites that steal passwords, and `cert:SUM` that nobody known vouches for its certificate.
 pub struct Stopped { pub why: str, pub url: str }
 
 pub struct Guard {
@@ -136,12 +136,18 @@ fn App.set_site(mut a: App, host: str, kind: str, on: bool) {
     a.allow(host, kind, on)
 }
 
+/// Whether another certificate of this host was accepted before.
+pub fn App.other_cert(a: App, host: str, kind: str) -> bool {
+    for x in a.allowed { if x.host == host && x.on && x.kind != kind && x.kind.starts_with("cert:") { return true } }
+    false
+}
+
 /// The reader goes on to a page that was stopped.
 fn App.go_on(mut a: App) {
     let s = std.mem.replace(mut a.guard.stopped, Option<Stopped>.None)
     if move s is .Some(x) {
         let host = platelet.url.host(x.url)
-        let kind = if x.why == "danger" { "danger" } else { "http" }
+        let kind = if x.why == "danger" || x.why.starts_with("cert:") { x.why.clone() } else { "http" }
         a.set_site(host, kind, true)
         a.tabs[a.active].url = x.url.clone()
         a.load(0)

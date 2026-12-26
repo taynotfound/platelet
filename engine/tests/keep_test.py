@@ -3,7 +3,7 @@
   PLATELET_ENGINE=... python3 engine/tests/keep_test.py [WORD]     only tests with WORD in their name
 See guard_run.py for what has to be set.
 """
-import http.server, os, shutil, signal, sys, tempfile, threading, time
+import hashlib, http.server, os, shutil, signal, sqlite3, ssl, subprocess, sys, tempfile, threading, time
 from guard_run import Engine
 
 FORM = b"""<title>form</title><form><input id=f><textarea id=t></textarea><input type=file id=up style=display:none></form>
@@ -30,6 +30,10 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.wfile.write(FORM)
 
     def log_message(self, *a): pass
+
+    def handle(self):
+        try: super().handle()
+        except OSError: pass  # an engine that wants nothing of our certificate
 
 
 def typed(e, at, text):
@@ -82,6 +86,54 @@ def test_a_picked_file_keeps_a_page_awake(e):
     assert behind(e) == 'napped 1 0'
     e.say('nap 1 must')
     assert e.wait('napped 1') == 'napped 1 1'
+
+
+def own_server(e, name='two'):
+    """A site with a certificate of its own: its address and what the engines call that certificate."""
+    at = f'{e.home}/{name}'
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', at, '-out', at + '.pem', '-days', '2', '-subj', '/CN=router'], check=True, stderr=subprocess.DEVNULL)
+    raw = ssl.PEM_cert_to_DER_cert(open(at + '.pem').read())
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    c.load_cert_chain(at + '.pem', at)
+    s.socket = c.wrap_socket(s.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s.server_port, 'cert:' + hashlib.sha256(raw).hexdigest()
+
+
+def test_calls_a_certificate_of_its_own_is_asked_about_and_taken_alone(e):
+    port, kind = own_server(e)
+    url = f'https://127.0.0.1:{port}/'
+    e.say(f'load 1 {url}')
+    assert e.wait('stopped', 8) == f'stopped 1 {kind} {url}'
+    e.say('close 1')
+    e.say(f'decided {kind} 127.0.0.1 1')
+    e.open(url, 2)
+    assert e.js('document.title', 2) == 'form', e.lines[-6:]
+    # Another certificate on the same host is another question.
+    other, sum_ = own_server(e, 'three')
+    e.say(f'load 3 https://127.0.0.1:{other}/')
+    assert e.wait('stopped 3', 8) == f'stopped 3 {sum_} https://127.0.0.1:{other}/'
+
+
+def test_a_strict_site_has_no_way_around(e):
+    port, kind = own_server(e)
+    # As after a visit in which it asked for safe connections only.
+    e.close()
+    store = sqlite3.connect(e.home + '/cache/platelet/webkit/hsts-storage.sqlite')
+    store.execute('CREATE TABLE IF NOT EXISTS soup_hsts_policies (id INTEGER PRIMARY KEY, host TEXT UNIQUE, max_age INTEGER, expiry INTEGER, include_subdomains INTEGER)')
+    store.execute("INSERT INTO soup_hsts_policies (host, max_age, expiry, include_subdomains) VALUES ('strict.localhost', 9999999, ?, 0)", (int(time.time()) + 9999999,))
+    store.commit()
+    store.close()
+    again = Engine(e.home)
+    try:
+        for name, want in ('strict.localhost', 'fail 1 '), ('other.localhost', 'stopped 1 '):
+            again.say(f'decided {kind} strict.localhost 1')
+            again.say(f'load 1 https://{name}:{port}/')
+            got = again.wait(want, 8)
+            assert got and ('safe connections only' in got) == (want == 'fail 1 '), again.lines[-5:]
+            again.say('close 1')
+    finally: again.close()
 
 
 def test_a_crash_ends_the_engine_at_once(e):

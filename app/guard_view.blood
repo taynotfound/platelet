@@ -3,25 +3,33 @@
 namespace platelet.view
 
 /// In place of a page that was not opened. Going back is the button that stands out where the page is a danger.
-fn stopped_page(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, x: platelet.state.Stopped, width: f32) {
+fn stopped_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, x: platelet.state.Stopped, width: f32) {
     let danger = x.why == "danger"
+    let cert = x.why.starts_with("cert:")
     let host = platelet.url.host(x.url)
     let w = std.num.min<f32>(width - 48.0, 520.0)
     v.col("stopped", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0) }) { mut v =>
         v.col("in", ui.Box { w: .Fixed(w), gap: 14.0, align: .Center }) { mut v =>
             badge(mut v, "b", if danger { Icon.Shield } else { Icon.Lock }, 8, if danger { s.error_container } else { s.secondary_container }, if danger { s.on_error_container } else { s.on_secondary_container })
-            words(mut v, "t", if danger { "This site may steal passwords" } else { "This site has no safe connection" }, 26.0, ui.FACE_REGULAR, s.on_surface)
+            words(mut v, "t", if danger { "This site may steal passwords" } else if cert { "Nobody vouches for this site" } else { "This site has no safe connection" }, 26.0, ui.FACE_REGULAR, s.on_surface)
             words(mut v, "h", fit(mut v, host, w, ui.Font.sized(15.0, ui.FACE_SEMIBOLD)), 15.0, ui.FACE_SEMIBOLD, s.on_surface_variant)
             if danger {
                 note(mut v, s, "1", "It is on a list of sites that pretend to be another one. Nothing was opened.")
                 note(mut v, s, "2", "The list can be wrong. It was looked up on this computer, and nobody was told.")
+            } else if cert {
+                if a.other_cert(host, x.why) { warning(mut v, s, "This is not the certificate you accepted here before. Unless you know why it changed, leave.", w) }
+                note(mut v, s, "1", "Its certificate is its own, out of date, or made out to another name.")
+                note(mut v, s, "2", "Usual for home routers and servers. Elsewhere, someone may pose as the site.")
+                note(mut v, s, "3", "If you go on, Platelet remembers this certificate, and asks again when it changes.")
+                note(mut v, s, "4", "SHA-256 ${x.why[5..37]}")
+                note(mut v, s, "5", x.why[37..x.why.len()])
             } else {
                 note(mut v, s, "1", "Platelet asked for an encrypted page and got none.")
                 note(mut v, s, "2", "Without encryption, others on the way can read and change what you see and type.")
             }
             v.row("both", ui.Box { w: .Fixed(w), gap: 8.0, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                filled(mut v, s, "home", if danger { "Leave" } else { "Try again" }, 120.0, if danger { .Home } else { .Open { url: x.url.clone() } })
-                tonal(mut v, s, "on", if danger { "Open it anyway" } else { "Go on without encryption" }, if danger { 148.0 } else { 208.0 }, .Do { text: "go-on" })
+                filled(mut v, s, "home", if danger || cert { "Leave" } else { "Try again" }, 120.0, if danger || cert { .Home } else { .Open { url: x.url.clone() } })
+                tonal(mut v, s, "on", if danger { "Open it anyway" } else if cert { "Go on for this site" } else { "Go on without encryption" }, if danger { 148.0 } else if cert { 164.0 } else { 208.0 }, .Do { text: "go-on" })
             }
         }
     }
@@ -77,6 +85,7 @@ fn permissions_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s
 }
 
 fn allowed_words(kind: str, on: bool) -> str {
+    if kind.starts_with("cert:") { return "Opens with a certificate that only you accepted" }
     match kind {
         "http" => "Opens without encryption"
         "danger" => "Opens although it is on the list of bad sites"

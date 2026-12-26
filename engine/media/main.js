@@ -1,8 +1,8 @@
 // The engine for calls and protected video: Chromium, drawing into memory. It speaks the same lines
 // as webkit.c, so the browser treats both alike.
 'use strict';
-const { app, BrowserWindow, clipboard, components, desktopCapturer, ipcMain, nativeImage, nativeTheme, session, shell, webFrameMain } = require('electron');
-const fs = require('fs'), net = require('net'), path = require('path');
+const { app, BrowserWindow, clipboard, components, desktopCapturer, ipcMain, nativeImage, nativeTheme, net: electronNet, session, shell, webFrameMain } = require('electron');
+const crypto = require('crypto'), fs = require('fs'), net = require('net'), path = require('path');
 const { Push } = require('./push.js'), { Guard } = require('./guard.js');
 
 const BUFFER = 4096 * 2304 * 4, MAX_W = 4096, MAX_H = 2304;
@@ -664,7 +664,35 @@ function run(line) {
 }
 
 app.on('window-all-closed', () => { });
-app.on('certificate-error', (e, wc, url, error, cert, done) => done(false));
+// A certificate that nobody known vouches for, such as a router's own. The reader may take this very one
+// for this site, unless the site is known to want safe connections only (HSTS).
+app.on('certificate-error', (e, wc, url, error, cert, done, main) => {
+    e.preventDefault();
+    const v = of(wc), h = host(url), kind = 'cert:' + crypto.createHash('sha256').update(Buffer.from(cert.data.replace(/-----[^-]+-----|\s/g, ''), 'base64')).digest('hex');
+    if (!v) return done(false);
+    strict(wc.session, h).then(so => {
+        if (!so && decided.get(`${kind} ${h}`) === true) return done(true);
+        // The page itself is asked about; a part of it from elsewhere only stays away.
+        if (main && !(v.guard.plain && guard.failed(v, url))) {
+            if (!so) say(`stopped ${v.id} ${kind} ${url}`);
+            else { say(`failed-at ${v.id} ${url}`); say(`fail ${v.id} The site's certificate is not valid. The site asked for safe connections only, so there is no way around that.`); }
+        }
+        done(false);
+    });
+});
+// Chromium does not say whether it knows a site as strict. But it changes the address of one before anything
+// goes out, and port 1 is one that it never connects to.
+function strict(s, h) {
+    return new Promise(tell => {
+        const r = electronNet.request({ url: `http://${h}:1/`, session: s, redirect: 'manual' });
+        const end = so => { clearTimeout(late); tell(so); try { r.abort(); } catch { } };
+        const late = setTimeout(end, 3000, true);
+        r.on('redirect', (code, how, to) => end(to.startsWith('https:')));
+        r.on('error', () => end(false));
+        r.on('response', () => end(false));
+        r.end();
+    });
+}
 // Sites turn away what does not call itself a browser.
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|platelet-media|Platelet)\/\S+/gi, '');
 
