@@ -55,7 +55,7 @@ jobs:
         with:
           name: browser
           path: out/platelet
-          retention-days: 3
+          retention-days: 1
 
   tests:
     runs-on: ubuntu-24.04
@@ -168,4 +168,5 @@ jobs:
         with:
           name: appimage
           path: out/Platelet-x86_64.AppImage
+          retention-days: 1
           if-no-files-found: error
