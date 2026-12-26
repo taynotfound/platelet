@@ -151,7 +151,8 @@ profile, and the order of the browsers changes from round to round. The test pag
 - It ran on a KDE desktop of its own that is not shown on the screen, drawn by the laptop's NVIDIA GeForce
   940MX, the same for all browsers. The driver's part in memory differs from card to card.
 - Speedometer 3.1 runs from a copy on the laptop, for all browsers in a run of its own after the
-  other figures. Platelet shows light pages dark unless you turn that off, which costs speed on pages that change
+  other figures, with commit `6665692219e3`. Before that commit Platelet opened Speedometer in its light engine and gave no
+  score. The change does not touch how the five test pages are shown. Platelet shows light pages dark unless you turn that off, which costs speed on pages that change
   all the time, so its score is given with and without. Chromium runs without its
   sandbox, which Ubuntu refuses to this build.
 - The page's title in the window is not the same as the page being drawn completely.

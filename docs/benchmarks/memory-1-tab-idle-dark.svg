@@ -1,30 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="240" viewBox="0 0 760 240" role="img" aria-label="Memory, one tab, a minute after loading" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="270" viewBox="0 0 760 270" role="img" aria-label="Memory, one tab, a minute after loading" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
 <defs><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#898781" stroke-width="2"/></pattern></defs>
 <text x="0" y="17" font-size="15" font-weight="600" fill="#ffffff">Memory, one tab, a minute after loading</text>
 <text x="0" y="36" font-size="12" fill="#c3c2b7">MB, lower is better</text>
 <text x="220" y="67" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet</text>
-<path d="M230,55h105.2a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-105.2z" fill="#3987e5"><title>Platelet: 166 (166–167) MB</title></path>
-<path d="M338.7,63H339.5M338.7,59v8M339.5,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="347.5" y="67" font-size="12" fill="#c3c2b7">166 (166–167)</text>
+<path d="M230,55h61.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-61.7z" fill="#3987e5"><title>Platelet: 113 (113–113) MB</title></path>
+<path d="M295.7,63H295.7M295.7,59v8M295.7,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="303.7" y="67" font-size="12" fill="#c3c2b7">113 (113–113)</text>
 <text x="220" y="97" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, tabs never sleep</text>
-<path d="M230,85h105.2a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-105.2z" fill="#3987e5"><title>Platelet, tabs never sleep: 166 (166–167) MB</title></path>
-<path d="M338.9,93H339.4M338.9,89v8M339.4,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="347.4" y="97" font-size="12" fill="#c3c2b7">166 (166–167)</text>
+<path d="M230,85h61.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-61.7z" fill="#3987e5"><title>Platelet, tabs never sleep: 113 (113–113) MB</title></path>
+<path d="M295.6,93H295.8M295.6,89v8M295.8,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="303.8" y="97" font-size="12" fill="#c3c2b7">113 (113–113)</text>
 <text x="220" y="127" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine only</text>
-<path d="M230,115h254.9a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-254.9z" fill="#3987e5"><title>Platelet, full engine only: 394 (393–396) MB</title></path>
-<path d="M488.0,123H489.8M488.0,119v8M489.8,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="497.8" y="127" font-size="12" fill="#c3c2b7">394 (393–396)</text>
+<path d="M230,115h179.9a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-179.9z" fill="#3987e5"><title>Platelet, full engine only: 317 (316–318) MB</title></path>
+<path d="M413.1,123H414.3M413.1,119v8M414.3,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="422.3" y="127" font-size="12" fill="#c3c2b7">317 (316–318)</text>
 <text x="220" y="157" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine, no sleep</text>
-<path d="M230,145h254.9a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-254.9z" fill="#3987e5"><title>Platelet, full engine, no sleep: 394 (392–396) MB</title></path>
-<path d="M487.6,153H489.7M487.6,149v8M489.7,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="497.7" y="157" font-size="12" fill="#c3c2b7">394 (392–396)</text>
+<path d="M230,145h179.2a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-179.2z" fill="#3987e5"><title>Platelet, full engine, no sleep: 316 (316–318) MB</title></path>
+<path d="M413.1,153H414.6M413.1,149v8M414.6,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="422.6" y="157" font-size="12" fill="#c3c2b7">316 (316–318)</text>
 <text x="220" y="187" font-size="12.5" text-anchor="end" fill="#ffffff">Firefox</text>
-<path d="M230,175h367.9a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-367.9z" fill="#898781"><title>Firefox: 567 (565–579) MB</title></path>
-<path d="M600.7,183H610.0M600.7,179v8M610.0,179v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="618.0" y="187" font-size="12" fill="#c3c2b7">567 (565–579)</text>
-<text x="220" y="217" font-size="12.5" text-anchor="end" fill="#ffffff">Chromium</text>
-<path d="M230,205h311.9a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-311.9z" fill="#898781"><title>Chromium: 481 (480–484) MB</title></path>
-<path d="M545.1,213H547.7M545.1,209v8M547.7,209v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="555.7" y="217" font-size="12" fill="#c3c2b7">481 (480–484)</text>
-<path d="M230,52v174" stroke="#4a4a46" stroke-width="1"/>
+<path d="M230,175h347.0a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-347.0z" fill="#898781"><title>Firefox: 605 (603–607) MB</title></path>
+<path d="M579.7,183H582.4M579.7,179v8M582.4,179v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="590.4" y="187" font-size="12" fill="#c3c2b7">605 (603–607)</text>
+<text x="220" y="217" font-size="12.5" text-anchor="end" fill="#ffffff">Zen</text>
+<path d="M230,205h373.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-373.7z" fill="#898781"><title>Zen: 651 (642–655) MB</title></path>
+<path d="M602.5,213H610.0M602.5,209v8M610.0,209v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="618.0" y="217" font-size="12" fill="#c3c2b7">651 (642–655)</text>
+<text x="220" y="247" font-size="12.5" text-anchor="end" fill="#ffffff">Chromium</text>
+<path d="M230,235h276.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-276.5z" fill="#898781"><title>Chromium: 484 (477–484) MB</title></path>
+<path d="M506.7,243H510.8M506.7,239v8M510.8,239v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="518.8" y="247" font-size="12" fill="#c3c2b7">484 (477–484)</text>
+<path d="M230,52v204" stroke="#4a4a46" stroke-width="1"/>
 </svg>

@@ -29,7 +29,7 @@ itself, brings in WebKit for real web apps, and Chromium for calls and protected
 ## Why Platelet
 
 - **Light where it can be.** Reading a text page starts no web engine at all. Heavier engines stop once no tab needs them.
-  Five test pages took 170 MB a minute after loading, against 553 MB in Chromium and 615 MB in Firefox.
+  Five test pages took 122 MB a minute after loading, against 554 MB in Chromium, 667 MB in Firefox and 878 MB in Zen.
   [How that was measured, and where Platelet is not ahead](#benchmarks).
 - **The usual extensions are already in.** Ad and tracker blocking, Bitwarden with passkeys, SponsorBlock, dark mode for every site.
 - **Yours to shape.** Skins, tabs on top or at the side, containers, workspaces, a window manager mode, and a style editor that
@@ -421,13 +421,17 @@ The others also run on Windows and macOS, support far more extensions, and have 
 
 Measured on a laptop with `bench/run.py`. The raw numbers are in [results.json](docs/benchmarks/results.json).
 
-**In short:** Platelet uses the least memory when it can draw pages with its light engine and put background tabs to sleep, and its
-window is there first. The light engine shows less of a page's design than the others do. With the full engine for every page and no
-sleeping tabs, five tabs take more memory than in Firefox or Chromium. Chromium is the fastest to have a page's title up. These are
-simple local test pages, not heavy websites.
+**In short:** Platelet uses the least memory and has its window up first. That holds with the full engine for every page and no
+sleeping tabs too, though by less: 487 MB for five tabs, against 554 MB in Chromium. With its light engine it is also the first to
+have a page's title up, but that engine shows less of a page's design than the others do. With the full engine, Chromium is faster
+there.
+
+**Where Platelet is behind:** heavy web apps. In Speedometer it scores 2.1, against 6.8 in Firefox and Zen and 7.6 in Chromium.
+Showing light pages dark is part of that: with it off, Platelet scores 2.6. The memory and start figures come from simple local
+test pages, not heavy websites.
 
 <!-- benchmarks:start -->
-Measured 2026-12-26 on a local machine, commit `c0cb494f4137`, 5 rounds: Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz, 4 cores, 15.5 GB, Ubuntu 24.04.5 LTS, X server. Platelet 0.1.0-alpha.1, Firefox Mozilla Firefox 162.0.2, Chromium Google Chrome for Testing 156.0.8078.4. Bars are medians, lines and brackets the lowest and highest run.
+Measured 2026-12-26 on a local machine, commit `c0511e7a9dc1`, 3 rounds: Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz, 4 cores, 15.5 GB, TUXEDO OS, X server. Platelet 0.1.0-alpha.2, Firefox Mozilla Firefox 162.0.2, Zen Mozilla Zen 1.28b, Chromium Google Chrome for Testing 156.0.8078.4. Bars are medians, lines and brackets the lowest and highest run.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-5-tabs-idle-dark.svg">
@@ -462,54 +466,77 @@ Measured 2026-12-26 on a local machine, commit `c0cb494f4137`, 5 rounds: Intel(R
   <img alt="Start until the page's title is in the window" src="docs/benchmarks/page-title-light.svg" width="760">
 </picture>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/speedometer-dark.svg">
+  <img alt="Speedometer 3" src="docs/benchmarks/speedometer-light.svg" width="760">
+</picture>
+
 </details>
 
 <details>
 <summary>Every figure as a table</summary>
 
-Measured 2026-12-26 on a local machine, commit `c0cb494f4137`, 5 rounds: Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz, 4 cores, 15.5 GB, Ubuntu 24.04.5 LTS, X server. Platelet 0.1.0-alpha.1, Firefox Mozilla Firefox 162.0.2, Chromium Google Chrome for Testing 156.0.8078.4. Bars are medians, lines and brackets the lowest and highest run.
+Measured 2026-12-26 on a local machine, commit `c0511e7a9dc1`, 3 rounds: Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz, 4 cores, 15.5 GB, TUXEDO OS, X server. Platelet 0.1.0-alpha.2, Firefox Mozilla Firefox 162.0.2, Zen Mozilla Zen 1.28b, Chromium Google Chrome for Testing 156.0.8078.4. Bars are medians, lines and brackets the lowest and highest run.
 
 **Memory (MB)**
 
 | | 1 tab, loaded | 1 tab, 1 min | 5 tabs, loaded | 5 tabs, 1 min |
 |---|---:|---:|---:|---:|
-| Platelet | 166 (166–167) | 166 (166–167) | 403 (400–404) | 170 (169–171) |
-| Platelet, tabs never sleep | 166 (166–167) | 166 (166–167) | 401 (399–403) | 400 (398–403) |
-| Platelet, full engine only | 396 (394–397) | 394 (393–396) | 666 (666–669) | 403 (401–406) |
-| Platelet, full engine, no sleep | 395 (393–396) | 394 (392–396) | 666 (663–669) | 664 (660–667) |
-| Firefox | 607 (604–608) | 567 (565–579) | 589 (585–590) | 615 (613–617) |
-| Chromium | 501 (500–503) | 481 (480–484) | 593 (588–594) | 553 (548–554) |
+| Platelet | 113 (113–113) | 113 (113–113) | 420 (405–506) | 122 (122–122) |
+| Platelet, tabs never sleep | 113 (113–113) | 113 (113–113) | 512 (476–514) | 323 (322–324) |
+| Platelet, full engine only | 478 (478–481) | 317 (316–318) | 491 (489–492) | 329 (328–330) |
+| Platelet, full engine, no sleep | 483 (411–483) | 316 (316–318) | 491 (490–503) | 487 (487–496) |
+| Firefox | 646 (641–665) | 605 (603–607) | 634 (632–636) | 667 (666–679) |
+| Zen | 704 (703–705) | 651 (642–655) | 863 (858–865) | 878 (874–884) |
+| Chromium | 510 (502–510) | 484 (477–484) | 600 (597–600) | 554 (554–558) |
 
 **Time (ms)**
 
 | | First window | Page title |
 |---|---:|---:|
-| Platelet | 350 (321–356) | 938 (921–950) |
-| Platelet, tabs never sleep | 351 (348–361) | 945 (921–958) |
-| Platelet, full engine only | 456 (436–513) | 1,849 (1,810–2,208) |
-| Platelet, full engine, no sleep | 442 (437–461) | 1,857 (1,828–1,908) |
-| Firefox | 1,512 (1,480–1,529) | 1,914 (1,896–1,960) |
-| Chromium | 473 (430–510) | 713 (665–759) |
+| Platelet | 870 (760–978) | 937 (811–1,034) |
+| Platelet, tabs never sleep | 863 (804–958) | 895 (859–1,028) |
+| Platelet, full engine only | 1,062 (1,009–1,172) | 2,122 (2,083–2,186) |
+| Platelet, full engine, no sleep | 1,182 (1,009–1,948) | 2,287 (1,993–4,579) |
+| Firefox | 2,051 (2,033–2,248) | 3,155 (3,081–3,257) |
+| Zen | 2,321 (2,091–2,393) | 4,260 (4,085–4,556) |
+| Chromium | 1,490 (1,227–2,592) | 1,810 (1,529–3,028) |
+
+**Speedometer 3**
+
+| | Score |
+|---|---:|
+| Platelet | 2.1 (2–2.4) |
+| Platelet, light pages left light | 2.6 (2.4–2.7) |
+| Firefox | 6.8 (6.8–7.5) |
+| Zen | 6.8 (6.6–6.8) |
+| Chromium | 7.6 (7.5–8.4) |
 
 </details>
 
 <details>
 <summary>How it is measured</summary>
 
-`bench/run.py` does it, on a laptop with an idle desktop in the background. Every run has a fresh profile, and
-the order of the browsers changes from round to round. The test pages are five local ones written by
+`bench/run.py` does it, on a laptop. A YouTube video played in another browser all the while and
+had the right of way, so times and scores are worse here than on an idle laptop. Every run has a fresh
+profile, and the order of the browsers changes from round to round. The test pages are five local ones written by
 `bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
 
 - Memory is PSS summed over the whole process tree, so that shared memory is counted once.
 - Platelet puts background tabs to sleep after about 30 seconds, and their pages leave memory. That is part of
-  the result, so the figures are given with sleep and without. Firefox and Chromium run as they come.
+  the result, so the figures are given with sleep and without. Firefox, Zen and Chromium run as they come.
 - "Full engine only" makes Platelet use WebKitGTK for the test pages; otherwise it picks for itself, and draws
   simple pages with its own light engine, which shows far less of a page's design than the others do.
-- It ran in a container on a virtual screen without a graphics card, the same for all browsers. Figures from a normal desktop will
-  differ.
+- It ran on a KDE desktop of its own that is not shown on the screen, drawn by the laptop's NVIDIA GeForce
+  940MX, the same for all browsers. The driver's part in memory differs from card to card.
+- Speedometer 3.1 runs from a copy on the laptop, for all browsers in a run of its own after the
+  other figures, with commit `6665692219e3`. Before that commit Platelet opened Speedometer in its light engine and gave no
+  score. The change does not touch how the five test pages are shown. Platelet shows light pages dark unless you turn that off, which costs speed on pages that change
+  all the time, so its score is given with and without. Chromium runs without its
+  sandbox, which Ubuntu refuses to this build.
 - The page's title in the window is not the same as the page being drawn completely.
 - The downloads are not alike: Platelet's AppImage carries WebKitGTK with it and leaves out the engine for
-  calls (124 MB, fetched when first wanted); Firefox and Chromium use more libraries of the system.
+  calls (124 MB, fetched when first wanted); Firefox, Zen and Chromium use more libraries of the system.
 - The Chromium here is Google's "Chrome for Testing" build.
 
 </details>

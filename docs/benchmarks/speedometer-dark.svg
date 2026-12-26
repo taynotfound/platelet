@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="210" viewBox="0 0 760 210" role="img" aria-label="Speedometer 3" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<defs><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#898781" stroke-width="2"/></pattern></defs>
+<text x="0" y="17" font-size="15" font-weight="600" fill="#ffffff">Speedometer 3</text>
+<text x="0" y="36" font-size="12" fill="#c3c2b7">score, higher is better</text>
+<text x="220" y="67" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet</text>
+<path d="M230,55h90.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-90.7z" fill="#3987e5"><title>Platelet: 2.1 (2–2.4) score</title></path>
+<path d="M322.8,63H336.4M322.8,59v8M336.4,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="344.4" y="67" font-size="12" fill="#c3c2b7">2.1 (2–2.4)</text>
+<text x="220" y="97" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, light pages left light</text>
+<path d="M230,85h111.9a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-111.9z" fill="#3987e5"><title>Platelet, light pages left light: 2.6 (2.4–2.7) score</title></path>
+<path d="M336.9,93H353.6M336.9,89v8M353.6,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="361.6" y="97" font-size="12" fill="#c3c2b7">2.6 (2.4–2.7)</text>
+<text x="220" y="127" font-size="12.5" text-anchor="end" fill="#ffffff">Firefox</text>
+<path d="M230,115h304.4a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-304.4z" fill="#898781"><title>Firefox: 6.8 (6.8–7.5) score</title></path>
+<path d="M536.2,123H567.4M536.2,119v8M567.4,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="575.4" y="127" font-size="12" fill="#c3c2b7">6.8 (6.8–7.5)</text>
+<text x="220" y="157" font-size="12.5" text-anchor="end" fill="#ffffff">Zen</text>
+<path d="M230,145h302.2a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-302.2z" fill="#898781"><title>Zen: 6.8 (6.6–6.8) score</title></path>
+<path d="M528.0,153H537.5M528.0,149v8M537.5,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="545.5" y="157" font-size="12" fill="#c3c2b7">6.8 (6.6–6.8)</text>
+<text x="220" y="187" font-size="12.5" text-anchor="end" fill="#ffffff">Chromium</text>
+<path d="M230,175h342.0a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-342.0z" fill="#898781"><title>Chromium: 7.6 (7.5–8.4) score</title></path>
+<path d="M572.0,183H610.0M572.0,179v8M610.0,179v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="618.0" y="187" font-size="12" fill="#c3c2b7">7.6 (7.5–8.4)</text>
+<path d="M230,52v144" stroke="#4a4a46" stroke-width="1"/>
+</svg>
