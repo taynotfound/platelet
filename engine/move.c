@@ -281,7 +281,8 @@ static void fox_window(const J *w, int number, bool zen) {
 static uint32_t le32(const uint8_t *b) { return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
 
 #define MOST (128u << 20)
-static bool snappy(const uint8_t *b, gsize n, GByteArray *to) {
+bool snappy(const uint8_t *b, gsize n, GByteArray *to);
+bool snappy(const uint8_t *b, gsize n, GByteArray *to) {
     gsize i = 0, size = 0, base = to->len;
     for (int shift = 0;; shift += 7) { if (i >= n || shift > 28) return false; size |= (gsize)(b[i] & 127) << shift; if (!(b[i++] & 128)) break; }
     if (size > MOST - base) return false;

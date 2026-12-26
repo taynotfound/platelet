@@ -281,7 +281,8 @@ You can export a look as one line of text to share it.
 ### Import, export and sync
 
 Import from Firefox, Zen, Chrome, Chromium, Brave, Vivaldi and others: bookmarks, history, tabs and tab groups, search engines
-and extensions. Passwords go into your Bitwarden vault. Logins can be copied for the sites you select.
+and extensions. Passwords go into your Bitwarden vault. Logins can be copied for the sites you select,
+including those that sites keep in page storage (`localStorage`). What sites keep in IndexedDB does not come along.
 
 You can export bookmarks, history and tabs as files, and passwords as CSV.
 

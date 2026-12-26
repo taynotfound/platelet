@@ -1,24 +1,25 @@
-// Sign-ins of other browsers: the cookies of the sites the reader picks, read and handed to WebKit in
+// Sign-ins of other browsers: the cookies and page storage (shelf.c) of the sites the reader picks, read and handed to WebKit in
 // this process. The browser window only learns which sites there are.
 //
 //   signins-look PATH                 answered by `signins 0 SITE COUNT ...`, or `signins-bad 0 WHY`
 //   signins-take PATH SITE SITE ...   answered by `signins-in 0 COUNT`
 // with tabs between, PATH being a browser's profile as `platelet-webkit move find` names it.
 #include "borrow.h"
+#include "shelf.h"
 #include "signins.h"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <string.h>
 
 typedef struct { char *host, *name, *value, *path; gint64 end; bool secure, closed; int same; } Crumb;
-typedef struct { char *path, **sites; const char *why; GPtrArray *found; WebKitCookieManager *to; void (*tell)(const char *line); int left, taken; } Work;
+typedef struct { char *path, **sites; const char *why; GPtrArray *found; WebKitCookieManager *to; WebKitWebContext *home; GPtrArray *shelves; guint shelf; void (*tell)(const char *line); int left, taken; } Work;
 
 static void free_crumb(gpointer p) {
     Crumb *c = p;
     if (c->value) OPENSSL_cleanse(c->value, strlen(c->value));
     g_free(c->host); g_free(c->name); g_free(c->value); g_free(c->path); g_free(c);
 }
-static void free_work(Work *w) { g_ptr_array_unref(w->found); g_strfreev(w->sites); g_free(w->path); g_object_unref(w->to); g_free(w); }
+static void free_work(Work *w) { g_ptr_array_unref(w->found); if (w->shelves) g_ptr_array_unref(w->shelves); g_object_unref(w->home); g_strfreev(w->sites); g_free(w->path); g_object_unref(w->to); g_free(w); }
 
 static const char *site_of(const char *host) {
     if (*host == '.') host++;
@@ -110,6 +111,14 @@ static void on_added(GObject *o, GAsyncResult *r, gpointer u) {
     if (--w->left == 0) finish(w);
 }
 
+// One site after the other, as each takes a page of its own for a moment.
+static void on_put(gpointer u) {
+    Work *w = u;
+    w->taken++;
+    if (w->shelf < w->shelves->len) shelf_put(w->home, w->shelves->pdata[w->shelf++], on_put, w);
+    if (--w->left == 0) finish(w);
+}
+
 static gboolean on_read(gpointer u) {
     Work *w = u;
     if (w->why) {
@@ -131,10 +140,13 @@ static gboolean on_read(gpointer u) {
         g_list_free(names);
         g_hash_table_unref(count);
         free_work(w);
-    } else if (!w->found->len) finish(w);
+    } else if (!w->found->len && !w->shelves->len) finish(w);
     else {
-        w->left = (int)w->found->len;
-        for (guint i = 0; i < w->found->len; i++) {
+        w->left = (int)(w->found->len + w->shelves->len);
+        // Counted before, as the work may be over and freed with the last of them.
+        guint crumbs = w->found->len;
+        if (w->shelves->len) shelf_put(w->home, w->shelves->pdata[w->shelf++], on_put, w);
+        for (guint i = 0; i < crumbs; i++) {
             Crumb *c = w->found->pdata[i];
             SoupCookie *k = soup_cookie_new(c->name, c->value, c->host, c->path, -1);
             if (c->end) { GDateTime *t = g_date_time_new_from_unix_utc(c->end); if (t) { soup_cookie_set_expires(k, t); g_date_time_unref(t); } }
@@ -157,12 +169,13 @@ static gpointer read_all(gpointer u) {
     if (!p) w->why = "That browser is gone.";
     else if (p->kind == 'f') read_fox(w, p->path);
     else read_chrome(w, p);
+    if (p && w->sites && !w->why) w->shelves = shelf_read(p, w->sites, site_of);
     g_ptr_array_unref(all);
     g_idle_add(on_read, w);
     return NULL;
 }
 
-bool signins_line(const char *verb, const char *rest, WebKitCookieManager *to, void (*tell)(const char *line)) {
+bool signins_line(const char *verb, const char *rest, WebKitWebContext *home, void (*tell)(const char *line)) {
     bool take = !strcmp(verb, "signins-take");
     if (!take && strcmp(verb, "signins-look")) return false;
     Work *w = g_new0(Work, 1);
@@ -170,7 +183,8 @@ bool signins_line(const char *verb, const char *rest, WebKitCookieManager *to, v
     w->path = g_strdup(parts[0] ? parts[0] : "");
     if (take) w->sites = g_strdupv(parts[0] ? parts + 1 : parts);
     w->found = g_ptr_array_new_with_free_func(free_crumb);
-    w->to = g_object_ref(to);
+    w->home = g_object_ref(home);
+    w->to = g_object_ref(webkit_web_context_get_cookie_manager(home));
     w->tell = tell;
     g_strfreev(parts);
     g_thread_unref(g_thread_new("signins", read_all, w));

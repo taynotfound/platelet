@@ -2904,7 +2904,7 @@ static void run(char *line) {
     if (!strcmp(c, "free")) { g_free(free_sites); free_sites = g_strdup_printf(" %s ", rest); dress_all(); return; }
     if (!strcmp(c, "styles")) { if (*rest) { g_free(styles_folder); styles_folder = g_strdup(rest); } read_styles(); return; }
     if (!strcmp(c, "move-cookies")) { move_cookies(rest); return; }
-    if (signins_line(c, rest, webkit_web_context_get_cookie_manager(context), say_line)) return;
+    if (signins_line(c, rest, context, say_line)) return;
 
     // The rest name a view first.
     char *arg = NULL;

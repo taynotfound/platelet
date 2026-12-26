@@ -93,7 +93,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends xvfb xauth \
             clang lld pkg-config file curl unzip python3-cryptography python3-gi libzbar0t64 dbus-daemon at-spi2-core gir1.2-atspi-2.0 \
             libwebkit2gtk-4.1-dev libssl-dev libgcrypt20-dev libsqlite3-dev libsoup-3.0-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfontconfig-dev \
@@ -135,6 +135,7 @@ jobs:
         run: |
           python3 engine/tests/sync_test.py out/platelet-vault
           python3 engine/tests/move_test.py out/platelet-webkit
+          xvfb-run -a python3 engine/tests/shelf_test.py out/run.sh
           python3 engine/tests/update_test.py out/platelet-webkit
 
       - name: Security keys in software, and nonsense for what reads their answers
