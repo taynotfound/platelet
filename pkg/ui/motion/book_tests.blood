@@ -1,0 +1,27 @@
+namespace ui.engine
+
+test "a spring with a start of its own sets out in its first draw" {
+    let b = SpringBook {}
+    b.begin()
+    assert b.at_from(ui.NO_KEY, 0.0, 1.0, ui.motion.SNAP, 1000u64) == 0.0
+    b.commit(1000u64)
+    assert b.moving
+    b.begin()
+    assert b.at_from(ui.NO_KEY, 0.0, 1.0, ui.motion.SNAP, 5000001000u64) == 1.0
+    b.commit(5000001000u64)
+    assert !b.moving
+}
+
+test "without one it starts where it is going" {
+    let b = SpringBook {}
+    b.begin()
+    assert b.at(ui.NO_KEY, 1.0, ui.motion.SNAP, 1000u64) == 1.0
+    b.commit(1000u64)
+    assert !b.moving
+}
+
+test "it is there at once when nothing may move" {
+    let b = SpringBook { pref: .Instant }
+    b.begin()
+    assert b.at_from(ui.NO_KEY, 0.0, 1.0, ui.motion.SNAP, 1000u64) == 1.0
+}

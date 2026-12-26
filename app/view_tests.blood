@@ -1,0 +1,12 @@
+namespace platelet.view
+
+test "things that come in one after the other all arrive" {
+    for n in 1..12 {
+        for i in 0..n {
+            assert turn(0.0, i, n) == 0.0
+            assert turn(1.0, i, n) > 0.999
+        }
+    }
+    assert turn(0.5, 0, 4) > turn(0.5, 3, 4)
+    assert swing(1.0) == 1.0
+}

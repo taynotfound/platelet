@@ -262,29 +262,52 @@ fn blob(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, petals: u64, ink: ui.Color
     }
 }
 
+/// For things that come in one after the other.
+pub const ARRIVING: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.55, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.2, bounce: 0.0 } }
+
+/// How far number `i` of `n` has come, from 0 to 1, when all of them together are at `go`.
+pub fn turn(go: f32, i: u64, n: u64) -> f32 {
+    let last = std.num.max<u64>(n, 1) - 1
+    let at = std.num.min<u64>(i, last).to_f32() / (last.to_f32() + 2.0)
+    std.num.max<f32>(std.num.min<f32>((go - at) / (1.0 - last.to_f32() / (last.to_f32() + 2.0)), 1.0), 0.0)
+}
+
+/// The same way with some swing: a little past 1 before it lands there.
+pub fn swing(t: f32) -> f32 { let u = t - 1.0; 1.0 + 2.7 * u * u * u + 1.7 * u * u }
+
+/// Part `i` of `n` of a page that comes in from the right.
+fn arrives(mut v: ui.View<platelet.state.Msg>, go: f32, i: u64, n: u64, inner: |mut ui.View<platelet.state.Msg>| -> ()) {
+    let here = turn(go, i, n)
+    v.col("part$i", ui.Box { gap: 10.0, pad: ui.Insets { left: (1.0 - here) * 90.0, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: here }) }) { mut v => inner(mut v) }
+}
+
 /// One shape of a picture made of several, drawn over the ones before it.
-fn piece(mut v: ui.View<platelet.state.Msg>, key: str, size: ui.Size, x: f32, y: f32, r: f32, petals: u64, ink: ui.Color) {
-    v.canvas_static(key, size) { mut c => blob(mut c, x, y, r, petals, ink) }
+/// `here` is how far it has come: it grows from its own middle, and one with petals turns as well.
+fn piece(mut v: ui.View<platelet.state.Msg>, key: str, size: ui.Size, here: f32, x: f32, y: f32, r: f32, petals: u64, ink: ui.Color) {
+    let st = ui.Style { opacity: std.num.min<f32>(here * 3.0, 1.0), scale: std.num.max<f32>(swing(here), 0.01), rotation: if petals > 0 { (here - 1.0) * 140.0 } else { 0.0 }, anchor_x: x / size.w, anchor_y: y / size.h }
+    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(st) }) { mut v => v.canvas_static("p", size) { mut c => blob(mut c, x, y, r, petals, ink) } }
 }
 
 /// Platelet's sign: a platelet among blood cells.
-fn cells(mut v: ui.View<platelet.state.Msg>, key: str, k: f32, back: ui.Color, cell: ui.Color, dent: ui.Color, main: ui.Color, on_main: ui.Color, icon: Icon) {
+fn cells(mut v: ui.View<platelet.state.Msg>, key: str, k: f32, back: ui.Color, cell: ui.Color, dent: ui.Color, main: ui.Color, on_main: ui.Color, icon: Icon, go: f32) {
     let size = ui.Size { w: 240.0 * k, h: 160.0 * k }
     v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
-        piece(mut v, "a", size, 48.0 * k, 104.0 * k, 38.0 * k, 0, cell)
-        piece(mut v, "b", size, 48.0 * k, 104.0 * k, 17.0 * k, 0, dent)
-        piece(mut v, "c", size, 194.0 * k, 50.0 * k, 33.0 * k, 0, cell)
-        piece(mut v, "d", size, 194.0 * k, 50.0 * k, 15.0 * k, 0, dent)
-        piece(mut v, "e", size, 196.0 * k, 120.0 * k, 26.0 * k, 4, back)
-        piece(mut v, "f", size, 120.0 * k, 80.0 * k, 66.0 * k, 10, main)
-        v.canvas_static("g", size) { mut c =>
+        piece(mut v, "a", size, turn(go, 2, 5), 48.0 * k, 104.0 * k, 38.0 * k, 0, cell)
+        piece(mut v, "b", size, turn(go, 3, 5), 48.0 * k, 104.0 * k, 17.0 * k, 0, dent)
+        piece(mut v, "c", size, turn(go, 3, 5), 194.0 * k, 50.0 * k, 33.0 * k, 0, cell)
+        piece(mut v, "d", size, turn(go, 4, 5), 194.0 * k, 50.0 * k, 15.0 * k, 0, dent)
+        piece(mut v, "e", size, turn(go, 4, 5), 196.0 * k, 120.0 * k, 26.0 * k, 4, back)
+        piece(mut v, "f", size, turn(go, 0, 5), 120.0 * k, 80.0 * k, 66.0 * k, 10, main)
+        let here = turn(go, 1, 5)
+        let st = v.style(ui.Style { opacity: std.num.min<f32>(here * 3.0, 1.0), scale: std.num.max<f32>(swing(here), 0.01) })
+        v.stack("g", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: st }) { mut v => v.canvas_static("p", size) { mut c =>
             if icon != .Drop { paint_at(mut c, icon, on_main, 3.4 * k, 86.0 * k, 46.0 * k); return }
             let st = ui.canvas.StrokeStyle { width: 7.0 * k, ink: on_main }
             disc(mut c, 120.0 * k, 46.5 * k, 3.5 * k, on_main)
             c.quad_bezier(pt(120.0 * k, 46.0 * k), pt(97.0 * k, 74.0 * k), pt(98.0 * k, 90.0 * k), st)
             c.quad_bezier(pt(120.0 * k, 46.0 * k), pt(143.0 * k, 74.0 * k), pt(142.0 * k, 90.0 * k), st)
             c.arc(pt(120.0 * k, 90.0 * k), 22.0 * k, 0.0, 3.1416, st)
-        }
+        } }
     }
 }
 
@@ -670,7 +693,7 @@ fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     v.scroll("home", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { left: 16.0, top: std.num.max<f32>((a.page_h() - tall) / 2.0, 16.0), right: 16.0, bottom: 24.0 } }) { mut v =>
         v.col("mid", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             if greet {
-                cells(mut v, "sign", 1.0, s.tertiary, s.primary_container, platelet.theme.state(s.primary_container, s.surface, 0.35), s.primary, s.on_primary, .Drop)
+                cells(mut v, "sign", 1.0, s.tertiary, s.primary_container, platelet.theme.state(s.primary_container, s.surface, 0.35), s.primary, s.on_primary, .Drop, 1.0)
                 v.text("name", "Platelet", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(57.0, ui.FACE_BOLD) }))
             }
             let line = std.num.min<f32>(room, 176.0 * 4.0 + 36.0)
@@ -1240,7 +1263,8 @@ fn vault(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
 /// The side sheet with the built-in extensions.
 fn panel(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     let st = v.style(ui.Style { bg: .Some(s.surface_container), clip_children: true, fade_enter: true })
-    v.col("panel", ui.Box { w: .Fixed(platelet.state.PANEL), h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0), style: st }) { mut v =>
+    let go = v.spring_from("panel in", 0.0, 1.0, ARRIVING)
+    v.col("panel", ui.Box { w: .Fixed(platelet.state.PANEL), h: .Fill, gap: 4.0, pad: ui.Insets { left: 12.0 + (1.0 - go) * 70.0, top: 12.0, right: 12.0, bottom: 12.0 }, style: st }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.text("t", "Extensions", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(22.0, ui.FACE_REGULAR) }))
             v.space()
@@ -1482,6 +1506,9 @@ fn places(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, page: st
     }
 }
 
+/// The picture takes its time.
+const SETTING: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.9, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.2, bounce: 0.0 } }
+
 /// The coloured top of one of Platelet's own pages.
 fn banner(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32, title: str, words: str, gold: bool) {
     let bg = if gold { s.tertiary_container } else { s.primary_container }
@@ -1489,13 +1516,14 @@ fn banner(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f
     let dent = platelet.theme.state(bg, ink, 0.12)
     let cell = platelet.theme.state(bg, ink, 0.26)
     let art = width > 560.0
+    let go = v.spring_from("art $title", 0.0, 1.0, SETTING)
     v.row("banner", ui.Box { h: .Fixed(184.0), align: .Center, pad: ui.Insets { left: 28.0, top: 0.0, right: 16.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(bg), radius: s.r(32.0), clip_children: true }) }) { mut v =>
         let room = width - if art { 292.0 } else { 56.0 }
         v.col("words", ui.Box { gap: 6.0 }) { mut v =>
             v.text("t", title, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(45.0, ui.FACE_BOLD) }))
             v.text("w", fit(mut v, words, room, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
         }
-        if art { cells(mut v, "art", 1.0, if gold { s.primary } else { s.tertiary }, cell, dent, if gold { s.tertiary } else { s.primary }, if gold { s.on_tertiary } else { s.on_primary }, title_icon(title)) }
+        if art { cells(mut v, "art", 1.0, if gold { s.primary } else { s.tertiary }, cell, dent, if gold { s.tertiary } else { s.primary }, if gold { s.on_tertiary } else { s.on_primary }, title_icon(title), go) }
     }
 }
 
@@ -1921,38 +1949,42 @@ fn welcome(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
     let side = std.num.max<f32>((a.w - width) / 2.0, 16.0)
     v.col("welcome", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.surface) }) }) { mut v =>
       v.scroll("s${a.step}", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { left: side, top: 24.0, right: side, bottom: 16.0 } }) { mut v =>
+        let go = v.spring_from("page", 0.0, 1.0, ARRIVING)
         match a.step {
             0 => {
                 banner(mut v, s, width, "Welcome", "A small browser for the full web.", false)
-                heading(mut v, s, "h", "Pick your colours")
-                setting(mut v, s, "theme", "Dark theme", "Colours of Platelet itself", a.dark, Row { icon: .Some(if a.dark { .Moon } else { .Sun }), petals: 10, room: width - 172.0 }, .Theme)
-                tints(a, mut v, s, width)
-                themes(a, mut v, s, width)
+                arrives(mut v, go, 0, 4) { mut v => heading(mut v, s, "h", "Pick your colours") }
+                arrives(mut v, go, 1, 4) { mut v => setting(mut v, s, "theme", "Dark theme", "Colours of Platelet itself", a.dark, Row { icon: .Some(if a.dark { .Moon } else { .Sun }), petals: 10, room: width - 172.0 }, .Theme) }
+                arrives(mut v, go, 2, 4) { mut v => tints(a, mut v, s, width) }
+                arrives(mut v, go, 3, 4) { mut v => themes(a, mut v, s, width) }
             }
             1 => {
                 banner(mut v, s, width, "Shape it", "Where the tabs go, and how round it all is.", true)
                 v.spacer("air", .Fixed(1.0), .Fixed(4.0))
-                skins(a, mut v, s, width)
-                frame_choices(a, mut v, s, width)
+                arrives(mut v, go, 0, 2) { mut v => skins(a, mut v, s, width) }
+                arrives(mut v, go, 1, 2) { mut v => frame_choices(a, mut v, s, width) }
             }
             2 => {
                 banner(mut v, s, width, "Search", "Who answers when you type a question?", false)
                 v.spacer("air", .Fixed(1.0), .Fixed(4.0))
-                engines(a, mut v, s, width, 8)
-                setting(mut v, s, "guess", "Suggestions while typing", "Your search engine is told what you type, as you type it", a.suggest_on, Row { icon: .Some(.Chat), petals: 10, room: 380.0 }, .Do { text: "suggest" })
+                arrives(mut v, go, 0, 2) { mut v => engines(a, mut v, s, width, 8) }
+                arrives(mut v, go, 1, 2) { mut v => setting(mut v, s, "guess", "Suggestions while typing", "Your search engine is told what you type, as you type it", a.suggest_on, Row { icon: .Some(.Chat), petals: 10, room: 380.0 }, .Do { text: "suggest" }) }
             }
             3 => {
                 banner(mut v, s, width, "Built in", "No extensions needed for these.", true)
                 v.spacer("air", .Fixed(1.0), .Fixed(4.0))
-                extras(a, mut v, s, true)
+                arrives(mut v, go, 0, 1) { mut v => extras(a, mut v, s, true) }
             }
-            4 => guard_step(a, mut v, s, width)
+            4 => arrives(mut v, go, 0, 1) { mut v => guard_step(a, mut v, s, width) }
             _ => {
                 banner(mut v, s, width, "All set", "Everything can be changed later in the settings.", false)
+                arrives(mut v, go, 0, 2) { mut v =>
                 heading(mut v, s, "h", "Coming from another browser?")
                 note(mut v, s, "along", "Bookmarks, history and tabs can come along, and your logins on the sites you pick.")
                 v.row("move", ui.Box { gap: 8.0 }) { mut v => tonal(mut v, s, "import", "Move in", 120.0, .Import); tonal(mut v, s, "default", "Open links in Platelet", 184.0, .Default) }
                 if !a.toast.is_empty() { note(mut v, s, "said", a.toast) }
+                }
+                arrives(mut v, go, 1, 2) { mut v =>
                 heading(mut v, s, "h2", "Good to know")
                 v.col("tips", ui.Box { gap: 12.0, pad: ui.Insets.all(20.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(24.0) }) }) { mut v =>
                     note(mut v, s, "1", "Light or Full in the address bar says which engine shows the page.")
@@ -1961,11 +1993,12 @@ fn welcome(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                     note(mut v, s, "5", "Right click a tab to pin, mute or copy it.")
                     note(mut v, s, "4", "Extensions and Bitwarden are behind the sliders at the top right.")
                 }
+                }
             }
         }
       }
         v.row("move", ui.Box { h: .Fixed(76.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
-            for i in 0..platelet.state.STEPS { v.rect("d$i", ui.Box { w: .Fixed(if i == a.step { 28.0 } else { 10.0 }), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(if i == a.step { s.primary } else { s.outline_variant }), radius: s.pill() }) }) }
+            for i in 0..platelet.state.STEPS { v.rect("d$i", ui.Box { w: .Fixed(if i == a.step { 28.0 } else { 10.0 }), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(if i == a.step { s.primary } else { s.outline_variant }), radius: s.pill(), animate: true, transition: .Curve(ui.motion.MORPH.enter) }) }); v.spring_size() }
             v.space()
             if a.step + 1 < platelet.state.STEPS { tonal(mut v, s, "skip", "Skip setup", 112.0, .Step { to: platelet.state.STEPS }) }
             if a.step > 0 { tonal(mut v, s, "back", "Back", 88.0, .Step { to: a.step - 1 }) }
