@@ -51,6 +51,7 @@ fn App.restart_for_graphics(mut a: App) -> bool {
     for i in 0..a.tabs.len() {
         if i != t && a.tabs[i].live && a.tabs[i].media { a.toast = "For WebGPU, close the other tabs that use the engine for calls, then reload."; return false }
     }
+    if a.fetching(true) { a.toast = "For WebGPU, let the download end first, then reload."; return false }
     a.tabs[t].live = false
     a.tabs[t].loud = false
     a.again = a.tabs[t].id

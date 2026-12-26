@@ -1,0 +1,36 @@
+# Looks once a week whether an engine has a newer version, and keeps one issue about it.
+name: engines
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: engines
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look, and write the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Newer engines are out
+        run: |
+          python3 .github/newer.py --test
+          python3 .github/newer.py > said
+          n=$(gh issue list --state open --author app/github-actions --search "in:title \"$TITLE\"" --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -s said ]; then
+            if [ -n "$n" ]; then gh issue edit "$n" --body-file said; else gh issue create --title "$TITLE" --body-file said; fi
+          elif [ -n "$n" ]; then gh issue close "$n" --comment "All engines are current."
+          fi

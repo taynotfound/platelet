@@ -10,6 +10,9 @@ const MAX_LIVE: u64 = 6
 const MOST_LIVE: u64 = 12
 /// Seconds until a page that had to stay is asked again, and until one that says nothing counts as awake.
 const STAYS: u64 = 60
+/// The engine is started again by itself so many times in so many seconds.
+const STOPS: u64 = 3
+const STOPS_IN: u64 = 300
 const ANSWERS: u64 = 10
 /// Height of the progress line above the page.
 const LINE: f32 = 3.0
@@ -33,6 +36,17 @@ pub enum Status {
 
 @derive(Copy, Eq)
 pub enum Helper { Off, Starting, On, Missing }
+
+/// Whether the engine for calls is behind the one that belongs to this Platelet: not, or it is, a newer
+/// one is on its way, or that waits for the next start.
+@derive(Copy, Eq)
+pub enum Newer { No, Old, Coming, Next }
+
+/// Only digits and dots, as it is written into the settings.
+fn good_version(s: str) -> bool {
+    for i in 0..s.len() { let b = s.byte(i); if !(b == 46 || b >= 48 && b <= 57) { return false } }
+    !s.is_empty() && s.len() < 20
+}
 
 /// One tab. A tab in the background keeps only its address, history and scroll position.
 pub struct Tab {
@@ -68,6 +82,8 @@ pub struct Tab {
     pub loud: bool = false
     /// A safe page with something unsafe in it.
     pub mixed: bool = false
+    /// Whether it was live when the engine stopped.
+    was_live: bool = false
     /// Asked to sleep and has until then to answer, and whether it was told that it must.
     asked: u64 = 0
     must: bool = false
@@ -186,7 +202,16 @@ pub struct Vault {
     /// A sign-in that could be saved, and whether one with another password is there.
     pub fresh: Option<platelet.chores.Login> = Option<platelet.chores.Login>.None
     pub changed: bool = false
+    /// The sign-in that was just filled in and has a one-time code, which the site will want next.
+    pub coded: Option<Coded> = Option<Coded>.None
 }
+
+/// Offered in the tab `tab` until `until`.
+pub struct Coded { pub host: str, pub name: str, pub user: str, pub tab: u64, pub until: u64 }
+
+/// Seconds that a one-time code stays on the clipboard, and that one is offered after a sign-in.
+pub const CODE_STAYS: u64 = 30
+pub const CODE_OFFERED: u64 = 120
 
 @derive(Copy)
 pub struct Shown { pub id: ui.ImageId, pub size: platelet.layout.PictureSize }
@@ -219,6 +244,8 @@ pub struct App {
     pub dead: Vec<ui.ImageId> = []
 
     pub helper: Helper = Helper.Off
+    /// When it stopped of itself lately, so that it is not started without end.
+    stops: Vec<u64> = []
     /// Lines for the full engine, sent once it is connected.
     pub out: Vec<str> = []
     /// Whether the engine's picture on screen belongs to the active tab.
@@ -233,6 +260,9 @@ pub struct App {
     pub pip: u64 = 0
     pub link: str = ""
     pub copy: Option<str> = Option.None
+    /// A code that is on the clipboard, and when it has to be gone from there. 0 is never.
+    pub lent: str = ""
+    pub lent_until: u64 = 0
     pub paste: bool = false
     pub sites: Vec<platelet.engine.Site> = []
     pub panel: bool = false
@@ -282,6 +312,12 @@ pub struct App {
     /// The engine for calls and protected video. `.Missing` until it has been fetched.
     pub media: Helper = Helper.Missing
     pub media_out: Vec<str> = []
+    /// The version of it, and whether a newer one is wanted. And the last WebKit that ran.
+    pub media_version: str = ""
+    pub media_new: Newer = Newer.No
+    /// The one before lies beside it, for nobody any more.
+    pub drop_media: bool = false
+    pub webkit: str = ""
     pub media_wake: i32 = -1
     pub media_ready: bool = false
     /// Sites to open with WebGPU, and whether the engine for calls was started for them.
@@ -308,6 +344,7 @@ pub struct App {
     pub window_is: bool = false
     pub find: Finder = Finder {}
     pub fetches: Vec<Fetch> = []
+    pub parting: Parting = Parting.No
     pub past: Past = Past {}
     pub tab_menu: Option<TabMenu> = Option.None
     pub spot: Option<Spot> = Option.None
@@ -517,6 +554,10 @@ pub enum Msg {
     ClearData
     ForgetData
     StopFetch { seq: u64 }
+    FetchAgain { ix: u64 }
+    /// The window is to close, and what the reader says about it while a download runs.
+    Part
+    PartWhen { how: Parting }
     OpenFile { path: str }
     ClearFetches
     Print
@@ -645,6 +686,10 @@ pub enum Msg {
     VaultEmail { change: ui.FieldChange }
     VaultCode { change: ui.FieldChange }
     Fill { ix: u64 }
+    /// Copies the one-time code of a login that was found.
+    OneTime { ix: u64 }
+    /// The same for the one that was just filled in, or not.
+    OneTimeNow { yes: bool }
     Idle
     ToastGone
     Wire
@@ -1021,6 +1066,7 @@ fn App.settings_text(a: App) -> str {
     text.push("signal ${bit(a.signal_on)}\n")
     text.push("size ${a.size}\n")
     if a.tab_age > 0 { text.push("tab-age ${a.tab_age}\n") }
+    if !a.webkit.is_empty() { text.push("webkit ${a.webkit}\n") }
     if !a.aside.url.is_empty() { text.push("side-page ${a.aside.url}\n") }
     text.push("side-width ${a.aside.width.to_u32()}\n")
     text.push("side-left ${if a.aside.left { "1" } else { "0" }}\n")
@@ -1095,6 +1141,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "sweep" => a.sweep_on = on
             "act" => a.act = on
             "signal" => a.signal_on = on
+            "webkit" => { if good_version(value) { a.webkit = value.clone() } }
             "size" => { a.size = good_size(value) }
             "container-next" => { a.jars = []; a.jar_next = std.num.max<u64>(std.num.parse_u64(value) ?? 3, 1) }
             "container" => {
@@ -1180,6 +1227,19 @@ fn App.chore(mut a: App, move c: platelet.chores.Chore) {
 fn App.ask(mut a: App, move q: platelet.chores.Ask) {
     a.asks.push(move q)
     a.chores_due += 1
+}
+
+/// Whether the code of the sign-in just filled in is offered now.
+pub fn App.code_offered(a: App) -> bool {
+    a.vault.coded is .Some(c) && c.tab == a.tabs[a.active].id && a.now < c.until
+}
+
+/// Takes a lent code off the clipboard again, which holds `there` now. What was copied since then stays.
+pub fn App.take_back(mut a: App, there: str) -> bool {
+    let ours = !a.lent.is_empty() && there == a.lent
+    a.lent = ""
+    a.lent_until = 0
+    ours
 }
 
 /// Forgets the open vault. Only the address and server stay filled in.
@@ -1504,8 +1564,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Home => a.visit(platelet.url.HOME)
         .FocusBar => { if a.slim() { let now = a.tabs[a.active].url.clone(); a.open_deck(.Open, if now == platelet.url.HOME { "" } else { now }, mut cmds); return }; a.editing = true; a.omni.select_all(); cmds.focus(omni_id()) }
         .NewTab => { a.new_tab(); if a.slim() { a.open_deck(.Open, "", mut cmds); return }; a.editing = true; cmds.focus(omni_id()) }
-        .CloseTab { ix } => { if !a.close_tab(ix) { cmds.quit() } }
-        .CloseActive => { let ix = a.active; if !a.close_tab(ix) { cmds.quit() } }
+        .CloseTab { ix } => { if !a.close_tab(ix) { a.part() } }
+        .CloseActive => { let ix = a.active; if !a.close_tab(ix) { a.part() } }
         .Pick { ix } => a.pick(ix)
         .NextTab => { a.pick(a.next_here(1)) }
         .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
@@ -1703,6 +1763,17 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if ix >= a.vault.found.len() || !(a.status is .Web) { return }
             let line = "fill ${a.tabs[a.active].id} ${a.vault.host}\t${platelet.web.escape(a.vault.found[ix].user)}\t${platelet.web.escape(a.vault.found[ix].pass)}"
             a.tell(line)
+            a.vault.coded = if a.vault.found[ix].code {
+                .Some(Coded { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone(), tab: a.tabs[a.active].id, until: a.now + CODE_OFFERED })
+            } else { .None }
+        }
+        .OneTime { ix } => {
+            if ix >= a.vault.found.len() || !a.vault.found[ix].code { return }
+            a.ask(.OneTime { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone() })
+        }
+        .OneTimeNow { yes } => {
+            let c = std.mem.replace(mut a.vault.coded, Option<Coded>.None) ?? return
+            if yes { a.ask(.OneTime { host: c.host.clone(), name: c.name.clone(), user: c.user.clone() }) }
         }
         .AddonField { change } => { let _ = a.addons.field.apply_change(change) }
         .AddonFind { slug } => {
@@ -1753,8 +1824,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.helper is .On { a.push_light_sites() }
         }
         .Idle => {
-            if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() { a.out.push("quit") }
-            if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy { a.media_out.push("quit") }
+            if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() && !a.fetching(false) { a.out.push("quit") }
+            if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy && !a.fetching(true) { a.media_out.push("quit") }
         }
         .ToastGone => a.toast = ""
         rest => a.more(move rest, mut cmds)
@@ -1875,7 +1946,8 @@ pub fn App.accept_failure(mut a: App, why: str) {
 pub fn App.engine_gone(mut a: App, never_ran: bool) {
     let shown = a.status is .Web && !a.tabs[a.active].media
     a.pip = 0
-    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
+    a.cut_fetches(false)
+    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }
     if never_ran { a.toast = "The full engine could not start. Pages open in the light engine only." }
@@ -1884,9 +1956,25 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     a.passkeys_gone(false)
     a.menu = .None
     a.framed = false
-    if !shown { return }
+    if !never_ran && a.revive(shown) || !shown { return }
     if never_ran { a.tabs[a.active].full = false; a.load(0) }
-    else { a.status = .Failed { why: "The web engine stopped." } }
+    else { a.status = .Failed { why: "The web engine stopped several times in a row. Reload the page to try once more." } }
+}
+
+/// Starts the engine again after it stopped of itself, and brings back the page in front and those that
+/// are to be heard from. The others come when they are looked at. False when it stops again and again.
+fn App.revive(mut a: App, shown: bool) -> bool {
+    a.stops = [t for t in a.stops if a.now < t + STOPS_IN]
+    if a.stops.len() >= STOPS { return false }
+    a.stops.push(a.now)
+    for i in 0..a.tabs.len() {
+        if !a.tabs[i].full || a.tabs[i].media || i == a.active || !(a.tabs[i].pinned || a.listens(i)) || a.tabs[i].alone { continue }
+        if !a.tabs[i].was_live { continue }
+        a.tabs[i].live = true
+        a.tell("load ${a.tabs[i].id} ${a.tabs[i].url}")
+    }
+    if shown { a.page_full = false; a.go_full(); a.toast = "The web engine stopped. Your page was loaded again." }
+    true
 }
 
 pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
@@ -1935,6 +2023,15 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
             a.find_logins()
             a.passkey_vault()
         }
+        .OneTime { code } => {
+            // The vault may have been locked in the meantime.
+            if !(a.vault.state is .Open) { return }
+            if code.is_empty() { a.toast = "Bitwarden has no usable code for this login."; return }
+            a.lent = code.clone()
+            a.lent_until = a.now + CODE_STAYS
+            a.copy = .Some(move code)
+            a.toast = "Code copied. It leaves the clipboard in $CODE_STAYS seconds."
+        }
         .Offered { login, word } => {
             if word != "new" && word != "changed" { return }
             a.vault.changed = word == "changed"
@@ -1950,7 +2047,8 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .EngineGone => {}
         .MediaGone => {}
         .PushGone => {}
-        .MediaReady => { a.offer = .None; a.media = .Off; a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
+        .MediaReady => { a.offer = .None; a.media = .Off; a.media_version = platelet.chores.MEDIA_VERSION.clone(); a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
+        .MediaNext { ok } => { a.media_new = if ok { .Next } else { .Old }; if ok { a.toast = "A newer engine for calls is here. It is used when Platelet starts again." } }
         .MediaFailed { why } => a.offer = .Failed { why: move why }
         .Carried { lines } => a.carried(lines)
         .Given { what, paths } => a.given(what, paths)
@@ -2142,6 +2240,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
             if a.extras.block && (!ready || old) { a.update_lists() }
         }
         .Ready => {}
+        .Version { text } => { if text != a.webkit && good_version(text) { a.webkit = move text; a.save() } }
         .Frame { .. } => {}
         .AsideFrame { .. } => {}
         .Picked { .. } => {}

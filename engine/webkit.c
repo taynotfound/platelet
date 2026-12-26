@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -49,6 +50,7 @@ typedef struct {
     char *posted; // where the page last sent a form
     bool hushed; // the reader wants no more questions from this page
     char *sought; // what is searched for in the page
+    char *vouched; // the certificate that was let through last, as it is named in `decided`
     bool filtered; // the ad filter is on
     bool gpu; // the page has asked for WebGPU
 } View;
@@ -365,6 +367,7 @@ static void on_progress(WebKitWebView *web, GParamSpec *p, gpointer u) {
 }
 
 static void set_filter(View *v);
+static void note_place(View *v);
 static void obey_site(View *v, const char *url);
 
 static View *open_view(int id, const char *url, View *from, bool alone, int jar);
@@ -380,7 +383,7 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
         webkit_web_view_stop_loading(web);
         return;
     }
-    if (event == WEBKIT_LOAD_FINISHED) say("done %d", v->id);
+    if (event == WEBKIT_LOAD_FINISHED) { say("done %d", v->id); note_place(v); }
     if (event == WEBKIT_LOAD_STARTED) say("start %d", v->id);
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_COMMITTED) pip_drop(web);
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED || event == WEBKIT_LOAD_COMMITTED) { set_filter(v); if (!v->own) obey_site(v, webkit_web_view_get_uri(web)); }
@@ -414,12 +417,64 @@ static gboolean on_fail(WebKitWebView *web, WebKitLoadEvent event, char *uri, GE
     return TRUE;
 }
 
+// A certificate that nobody known vouches for, such as a router's own. The reader may take this very one
+// for this site: `decided cert:SUM HOST 1`. A site that once asked for safe connections only (HSTS) is out
+// of the question, and only WebKit's store knows that, so the answer comes a little later.
+typedef struct { int id; char *uri, *host, *kind; GTlsCertificate *cert; WebKitWebContext *context; } Doubt;
+static bool may(const char *kind, const char *url, bool usual);
+
+static void on_strict(GObject *o, GAsyncResult *r, gpointer u) {
+    Doubt *d = u;
+    GError *error = NULL;
+    GList *all = webkit_website_data_manager_fetch_finish(WEBKIT_WEBSITE_DATA_MANAGER(o), r, &error);
+    // Where that cannot be told, the careful answer counts.
+    bool strict = error != NULL;
+    for (GList *l = all; l; l = l->next) {
+        const char *name = webkit_website_data_get_name(l->data);
+        size_t n = strlen(name), h = strlen(d->host);
+        if (h >= n && !strcmp(d->host + h - n, name) && (h == n || d->host[h - n - 1] == '.')) strict = true;
+    }
+    if (g_hostname_is_ip_address(d->host)) strict = false;
+    View *v = find(d->id);
+    if (!v || !v->web) { }
+    else if (strict) {
+        say("failed-at %d %s", v->id, d->uri);
+        say("fail %d The site's certificate is not valid. The site asked for safe connections only, so there is no way around that.", v->id);
+    }
+    // Once in a page is enough: if WebKit refuses it all the same, the reader hears of it.
+    else if (may(d->kind, d->uri, false) && g_strcmp0(v->vouched, d->kind)) {
+        g_free(v->vouched);
+        v->vouched = g_strdup(d->kind);
+        webkit_web_context_allow_tls_certificate_for_host(d->context, d->cert, d->host);
+        webkit_web_view_load_uri(v->web, d->uri);
+    }
+    else say("stopped %d %s %s", v->id, d->kind, d->uri);
+    g_clear_error(&error);
+    g_list_free_full(all, (GDestroyNotify)webkit_website_data_unref);
+    g_object_unref(d->cert); g_object_unref(d->context);
+    g_free(d->uri); g_free(d->host); g_free(d->kind); g_free(d);
+}
+
 static gboolean on_tls(WebKitWebView *web, char *uri, GTlsCertificate *c, GTlsCertificateFlags flags, gpointer u) {
-    (void)c; (void)flags; (void)u;
+    (void)flags; (void)u;
     View *v = view_of(web);
-    if (v && guard_failed(web, uri)) return TRUE;
-    if (v) say("failed-at %d %s", v->id, uri);
-    if (v) say("fail %d The site's certificate is not valid, so the connection is not safe.", v->id);
+    if (!v || guard_failed(web, uri)) return TRUE;
+    GUri *at = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
+    GByteArray *raw = NULL;
+    g_object_get(c, "certificate", &raw, NULL);
+    if (at && g_uri_get_host(at) && raw) {
+        char *sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, raw->data, raw->len);
+        WebKitWebContext *context = webkit_web_view_get_context(web);
+        Doubt *d = g_new(Doubt, 1);
+        *d = (Doubt){ v->id, g_strdup(uri), g_strdup(g_uri_get_host(at)), g_strconcat("cert:", sum, NULL), g_object_ref(c), g_object_ref(context) };
+        g_free(sum);
+        webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context), WEBKIT_WEBSITE_DATA_HSTS_CACHE, NULL, on_strict, d);
+    } else {
+        say("failed-at %d %s", v->id, uri);
+        say("fail %d The site's certificate is not valid, so the connection is not safe.", v->id);
+    }
+    if (raw) g_byte_array_unref(raw);
+    if (at) g_uri_unref(at);
     return TRUE;
 }
 
@@ -1215,7 +1270,12 @@ static gboolean on_destination(WebKitDownload *d, char *name, gpointer u) {
     const char *asked = g_object_get_data(G_OBJECT(d), "name");
     char *path = place_for(asked ? asked : name);
     webkit_download_set_destination(d, path);
-    say("dl %d start %s", GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "seq")), path);
+    int seq = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "seq"));
+    say("dl %d start %s", seq, path);
+    // What a form was sent for, or what a page made itself, does not come again by its address.
+    WebKitURIRequest *q = webkit_download_get_request(d);
+    const char *how = q ? webkit_uri_request_get_http_method(q) : NULL, *from = q ? webkit_uri_request_get_uri(q) : NULL;
+    if (from && on_web(from) && (!how || !strcmp(how, "GET"))) say("dl %d from %s %s", seq, g_object_get_data(G_OBJECT(d), "alone") ? "alone" : "kept", from);
     g_free(path);
     return TRUE;
 }
@@ -1241,9 +1301,10 @@ static void on_fetched(WebKitDownload *d, gpointer u) {
 }
 
 static void on_download(WebKitWebContext *c, WebKitDownload *d, gpointer u) {
-    (void)c; (void)u;
+    (void)u;
     static int last;
     int seq = ++last;
+    if (c == lone) g_object_set_data(G_OBJECT(d), "alone", d);
     g_object_set_data(G_OBJECT(d), "seq", GINT_TO_POINTER(seq));
     g_object_set_data_full(G_OBJECT(d), "told", g_new0(gint64, 1), g_free);
     for (int i = 0; i < 64; i++) if (!fetching[i]) { fetching[i] = g_object_ref(d); break; }
@@ -1714,6 +1775,7 @@ static void close_view(View *v) {
     pip_drop(v->web);
     g_free(v->sought);
     g_free(v->posted);
+    g_free(v->vouched);
     gtk_widget_destroy(v->window);
     memset(v, 0, sizeof *v);
 }
@@ -1988,6 +2050,11 @@ static void keep_nap(View *v) {
     g_bytes_unref(bytes);
     webkit_web_view_session_state_unref(state);
 }
+
+// Notes where a page is while it runs, so that it comes back there if this engine stops.
+static void note_place(View *v) { if (v && v->web && !v->own && !v->alone && v != aside && v->id) keep_nap(v); }
+static void forget_place(View *v) { char *file = nap_file(v->id); unlink(file); g_free(file); if (lone_naps) g_hash_table_remove(lone_naps, GINT_TO_POINTER(v->id)); }
+static gboolean note_places(gpointer u) { (void)u; note_place(active); note_place(beside); return G_SOURCE_CONTINUE; }
 
 // Wakes page `v` where it was. False when it never slept, or was elsewhere than `url`.
 static bool wake(View *v, const char *url) {
@@ -2465,6 +2532,14 @@ static void run(char *line) {
         g_strfreev(part);
         return;
     }
+    if (!strcmp(c, "dl-again")) {
+        const char *url = strchr(rest, ' ');
+        if (!url || !on_web(url + 1)) return;
+        guard_settle();
+        WebKitDownload *d = webkit_web_context_download_uri(*rest == 'a' ? private_context() : context, url + 1);
+        g_object_unref(d);
+        return;
+    }
     if (!strcmp(c, "dl-stop")) {
         for (int i = 0; i < 64; i++) if (fetching[i] && GPOINTER_TO_INT(g_object_get_data(G_OBJECT(fetching[i]), "seq")) == atoi(rest)) { webkit_download_cancel(fetching[i]); break; }
         return;
@@ -2572,7 +2647,7 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "show")) {
-        if (active && active != v) focus(active, false);
+        if (active && active != v) { focus(active, false); note_place(active); }
         int other = 0, left = 0;
         sscanf(arg, "%d %d", &other, &left);
         View *had = beside;
@@ -2599,7 +2674,7 @@ static void run(char *line) {
         if (path) save_icon(v, path + 1);
         return;
     }
-    if (!strcmp(c, "close")) close_view(v);
+    if (!strcmp(c, "close")) { forget_place(v); close_view(v); }
     else if (!strcmp(c, "shield")) guard_tell(v->web, id);
     else if (!strcmp(c, "hand")) hand(v, arg);
     else if (!strcmp(c, "picked")) webkit_web_view_evaluate_javascript(v->web, "String(getSelection()).slice(0, 100000)", -1, WORLD, NULL, NULL, on_picked, GINT_TO_POINTER(id));
@@ -2742,6 +2817,10 @@ int main(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], "fetch")) return fetch_main(argv[2], argv[3], argv[4]);
     if (argc != 2) { fprintf(stderr, "usage: platelet-webkit FOLDER\n"); return 2; }
     signal(SIGPIPE, SIG_IGN);
+    // Many systems store a crashed program's memory, whatever the usual limit says. With pages in it that
+    // takes ten seconds and more, in which the browser waits, and puts what was on them on the disk. A
+    // limit of one byte is the kernel's word for none. The page processes inherit it.
+    if (!g_getenv("PLATELET_CORE")) setrlimit(RLIMIT_CORE, &(struct rlimit){ 1, 1 });
     struct sockaddr_un to = { .sun_family = AF_UNIX };
     char *frames = g_build_filename(argv[1], "frames", NULL);
     if (snprintf(to.sun_path, sizeof to.sun_path, "%s/s", argv[1]) >= (int)sizeof to.sun_path) { fprintf(stderr, "platelet-webkit: path too long\n"); return 1; }
@@ -2781,6 +2860,8 @@ int main(int argc, char **argv) {
     g_io_channel_set_encoding(in, NULL, NULL);
     g_io_channel_set_flags(in, G_IO_FLAG_NONBLOCK, NULL);
     g_io_add_watch(in, G_IO_IN | G_IO_HUP, on_input, NULL);
+    g_timeout_add_seconds(20, note_places, NULL);
+    say("version %u.%u.%u", webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version());
     say("ready");
     gtk_main();
     forget_again();

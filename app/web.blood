@@ -9,6 +9,8 @@ pub struct Menu { pub x: f32, pub y: f32, pub w: f32, pub items: Vec<Item> }
 
 pub enum Event {
     Ready
+    /// Which WebKit it is.
+    Version { text: str }
     Frame { id: u64, buffer: u64, w: u64, h: u64 }
     /// A picture of the page in the side panel.
     AsideFrame { id: u64, buffer: u64, w: u64, h: u64 }
@@ -158,6 +160,7 @@ pub fn parse(line: str) -> Event {
     let kind = word(mut rest)
     match kind {
         "ready" => return .Ready
+        "version" => return .Version { text: move rest }
         "push-live" | "push-made" | "push-fail" | "push-msg" | "push-click" | "push-ask" | "push-drop" | "push-note" | "push-took" | "push-off" | "push-open" | "push-front" => return .Push { line: line.clone() }
         "menu-close" => return .MenuClosed
         "ext-open" => return .AddonOpens { url: move rest }

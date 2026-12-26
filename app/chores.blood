@@ -1,7 +1,8 @@
 /// Slow work beside page loads: the engine process, ad lists, Bitwarden and saved settings.
 namespace platelet.chores
 
-pub struct Login { pub name: str, pub user: str, pub pass: str }
+/// `code` says that Bitwarden has one-time codes for it too.
+pub struct Login { pub name: str, pub user: str, pub pass: str, pub code: bool = false }
 
 pub enum Vault {
     SignedOut
@@ -17,6 +18,8 @@ pub struct Account { pub server: str, pub email: str, pub password: str, pub cod
 pub enum Ask {
     Unlock { account: Account }
     Find { host: str }
+    /// The one-time code of a sign-in that was found for `host`.
+    OneTime { host: str, name: str, user: str }
     /// Is this sign-in in the vault already?
     Offer { login: Login }
     /// Puts it there. `name` is the site.
@@ -66,6 +69,8 @@ pub enum Chore {
     DropAddon { path: str }
     /// Fetches the engine for calls into folder `to`.
     GetMedia { to: str }
+    /// Fetches the engine for calls beside an older one, which stays in use until Platelet starts again.
+    NewMedia { to: str }
     /// Hands a link or a file to the program the desktop has for it.
     Outside { what: str }
     /// Which other browsers are there.
@@ -97,6 +102,8 @@ pub enum Done {
     PushGone
     MediaReady
     MediaFailed { why: str }
+    /// The newer one is there, or did not come.
+    MediaNext { ok: bool }
     Around { found: platelet.borrow.Found }
     Carried { lines: Vec<str> }
     /// Files were written, or not if `paths` is empty.
@@ -121,6 +128,8 @@ pub enum Done {
     Logins { host: str, found: Vec<Login> }
     /// "new", "known" or "changed".
     Offered { login: Login, word: str }
+    /// "" if there is none.
+    OneTime { code: str }
     Kept { host: str, why: str }
     Passkey { seq: u64, lines: Vec<str> }
     AddonFound { addon: Addon }
@@ -151,7 +160,7 @@ pub struct Way {
 }
 
 /// Whether a chore reaches out to the web.
-pub fn outward(c: Chore) -> bool { c is .Lists { .. } || c is .Source { .. } || c is .Guess { .. } || c is .FindAddon { .. } || c is .GetAddon { .. } || c is .GetMedia { .. } || c is .Trade { .. } || c is .Join { .. } || c is .Part { .. } || c is .BadHosts { .. } }
+pub fn outward(c: Chore) -> bool { c is .Lists { .. } || c is .Source { .. } || c is .Guess { .. } || c is .FindAddon { .. } || c is .GetAddon { .. } || c is .GetMedia { .. } || c is .NewMedia { .. } || c is .Trade { .. } || c is .Join { .. } || c is .Part { .. } || c is .BadHosts { .. } }
 
 struct Pulled { ok: bool, why: str = "", body: Vec<u8> = [] }
 
@@ -512,8 +521,8 @@ pub fn signed_in(line: str) -> Done {
 pub fn login_of(line: str) -> Option<Login> {
     if !line.starts_with("login ") { return .None }
     let p = parts(line[6..line.len()].clone())
-    if p.len() != 3 { return .None }
-    .Some(Login { name: platelet.web.unescape(p[0]), user: platelet.web.unescape(p[1]), pass: platelet.web.unescape(p[2]) })
+    if p.len() != 3 && p.len() != 4 { return .None }
+    .Some(Login { name: platelet.web.unescape(p[0]), user: platelet.web.unescape(p[1]), pass: platelet.web.unescape(p[2]), code: p.len() == 4 && p[3] == "1" })
 }
 
 fn sealed(l: Login) -> str { "${platelet.web.escape(l.name)}\t${platelet.web.escape(l.user)}\t${platelet.web.escape(l.pass)}" }
@@ -549,9 +558,14 @@ fn session(program: str, mut way: str, move first: Account, asks: std.sync.Chann
                 let found: Vec<Login> = []
                 while answer(mut p, mut unread) is .Some(l) {
                     if l == "end" { break }
-                    if login_of(l) is .Some(one) { found.push(Login { name: one.name.clone(), user: one.user.clone(), pass: one.pass.clone() }) }
+                    if login_of(l) is .Some(one) { found.push(Login { name: one.name.clone(), user: one.user.clone(), pass: one.pass.clone(), code: one.code }) }
                 }
                 going = done.try_send(.Logins { host: host.clone(), found: move found }) is .Ok(_)
+            }
+            .OneTime { host, name, user } => {
+                p.write_all(std.bytes.of_str("code ${platelet.web.escape(host)}\t${platelet.web.escape(name)}\t${platelet.web.escape(user)}\n")) catch { _ => {} }
+                let l = answer(mut p, mut unread) ?? ""
+                going = done.try_send(.OneTime { code: if l.starts_with("code ") { l[5..l.len()].clone() } else { "" } }) is .Ok(_)
             }
             .Offer { login } => {
                 p.write_all(std.bytes.of_str("offer ${sealed(login)}\n")) catch { _ => {} }
@@ -606,6 +620,7 @@ pub fn vault(program: str, asks: std.sync.Channel<Ask>, done: std.sync.Channel<D
                 if !session(program, mut way, move first, asks, done) { return }
             }
             .Find { host } => { if done.try_send(.Logins { host: host.clone(), found: [] }) is .Err(_) { return } }
+            .OneTime { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Offer { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Keep { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Passkey { seq, .. } => { if done.try_send(.Passkey { seq, lines: ["error The vault is locked.".clone()] }) is .Err(_) { return } }
@@ -619,6 +634,26 @@ pub fn vault(program: str, asks: std.sync.Channel<Ask>, done: std.sync.Channel<D
 const MEDIA: str = "https://github.com/castlabs/electron-releases/releases/download/v45.5.0%2Bwvcus/electron-v45.5.0%2Bwvcus-linux-x64.zip"
 const MEDIA_SUM: str = "e935b347a661ad4f12714fae91bdc63d3be650bc2742d20485114f13a600914f"
 
+/// What its file `version` says. .github/newer.py reads this and the lines above.
+pub const MEDIA_VERSION: str = "45.5.0+wvcus"
+
+/// The version of the engine for calls in a folder, or "" if there is none that could run.
+pub fn media_version(folder: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$folder/electron") catch { _ => false }) { return "" }
+    (std.sys.Fs.read_text("$folder/version") catch { _ => "" }).trim().clone()
+}
+
+/// Puts a newer engine for calls in the place of the old one, if one was fetched. Only for the start,
+/// before it runs. The old one stays beside it until the next start, as another profile may use it.
+/// True when there is one to throw away.
+pub fn swap_media(to: str, want: str) -> bool needs { std.sys.Fs } {
+    let had = std.sys.Fs.exists("$to.old") catch { _ => false }
+    if had || media_version("$to.next") != want || media_version(to) == want { return had }
+    std.sys.Fs.rename(to, "$to.old") catch { _ => return false }
+    std.sys.Fs.rename("$to.next", to) catch { _ => { std.sys.Fs.rename("$to.old", to) catch { _ => {} } } }
+    false
+}
+
 /// Runs a program to its end and says whether it was content.
 fn go(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command(program)
@@ -630,6 +665,22 @@ fn go(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
     ok
 }
 
+/// The same for one that takes minutes. It ends with Platelet, which would otherwise wait for it.
+fn go_long(program: str, move args: Vec<str>) -> bool needs { std.sys.Process, std.tasks.Tasks } {
+    let cmd = std.sys.command(program)
+    for a in move args { cmd.args.push(move a) }
+    let options = std.sys.SpawnOptions.piped()
+    options.stdout = .Null
+    options.stderr = .Null
+    let p = std.sys.spawn_io(cmd, options) catch { _ => return false }
+    while true {
+        p = std.sys.IoChild.abort_if_cancelled(move p) ?? return false
+        let end = p.wait_within(300_000_000) catch { _ => { p.abort(); return false } }
+        if end is .Some(how) { let _ = p.wait() catch { _ => return how is .Code { code } && code == 0 }; return how is .Code { code } && code == 0 }
+    }
+    false
+}
+
 /// Runs a program in the terminal's place and gives its answer back.
 pub fn replace_with(program: str, move args: Vec<str>) -> u8 needs { std.sys.Process } {
     let cmd = std.sys.command(program)
@@ -639,19 +690,27 @@ pub fn replace_with(program: str, move args: Vec<str>) -> u8 needs { std.sys.Pro
     end
 }
 
-fn get_media(helper: str, to: str, way: Way) -> Done needs { std.sys.Fs, std.sys.Process } {
+fn get_media(helper: str, to: str, way: Way) -> Done needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let fresh = "$to.new"
     std.sys.Fs.remove_tree(fresh) catch { _ => {} }
     std.sys.Fs.make_dir_all(platelet.url.folder(to)) catch { _ => return .MediaFailed { why: "The folder for it could not be made." } }
     let args: Vec<str> = ["fetch", MEDIA.clone(), MEDIA_SUM.clone(), fresh.clone()]
     if !way.door.is_empty() { args.push(way.door.clone()) }
-    if !go(helper, move args) {
+    if !go_long(helper, move args) {
         std.sys.Fs.remove_tree(fresh) catch { _ => {} }
         return .MediaFailed { why: "It could not be fetched. Check the connection and the free space." }
     }
     std.sys.Fs.remove_tree(to) catch { _ => {} }
     std.sys.Fs.rename(fresh, to) catch { _ => return .MediaFailed { why: "It could not be put in place." } }
     .MediaReady
+}
+
+/// The fetching checks the sum, and what it says of itself is checked here.
+fn new_media(helper: str, to: str, way: Way) -> Done needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let got = get_media(helper, "$to.next", way)
+    let ok = got is .MediaReady && media_version("$to.next") == MEDIA_VERSION
+    if !ok { std.sys.Fs.remove_tree("$to.next") catch { _ => {} } }
+    .MediaNext { ok }
 }
 
 /// Lets the engine's program look at other browsers. It writes into a file that is gone again at once.
@@ -735,7 +794,7 @@ fn backdrop(path: str, max_w: u32) -> Done needs { std.sys.Fs } {
 fn pack(to: str, config: str, data: str) -> Done needs { std.sys.Fs } {
     let files: Vec<platelet.keep.Kept> = []
     for name in ["settings", "keys", "filters.txt"] { let text = std.sys.Fs.read_text("$config/$name") catch { _ => continue }; files.push(platelet.keep.Kept { name: name.clone(), text }) }
-    let text = std.sys.Fs.read_text("$data/bookmarks") catch { _ => "" }
+    let text = read_whole("$data/bookmarks")
     files.push(platelet.keep.Kept { name: "bookmarks", text })
     let sites = std.sys.Fs.list("$data/sites") catch { _ => [] }
     for f in sites { let text = std.sys.Fs.read_text("$data/sites/${f.name}") catch { _ => continue }; files.push(platelet.keep.Kept { name: "sites/${f.name}", text }) }
@@ -815,8 +874,56 @@ pub fn write_private(path: str, text: str) needs { std.sys.Fs } {
     std.sys.Fs.rename(tmp, path) catch { _ => {} }
 }
 
+/// Whether a file came through. One that a power cut caught may be empty, or hold zeros.
+fn came_through(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) == 0 { return false } }
+    !text.is_empty()
+}
+
+/// Reads what [[write_whole]] wrote. If it is broken or gone, the copy of the time before takes its place.
+pub fn read_whole(path: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+    if came_through(text) { return text }
+    let old = std.sys.Fs.read_text("$path.old") catch { _ => "" }
+    if !came_through(old) { return "" }
+    // Some of these are read by others too, so it is put back at once.
+    std.sys.Fs.copy_file("$path.old", "$path.back") catch { _ => return old }
+    std.sys.Fs.rename("$path.back", path) catch { _ => {} }
+    old
+}
+
+/// Writes a file whole or not at all, and keeps the one before as its only copy, "PATH.old". Empty text
+/// is meant to leave nothing, so the copy goes too. `mark` keeps two that write at once apart.
+pub fn write_whole(path: str, text: str, mark: str) needs { std.sys.Fs } {
+    let tmp = "$path.$mark"
+    let safe = true
+    std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { _ => safe = false }
+    // On the disk before it takes the name, or a power cut could leave the name with nothing behind it.
+    if safe {
+        try {
+            let fd = std.sys.Fs.open(tmp, .Read)?
+            std.sys.Fs.sync(fd, .Stable) catch { _ => {} }
+            std.sys.Fs.close(move fd) catch { _ => {} }
+        } catch { _ => safe = false }
+    }
+    if !safe { std.sys.Fs.remove(tmp) catch { _ => {} }; return }
+    let had = came_through(std.sys.Fs.read_text(path) catch { _ => "" })
+    if text.is_empty() { std.sys.Fs.remove("$path.old") catch { _ => {} } }
+    else if had {
+        // Both change places in one step, so that the name is never without a file.
+        let swapped = true
+        std.sys.Fs.exchange(tmp, path) catch { _ => swapped = false }
+        if swapped { std.sys.Fs.rename(tmp, "$path.old") catch { _ => {} }; return }
+        std.sys.Fs.rename(path, "$path.old") catch { _ => {} }
+    }
+    std.sys.Fs.rename(tmp, path) catch { _ => {} }
+}
+
+/// The files that a copy is kept of.
+fn has_copy(path: str) -> bool { for n in ["/settings", "/tabs", "/bookmarks", "/bookmarks-gone", "/history"] { if path.ends_with(n) && !path.contains("/sites/") { return true } }; false }
+
 /// Does one piece of work. `helper` starts the full engine's program.
-pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     match c {
         .Lists { to, own, file } => lists(to, own, file, way)
         .BadHosts { from, to } => bad_hosts(from, to, way)
@@ -841,6 +948,7 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         .Part { dir, me } => { let _ = go(helper, sync_args("leave", dir, me, way)); Done.Nothing }
         .Tint { want, config, home, desktop, dark, known } => .Tint { found: platelet.tint.find(want, config, home, desktop, dark, known) }
         .GetMedia { to } => get_media(helper, to, way)
+        .NewMedia { to } => new_media(helper, to, way)
         .Outside { what } => { if go("xdg-open", [what.clone()]) { Done.Nothing } else { .Said { text: "No program on this computer opens that." } } }
         .Around { home, config, cache } => .Around { found: platelet.borrow.read_found(moved(helper, cache, ["find", home.clone(), config.clone()])) }
         .Bring { home, config, cache, path, what, quiet } => {
@@ -879,6 +987,7 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
             .Given { what: what.clone(), paths }
         }
         .Save { path, text } => {
+            if has_copy(path) { write_whole(path, text, "new"); return .Nothing }
             let tmp = "$path.new"
             std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { _ => return .Nothing }
             std.sys.Fs.rename(tmp, path) catch { _ => {} }
