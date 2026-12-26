@@ -1,0 +1,114 @@
+/// The engine for ordinary pages: Hemoglobin, a program of its own that draws whole pages with little memory. Heavy
+/// sites stay with the full engine, and so does everything that this one could not keep to itself.
+namespace platelet.state
+
+/// Its questions and downloads count from here, up to those of the engine for calls.
+const SWIFT_NUMBERS: u64 = 500_000_000
+
+pub struct Swift {
+    pub state: Helper = Helper.Missing
+    pub out: Vec<str> = []
+    pub wake: i32 = -1
+    pub ready: bool = false
+    /// The settings as it knows them.
+    told: Vec<str> = []
+    /// When it stopped of itself lately.
+    stops: Vec<u64> = []
+}
+
+/// Whether the page at `url` may go to it from the active tab. It has one store for all tabs, uses the computer's own
+/// names for hosts, and knows no proxy.
+fn App.swift_fits(a: App, url: str) -> bool {
+    let t = a.active
+    !(a.swift.state is .Missing) && platelet.keep.on_web(url) && !platelet.url.blood(url) && !a.tabs[t].alone && a.tabs[t].jar == 0
+        && !a.routed() && a.dns.is_empty() && !a.sweep_on && !a.steered() && a.win.n == 0 && a.pair_of(a.tabs[t].id) is .None
+}
+
+fn App.for_swift(a: App, line: str) -> bool {
+    let p = line.replace("\t", " ").split(" ")
+    if p.len() < 2 { return false }
+    let n = std.num.parse_u64(p[1]) ?? return false
+    if p[0] == "answer" || p[0] == "dl-stop" { return n >= SWIFT_NUMBERS && n < MEDIA_NUMBERS }
+    a.tabs.any({ t => t.id == n && t.swift })
+}
+
+fn App.tell_swift(mut a: App, line: str) {
+    if a.swift.state is .Missing { return }
+    if a.swift.state is .Off {
+        a.swift.state = .Starting
+        a.swift.out = []
+        a.swift.told = []
+        if !a.scripts.is_empty() { a.swift.out.push("ads-script ${a.scripts}/ads.js"); a.swift.out.push("typed-script ${a.scripts}/typed.js") }
+        a.swift_settings()
+    }
+    if line.starts_with("print ") || line.starts_with("inspect ") { a.toast = "That takes the full engine: click the engine's name beside the address first."; return }
+    a.swift.out.push(line.clone())
+}
+
+/// Tells it the settings that are different from what it heard last.
+pub fn App.swift_settings(mut a: App) {
+    if a.swift.state is .Missing | .Off { return }
+    let k = std.num.max<f32>(a.scale, 1.0)
+    let light = "light-sites"
+    for s in a.sites { if s.engine == .Light && s.mine { light.push(" "); light.push(s.host) } }
+    let now: Vec<str> = [
+        "dense $k", "size ${(a.page_w() * k).to_u32()} ${(a.page_h() * k).to_u32()}", "zoom ${a.zoom}", "block ${bit(a.extras.block)}",
+        "tracker-hosts ${a.tracker_file()}", a.free_line(), "dark ${bit(a.extras.dark)}", light, "vault-open ${bit(a.vault.state is .Open)}",
+    ]
+    for i in 0..now.len() { if i >= a.swift.told.len() || a.swift.told[i] != now[i] { a.swift.out.push(now[i].clone()) } }
+    a.swift.told = move now
+}
+
+/// Gives a tab to this engine, or takes it away. Whoever had it lets go of it.
+fn App.settle_swift(mut a: App, ix: u64, on: bool) {
+    if a.tabs[ix].swift == on { return }
+    if a.tabs[ix].live {
+        a.tell("close ${a.tabs[ix].id}")
+        a.tabs[ix].live = false
+        a.tabs[ix].loud = false
+        a.tabs[ix].can_back = false
+        a.tabs[ix].can_forward = false
+    }
+    a.tabs[ix].swift = on
+}
+
+pub fn App.swift_count(a: App) -> u64 {
+    let n: u64 = 0
+    for t in a.tabs { if t.live && t.swift { n += 1 } }
+    n
+}
+
+/// Whether nobody needs it any more.
+pub fn App.swift_idle(a: App) -> bool {
+    for f in a.fetches { if f.swift && f.state is .Going { return false } }
+    a.swift.state is .On && a.swift_count() == 0
+}
+
+/// It ended, by request or not. When it does that again and again, pages open in the full engine from then on.
+pub fn App.swift_gone(mut a: App, never_ran: bool) {
+    let shown = a.status is .Web && a.tabs[a.active].swift
+    let lost = a.swift_count() > 0
+    for i in 0..a.tabs.len() { if a.tabs[i].swift { a.tabs[i].live = false; a.tabs[i].loud = false } }
+    for i in 0..a.fetches.len() {
+        if !a.fetches[i].swift { continue }
+        a.fetches[i].seq = 0
+        if a.fetches[i].state is .Going { a.fetches[i].state = .Failed { why: "The engine stopped before it was done." } }
+    }
+    a.swift.out = []
+    a.swift.told = []
+    a.swift.state = .Off
+    if lost {
+        a.stops_swift()
+        if never_ran || a.swift.stops.len() >= STOPS { a.swift.state = .Missing }
+    }
+    if a.swift.state is .Missing { for i in 0..a.tabs.len() { a.tabs[i].swift = false } }
+    if !shown { return }
+    a.menu = .None
+    a.framed = false
+    a.load(0)
+}
+
+fn App.stops_swift(mut a: App) {
+    a.swift.stops = [t for t in a.swift.stops if a.now < t + STOPS_IN]
+    a.swift.stops.push(a.now)
+}

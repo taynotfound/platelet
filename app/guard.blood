@@ -285,6 +285,7 @@ pub fn App.forget_here(mut a: App) {
     }
     if !(a.helper is .Missing) { a.tell_full("forget-site $host") }
     if !(a.media is .Missing) { a.tell_media("forget-site $host") }
+    a.tell_swift("forget-site $host")
     a.guard.card = false
     a.save()
     if !a.config.is_empty() { a.chore(.DropAddon { path: "${a.config}.old" }) }
@@ -308,6 +309,7 @@ fn App.tell_full(mut a: App, line: str) {
 fn App.clear_sites(mut a: App) {
     a.push_forget_all()
     a.tell_full("clear-data")
+    a.tell_swift("clear-data")
     if a.media is .On { if a.tabs[a.active].media { a.again = a.tabs[a.active].id }; a.media_out.push("quit-sweep ") }
     else if a.media is .Off && !a.past.folder.is_empty() { a.chore(.DropFolder { path: "${a.past.folder}/media" }) }
 }

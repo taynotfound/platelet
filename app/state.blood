@@ -74,6 +74,8 @@ pub struct Tab {
     /// When the tab was last looked at, as a count of looks.
     pub used: u64 = 0
     /// Shown by the engine for calls and protected video, if `full`.
+    /// It is in the engine for ordinary pages: `swift.blood`. `full` is set as well then.
+    pub swift: bool = false
     pub media: bool = false
     /// When it was last in front, in seconds since 1970.
     pub seen: u64 = 0
@@ -337,6 +339,7 @@ pub struct App {
     pub scripts: str = ""
 
     /// The engine for calls and protected video. `.Missing` until it has been fetched.
+    pub swift: Swift = Swift {}
     pub media: Helper = Helper.Missing
     pub media_out: Vec<str> = []
     /// The version of it, and whether a newer one is wanted. And the last WebKit that ran.
@@ -755,6 +758,7 @@ pub enum Msg {
     Idle
     ToastGone
     Wire
+    SwiftWire
     MediaWire
     PushWire
     FullTick
@@ -841,6 +845,7 @@ fn App.tab_at(a: App, id: u64) -> Option<u64> {
 
 fn App.tell(mut a: App, line: str) {
     if a.for_media(line) { a.tell_media(line); return }
+    if a.for_swift(line) { a.tell_swift(line); return }
     if a.helper is .Missing { return }
     if a.helper is .Off { a.helper = .Starting; a.greet() }
     a.out.push(line.clone())
@@ -945,7 +950,7 @@ fn App.learn(mut a: App, host: str, engine: platelet.engine.Engine, mine: bool) 
 
 fn App.live_count(a: App) -> u64 {
     let n: u64 = 0
-    for t in a.tabs { if t.live && !t.media { n += 1 } }
+    for t in a.tabs { if t.live && !t.media && !t.swift { n += 1 } }
     n
 }
 
@@ -953,14 +958,14 @@ fn App.live_count(a: App) -> u64 {
 /// whether something was written in it.
 fn App.thin(mut a: App) {
     let n: u64 = 0
-    for t in a.tabs { if t.live && !t.media && a.now >= t.asked { n += 1 } }
+    for t in a.tabs { if t.live && !t.media && !t.swift && a.now >= t.asked { n += 1 } }
     while n > MAX_LIVE {
         let must = n > MOST_LIVE
         let old = a.tabs.len()
         let pair = a.pair_of(a.tabs[a.active].id)
         for i in 0..a.tabs.len() {
             let t = a.tabs[i]
-            if !t.live || t.media || t.loud || a.in_front(i) || t.id == a.pip || pair == .Some(i) || a.now < t.asked || a.now < if must { t.stays_must } else { t.stays } || !must && (t.pinned || a.listens(i)) { continue }
+            if !t.live || t.media || t.swift || t.loud || a.in_front(i) || t.id == a.pip || pair == .Some(i) || a.now < t.asked || a.now < if must { t.stays_must } else { t.stays } || !must && (t.pinned || a.listens(i)) { continue }
             let asks = false
             for q in a.questions { if q.tab == t.id { asks = true } }
             if !asks && (old == a.tabs.len() || t.used < a.tabs[old].used) { old = i }
@@ -993,8 +998,12 @@ fn App.go_full(mut a: App) {
         else { a.tell("${a.load_verb(t)} $id ${a.tabs[t].url}") }
         if a.tabs[t].muted { a.tell("mute $id 1") }
     }
-    // Only one of the two draws at a time.
-    if a.tabs[t].media { if a.helper is .On { a.out.push("show 0") } } else if a.media is .On { a.media_out.push("show 0") }
+    // Only one of them draws at a time.
+    if !a.tabs[t].swift { if a.swift.state is .On { a.swift.out.push("show 0") } } else {
+        if a.helper is .On { a.out.push("show 0") }
+        if a.media is .On { a.media_out.push("show 0") }
+    }
+    if a.tabs[t].swift {} else if a.tabs[t].media { if a.helper is .On { a.out.push("show 0") } } else if a.media is .On { a.media_out.push("show 0") }
     // An engine that started after this window opened has not heard its size.
     if a.panes.len() > 0 { a.push_size() }
     let line = a.show_line()
@@ -1404,10 +1413,20 @@ fn App.load(mut a: App, restore: i64) {
         return
     }
     a.tabs[a.active].site = platelet.site.Site {}
-    let choice = platelet.engine.before(url, platelet.url.host(url), a.sites)
+    let fits = a.swift_fits(url)
+    // What Platelet once thought too much for its own light engine need not be for this one. What the user chose counts.
+    let choice = if fits { platelet.engine.before(url, platelet.url.host(url), [x.clone() for x in a.sites if x.mine]) } else { platelet.engine.before(url, platelet.url.host(url), a.sites) }
+    let swift = fits && !(choice is .Some(.Full | .Media))
     let call = choice is .Some(.Media)
     if call && a.media is .Missing && a.offer is .None { a.offer = .Open }
     if call { a.settle_engine(!(a.media is .Missing)) } else { a.settle_engine(false) }
+    a.settle_swift(a.active, swift)
+    if swift {
+        if was_full && a.fresh_step { let _ = a.tabs[a.active].back.pop() ?? "" }
+        a.fresh_step = false
+        a.load_in_full()
+        return
+    }
     if call && !(a.media is .Missing) || !(a.helper is .Missing) && (call || choice is .Some(.Full)) {
         // The engine keeps its own history while a tab stays in it.
         if was_full && a.fresh_step { let _ = a.tabs[a.active].back.pop() ?? "" }
@@ -1513,7 +1532,8 @@ fn App.pick(mut a: App, ix: u64) {
 fn App.reopen(mut a: App) {
     let t = a.active
     if a.tabs[t].media && a.media is .Missing { a.tabs[t].media = false }
-    if a.tabs[t].full && (a.tabs[t].media || !(a.helper is .Missing)) {
+    if a.tabs[t].swift && a.swift.state is .Missing { a.tabs[t].swift = false }
+    if a.tabs[t].full && (a.tabs[t].swift || a.tabs[t].media || !(a.helper is .Missing)) {
         a.drop_page()
         a.show_address()
         if a.tabs[t].media && !a.tabs[t].live && a.restart_for_graphics() { return }
@@ -1736,6 +1756,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.moving > 0 && a.now > a.moving_at + 3 { a.moved() }
         }
         .Wire => a.ready = true
+        .SwiftWire => a.swift.ready = true
         .MediaWire => a.media_ready = true
         .PushWire => a.push.ready = true
         .FullTick => { if a.wants_full() != a.window_is { a.window_is = a.wants_full(); cmds.fullscreen() } }
@@ -1773,7 +1794,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.helper is .Missing || platelet.url.own(a.tabs[a.active].url) is .Some(_) { return }
             // Light, full, and the one for calls once it is there.
             let now = a.active
-            let to = if !a.tabs[now].full { platelet.engine.Engine.Full } else if a.tabs[now].media || a.media is .Missing { platelet.engine.Engine.Light } else { platelet.engine.Engine.Media }
+            let to = if !a.tabs[now].full || a.tabs[now].swift { platelet.engine.Engine.Full } else if a.tabs[now].media || a.media is .Missing { platelet.engine.Engine.Light } else { platelet.engine.Engine.Media }
             if to == .Light && a.tabs[now].jar > 0 {
                 if !a.tabs[now].media { a.toast = "Tabs in a container always use the full engine."; return }
                 to = .Full
@@ -1916,6 +1937,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Idle => {
             if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() && !a.fetching(false) { a.out.push("quit") }
+            if a.swift_idle() { a.swift.out.push("quit") }
             if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy && !a.fetching(true) { a.media_out.push("quit") }
         }
         .ToastGone => a.toast = ""
@@ -2035,11 +2057,11 @@ pub fn App.accept_failure(mut a: App, why: str) {
 
 /// The engine process ended, by request or not.
 pub fn App.engine_gone(mut a: App, never_ran: bool) {
-    let shown = a.status is .Web && !a.tabs[a.active].media
+    let shown = a.status is .Web && !a.tabs[a.active].media && !a.tabs[a.active].swift
     if !never_ran { a.fell() }
     a.pip = 0
     a.cut_fetches(false)
-    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
+    for i in 0..a.tabs.len() { if !a.tabs[i].media && !a.tabs[i].swift { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
     a.others_blank(false)
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }
@@ -2061,7 +2083,7 @@ fn App.revive(mut a: App, shown: bool) -> bool {
     if a.stops.len() >= STOPS { return false }
     a.stops.push(a.now)
     for i in 0..a.tabs.len() {
-        if !a.tabs[i].full || a.tabs[i].media || i == a.active || !(a.tabs[i].pinned || a.listens(i)) || a.tabs[i].alone { continue }
+        if !a.tabs[i].full || a.tabs[i].media || a.tabs[i].swift || i == a.active || !(a.tabs[i].pinned || a.listens(i)) || a.tabs[i].alone { continue }
         if !a.tabs[i].was_live { continue }
         a.tabs[i].live = true
         a.tell("load ${a.tabs[i].id} ${a.tabs[i].url}")
@@ -2079,6 +2101,7 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
             a.extras.rules = count
             a.extras.fetched = a.now
             a.save()
+            a.swift.told = []
             if a.helper is .On { a.out.push("filter $path") } else { a.new_filter = true }
         }
         .BadHosts { count } => a.got_bad_list(count)
@@ -2139,7 +2162,7 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
             a.offer_key()
         }
         .EngineGone => {}
-        .MediaGone => {}
+        .MediaGone | .SwiftGone => {}
         .PushGone => {}
         .MediaReady => { a.offer = .None; a.media = .Off; a.media_version = platelet.chores.MEDIA_VERSION.clone(); a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
         .MediaNext { ok } => { a.media_new = if ok { .Next } else { .Old }; if ok { a.toast = "A newer engine for calls is here. It is used when Platelet starts again." } }

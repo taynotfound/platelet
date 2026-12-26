@@ -586,7 +586,7 @@ fn toolbar(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 let on = a.marked(a.tabs[a.active].url)
                 icon_button(mut v, s, "star", if on { Icon.Marked } else { Icon.Star }, 32.0, true, s.surface_container_high, .Mark)
             }
-            if a.style.engine_chip && platelet.url.own(a.tabs[a.active].url) is .None && !platelet.url.blood(a.tabs[a.active].url) && !(a.helper is .Missing) { engine_chip(mut v, s, a.tabs[a.active].full, a.tabs[a.active].media) }
+            if a.style.engine_chip && platelet.url.own(a.tabs[a.active].url) is .None && !platelet.url.blood(a.tabs[a.active].url) && !(a.helper is .Missing) { engine_chip(mut v, s, a.tabs[a.active].full && !a.tabs[a.active].swift, a.tabs[a.active].media) }
         }
         if a.steered() { steer_chip(a, mut v, s) }
         if a.little { tonal(mut v, s, "keep", "Keep as tab", 120.0, .KeepLittle); return }

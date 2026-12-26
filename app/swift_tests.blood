@@ -1,0 +1,71 @@
+namespace platelet.state
+
+fn with_swift() -> App {
+    let a = App {}
+    a.tabs[a.active].url = "https://a.example/"
+    a.helper = .Off
+    a.swift.state = .Off
+    a
+}
+
+fn says(lines: Vec<str>, start: str) -> bool { lines.any({ l => l.starts_with(start) }) }
+
+test "ordinary pages go to the engine for them, and heavy ones to the full one" {
+    let a = with_swift()
+    a.load(0)
+    assert a.tabs[a.active].swift && a.tabs[a.active].full
+    assert says(a.swift.out, "load ${a.tabs[a.active].id} https://a.example/")
+    assert !says(a.out, "load ")
+    a.tabs[a.active].url = "https://docs.google.com/"
+    a.load(0)
+    assert !a.tabs[a.active].swift
+    assert says(a.swift.out, "close ${a.tabs[a.active].id}")
+    assert says(a.out, "load ${a.tabs[a.active].id} https://docs.google.com/")
+}
+
+test "what must leave no trace stays out of it" {
+    let a = with_swift()
+    a.tabs[a.active].alone = true
+    a.load(0)
+    assert !a.tabs[a.active].swift && a.swift.out.is_empty()
+    let b = with_swift()
+    b.tabs[b.active].jar = 2
+    b.load(0)
+    assert !b.tabs[b.active].swift && b.swift.out.is_empty()
+    let c = with_swift()
+    c.sweep_on = true
+    c.load(0)
+    assert !c.tabs[c.active].swift && c.swift.out.is_empty()
+}
+
+test "without it all is as before" {
+    let a = with_swift()
+    a.swift.state = .Missing
+    a.load(0)
+    assert !a.tabs[a.active].swift && a.swift.out.is_empty()
+}
+
+test "it hears of a setting only when that changes" {
+    let a = with_swift()
+    a.load(0)
+    a.swift.out = []
+    a.swift_settings()
+    assert a.swift.out.is_empty()
+    a.extras.dark = !a.extras.dark
+    a.swift_settings()
+    assert a.swift.out.len() == 1 && a.swift.out[0].starts_with("dark ")
+}
+
+test "its answers and downloads are told apart by their numbers" {
+    let a = with_swift()
+    assert a.for_swift("answer 500000001\tyes") && !a.for_media("answer 500000001\tyes")
+    assert !a.for_swift("answer 7\tyes") && !a.for_swift("answer 1000000001\tyes")
+}
+
+test "when it keeps stopping, pages open in the full engine" {
+    let a = with_swift()
+    a.load(0)
+    for _ in 0..STOPS { a.swift.state = .On; a.swift_gone(false) }
+    assert a.swift.state is .Missing
+    assert !a.tabs[a.active].swift
+}

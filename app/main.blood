@@ -207,13 +207,14 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platele
     if a.door >= 0 { sh.fd(a.door, .Knock) }
     if a.wake_fd >= 0 { sh.fd(a.wake_fd, .Wire) }
     if a.media_wake >= 0 { sh.fd(a.media_wake, .MediaWire) }
+    if a.swift.wake >= 0 { sh.fd(a.swift.wake, .SwiftWire) }
     if a.push.wake >= 0 { sh.fd(a.push.wake, .PushWire) }
     if a.find.seeks > 0 { sh.every("seek", std.time.millis(50), .FindSeek) }
     if a.glide != 0.0 { sh.every("glide", std.time.millis(8), .GlideTick) }
     if a.auto.on && !a.auto.ending { sh.every("auto", std.time.millis(16), .AutoTick) }
     if a.wants_full() != a.window_is { sh.every("full", std.time.millis(10), .FullTick) }
-    if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live && !a.fetching(false) || a.media is .On && a.media_count() == 0 && !a.fetching(true) { sh.every("idle", std.time.seconds(20), .Idle) }
-    if a.helper is .Starting || a.media is .Starting || a.push.state is .Starting { sh.every("start", std.time.millis(250), .Tick) }
+    if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live && !a.fetching(false) || a.swift_idle() || a.media is .On && a.media_count() == 0 && !a.fetching(true) { sh.every("idle", std.time.seconds(20), .Idle) }
+    if a.helper is .Starting || a.media is .Starting || a.swift.state is .Starting || a.push.state is .Starting { sh.every("start", std.time.millis(250), .Tick) }
     if a.vault.state is .Open { sh.every("lock", std.time.seconds(900), .VaultLock) }
     if a.reports.due { sh.every("fault", std.time.seconds(2), .Report { what: .Look }) }
     if !a.toast.is_empty() { sh.every("toast", std.time.seconds(4), .ToastGone) }
@@ -261,6 +262,26 @@ fn Link.send_all(mut l: Link, move lines: Vec<str>) needs { std.sys.Fs } {
     }
 }
 
+/// What the page in front wants of the window, whichever engine draws it: the clipboard, and the shape of the pointer.
+fn serve_page(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>) needs { ui.WindowHost } {
+    if a.paste {
+        a.paste = false
+        let text = ""
+        let _ = r.with_window(a.win) { mut sh => text = sh.clipboard_read() ?? "" }
+        let beside = a.aside.keys && a.aside_on()
+        if (beside || a.status is .Web) && !text.is_empty() && text.len() < 100_000 {
+            let line = "paste ${if beside { platelet.aside.ID } else { a.tabs[a.active].id }} ${platelet.web.escape(text)}"
+            if !beside && a.tabs[a.active].media { a.media_out.push(line) } else if !beside && a.tabs[a.active].swift { a.swift.out.push(line) } else { a.out.push(line) }
+        }
+    }
+    let want = if a.status is .Web { a.hover } else { 0 }
+    if want != a.cursor {
+        a.cursor = want
+        let shape = ui.PointerCursor.from_raw(want) ?? ui.PointerCursor.Default
+        let _ = r.with_window(a.win) { mut sh => let _ = sh.set_cursor(shape) }
+    }
+}
+
 /// Exchanges lines and pictures with the full engine.
 fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
     let changed = false
@@ -291,22 +312,6 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
     }
     a.tell_tabs()
     l.send_all(move std.mem.take(mut a.out))
-    if a.paste {
-        a.paste = false
-        let text = ""
-        let _ = r.with_window(a.win) { mut sh => text = sh.clipboard_read() ?? "" }
-        let beside = a.aside.keys && a.aside_on()
-        if (beside || a.status is .Web) && !text.is_empty() && text.len() < 100_000 {
-            let line = "paste ${if beside { platelet.aside.ID } else { a.tabs[a.active].id }} ${platelet.web.escape(text)}"
-            if !beside && a.tabs[a.active].media { a.media_out.push(line) } else { l.send(line) }
-        }
-    }
-    let want = if a.status is .Web { a.hover } else { 0 }
-    if want != a.cursor {
-        a.cursor = want
-        let shape = ui.PointerCursor.from_raw(want) ?? ui.PointerCursor.Default
-        let _ = r.with_window(a.win) { mut sh => let _ = sh.set_cursor(shape) }
-    }
     changed
 }
 
@@ -331,6 +336,39 @@ fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
     if move got is .Some(lines) { for line in lines { if event(mut a, mut r, mut l, line) { changed = true } } }
     l.send_all(move std.mem.take(mut a.media_out))
     changed
+}
+
+/// The same with the engine for ordinary pages.
+fn trade_swift(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+    let changed = false
+    let ready = std.mem.replace(mut a.swift.ready, false)
+    if a.swift.state is .Starting && l.wire < 0 {
+        if l.waiting < 0 && !l.start(dirs, "") { a.swift_gone(true); return true }
+        if ready { l.connect(); ready = false }
+        if l.wire >= 0 { a.swift.state = .On }
+    }
+    a.swift.wake = if l.wire >= 0 { l.wire } else { l.waiting }
+    if l.wire < 0 { return changed }
+    let got: Option<Vec<str>> = if ready { l.lines() } else { .Some([]) }
+    if got is .None {
+        l.close()
+        a.swift.wake = -1
+        a.swift_gone(false)
+        return true
+    }
+    if move got is .Some(lines) { for line in lines { if event(mut a, mut r, mut l, line) { changed = true } } }
+    a.swift_settings()
+    l.send_all(move std.mem.take(mut a.swift.out))
+    changed
+}
+
+/// Runs the engine for ordinary pages in the folders that come.
+fn keep_swift(program: str, dirs: std.sync.Channel<str>, done: std.sync.Channel<platelet.chores.Done>) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
+    while true {
+        let dir = dirs.recv() catch { _ => return }
+        platelet.chores.engine(program, dir)
+        if done.try_send(platelet.chores.Done.SwiftGone) is .Err(_) { return }
+    }
 }
 
 /// The same with the program that waits for web push, which runs only while it has something to wait for.
@@ -395,6 +433,7 @@ struct Wires {
     asks: std.sync.Channel<platelet.chores.Ask>
     dirs: std.sync.Channel<str>
     calls: std.sync.Channel<str>
+    swift: std.sync.Channel<str>
     push: std.sync.Channel<str>
     /// Who looks names up, shared with the tasks that load pages.
     asked: std.sync.Shared<std.sync.Mutex<str>>
@@ -512,7 +551,7 @@ fn tend_window(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
 }
 
 /// Everything between two frames: send out new work, take replies in, lay out, free textures.
-fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, mut l2: Link, mut l3: Link, w: Wires) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, mut l2: Link, mut l3: Link, mut l4: Link, w: Wires) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
     // The wallpaper may have changed; looking costs a small file or two, and only while in use.
     if a.now >= a.tint.asked + 30 { a.ask_tint() }
@@ -524,6 +563,7 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, plat
                 // A start that ended before the engine connected means there is none to use.
                 if d is .EngineGone { if l.ended() { l.close(); a.wake_fd = -1; a.engine_gone(true) } }
                 else if d is .MediaGone { if l2.ended() { l2.close(); a.media_wake = -1; a.media_gone() } }
+                else if d is .SwiftGone { if l4.ended() { l4.close(); a.swift.wake = -1; a.swift_gone(true) } }
                 else if d is .PushGone { if l3.ended() { l3.close(); a.push_gone() } }
                 else { a.accept_done(move d) }
                 changed = true
@@ -550,10 +590,12 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, plat
     } }
     a.chores = move later
     for q in move std.mem.take(mut a.asks) { let _ = w.asks.try_send(move q) }
+    serve_page(mut a, mut r)
     if trade(mut a, mut r, mut l, w.dirs) { changed = true }
     // Ahead of the engine for calls, which gets most of what is said there.
     trade_push(mut a, mut l3, w.push)
     if trade_media(mut a, mut r, mut l2, w.calls) { changed = true }
+    if trade_swift(mut a, mut r, mut l4, w.swift) { changed = true }
     for f in move std.mem.take(mut a.new_faces) {
         let raw = std.enc.base64_decode_vec(std.bytes.of_str(f.1), .Standard) catch { _ => continue }
         if raw.len() != 4096 { continue }
@@ -690,6 +732,7 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     if own && !a.media_version.is_empty() && a.media_version != platelet.chores.MEDIA_VERSION { a.media_new = .Old }
     let calls = std.sys.Fs.exists("${std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder}/electron") catch { _ => false }
     if calls { a.media = .Off }
+    if std.sys.Fs.exists("$engine/hemo") catch { _ => false } { a.swift.state = .Off }
     let there = std.sys.Fs.exists("$engine/run.sh") catch { _ => false }
     if !there { a.helper = .Missing }
 }
@@ -714,6 +757,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     defer r.close()
     let l = Link {}
     let l2 = Link { tag: "calls" }
+    let l4 = Link { tag: "swift" }
     let l3 = Link { tag: "push" }
     let a = platelet.state.App {}
     prepare(mut a, engine)
@@ -757,10 +801,10 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     if a.past.follow && !little { a.import(true) }
     // The first drawing sets up the graphics card, which can take a second or two. The first page is asked for before
     // that, and an engine it needs is started.
-    turn(mut a, mut r, mut l, mut l2, mut l3, w)
+    turn(mut a, mut r, mut l, mut l2, mut l3, mut l4, w)
     let told = platelet.speak.Told { caret: (0, 0, 0) }
     while r.next(mut a, shell, { id, s, mut v => if id == platelet.state.LOGINS_WINDOW { platelet.view.more_logins(s, mut v) } else { platelet.view.draw(s, mut v) } }, { mut s, move m, mut c => s.update(move m, mut c) }, { mut s, id => s.attend(id) }) {
-        turn(mut a, mut r, mut l, mut l2, mut l3, w)
+        turn(mut a, mut r, mut l, mut l2, mut l3, mut l4, w)
         let reader = ui.host_capabilities().has(ui.CAP_A11Y)
         if reader || told.reader {
             let host: u64 = 0
@@ -810,6 +854,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     l.close()
     l2.close()
     l3.close()
+    l4.close()
     if a.door >= 0 { shut(mut a.door); std.sys.Fs.remove("$folder/door") catch { _ => {} } }
     let naps = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/platelet-${std.sys.Process.pid()}-naps"
     std.sys.Fs.remove_tree(naps) catch { _ => {} }
@@ -885,6 +930,7 @@ pub fn main() -> u8 {
             asks: std.sync.Channel.new<platelet.chores.Ask>(0)
             dirs: std.sync.Channel.new<str>(0)
             calls: std.sync.Channel.new<str>(0)
+            swift: std.sync.Channel.new<str>(0)
             push: std.sync.Channel.new<str>(0)
             asked: std.sync.Shared.new_mutex<str>("")
         }
@@ -897,6 +943,7 @@ pub fn main() -> u8 {
             let t11 = fork { chore("$engine/run.sh", w.slow, w.done) }
             let t6 = fork { keep("$engine/run.sh", false, w.dirs, w.done) }
             let t9 = fork { keep("$engine/media/run.sh", true, w.calls, w.done) }
+            let t12 = fork { keep_swift("$engine/swift.sh", w.swift, w.done) }
             let t10 = fork { wait_push("$engine/push.sh", w.push, w.done) }
             let t8 = fork { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { work(w.near, w.replies) } }
             let t7 = fork { platelet.chores.vault("$engine/run.sh", w.asks, w.done) }
@@ -911,6 +958,7 @@ pub fn main() -> u8 {
             w.done.close()
             w.dirs.close()
             w.calls.close()
+            w.swift.close()
             w.push.close()
             // Stops requests still on the wire, so closing the window ends the program at once.
             std.tasks.scope_token().cancel()
@@ -925,11 +973,13 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move t9)
             let _ = std.tasks.Task.join(move t10)
             let _ = std.tasks.Task.join(move t11)
+            let _ = std.tasks.Task.join(move t12)
         } } }
-        let Wires { pages, near, pictures, replies, chores, slow, done, asks, dirs, calls, push, asked } = move w
+        let Wires { pages, near, pictures, replies, chores, slow, done, asks, dirs, calls, swift, push, asked } = move w
         std.sync.Shared.release_mutex<str>(move asked)
         std.sync.Channel.release(move pages)
         std.sync.Channel.release(move calls)
+        std.sync.Channel.release(move swift)
         std.sync.Channel.release(move push)
         std.sync.Channel.release(move near)
         std.sync.Channel.release(move pictures)

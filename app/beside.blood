@@ -313,6 +313,7 @@ fn App.aside_ask(mut a: App, picked: bool) {
         return
     }
     if a.tabs[t].media { a.toast = "Pages in the engine for calls cannot be read."; return }
+    if a.tabs[t].swift { a.toast = "To read this page, click the engine's name beside the address first."; return }
     if !a.tabs[t].live { a.toast = "Wait until the page has loaded."; return }
     let id = a.tabs[t].id
     a.aside.want = .Some(Want { tab: id, picked, title: move title, url: move url, until: a.now + 10 })

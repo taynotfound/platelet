@@ -480,6 +480,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn App.start_hints(mut a: App, how: str, mut cmds: ui.Cmds<Msg>) {
+    if a.status is .Web && a.tabs[a.active].swift { a.toast = "Letters on links take the full engine: click the engine's name beside the address."; return }
     if a.status is .Web && !a.tabs[a.active].media { a.hinting = how.clone(); a.tell("hint ${a.tabs[a.active].id} show"); return }
     if !(a.status is .Ready) { let _ = a.in_full(); return }
     // The light engine lists its links instead, to be found by their words.
@@ -535,6 +536,9 @@ fn App.split_with(mut a: App, other: u64) {
     if ix == t { return }
     if a.helper is .Missing || !platelet.keep.on_web(a.tabs[t].url) || platelet.url.blood(a.tabs[t].url) { a.toast = "Only pages of the web can stand side by side."; return }
     if a.tabs[t].media || a.tabs[ix].media { a.toast = "Pages in the engine for calls cannot be shown beside others."; return }
+    // Two pages at once are the full engine's.
+    a.settle_swift(t, false)
+    a.settle_swift(ix, false)
     a.left_id = a.tabs[t].id
     a.right_id = other
     a.reading = false
