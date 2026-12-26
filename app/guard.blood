@@ -265,6 +265,7 @@ pub fn App.forget_here(mut a: App) {
     a.past.visits = [v.clone() for v in a.past.visits if !within(site, platelet.url.host(v.url))]
     a.past.closed = [o.clone() for o in a.past.closed if !within(site, platelet.url.host(o.url))]
     a.past.fresh_visits = true
+    a.past.wipe = true
     a.zooms = [z.clone() for z in a.zooms if !within(site, z.0)]
     a.free = [f.clone() for f in a.free if !within(site, f)]
     a.graphics = [g.clone() for g in a.graphics if !within(site, g)]
@@ -280,6 +281,7 @@ pub fn App.forget_here(mut a: App) {
     if !(a.media is .Missing) { a.tell_media("forget-site $host") }
     a.guard.card = false
     a.save()
+    if !a.config.is_empty() { a.chore(.DropAddon { path: "${a.config}.old" }) }
     a.load(0)
     a.toast = "$site is forgotten."
 }

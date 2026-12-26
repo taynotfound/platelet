@@ -544,7 +544,7 @@ fn open_door(path: str) -> i32 needs { std.sys.Fs, std.sys.Unix } {
 
 /// Opens the tabs of the last run, if they are wanted.
 fn come_back(mut a: platelet.state.App) -> bool needs { std.sys.Fs } {
-    a.past.tabs && !a.first && a.restore_tabs(std.sys.Fs.read_text("${a.past.folder}/tabs") catch { _ => "" })
+    a.past.tabs && !a.first && a.restore_tabs(platelet.chores.read_whole("${a.past.folder}/tabs"))
 }
 
 /// The folder of this profile among the reader's data: "platelet", or "platelet-NAME".
@@ -583,16 +583,16 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     a.tint.home = home.clone()
     a.tint.desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
     a.addons.folder = "$data/$place/extensions"
-    let text = std.sys.Fs.read_text(a.config) catch { _ => "" }
+    let text = platelet.chores.read_whole(a.config)
     a.restore_settings(text)
     if text.is_empty() { a.first = true }
     a.past.folder = "$data/$place"
     a.aside.path = "$data/$place/notes"
     a.media_folder = "$data/platelet/media-engine"
     a.read_push(std.sys.Fs.read_text("$data/$place/push") catch { _ => "" })
-    a.past.marks = platelet.keep.read_marks(std.sys.Fs.read_text("$data/$place/bookmarks") catch { _ => "" })
-    a.past.visits = platelet.keep.read_visits(std.sys.Fs.read_text("$data/$place/history") catch { _ => "" })
-    for g in (std.sys.Fs.read_text("$data/$place/bookmarks-gone") catch { _ => "" }).split("\n") { if !g.is_empty() { a.past.gone.push(g.clone()) } }
+    a.past.marks = platelet.keep.read_marks(platelet.chores.read_whole("$data/$place/bookmarks"))
+    a.past.visits = platelet.keep.read_visits(platelet.chores.read_whole("$data/$place/history"))
+    for g in platelet.chores.read_whole("$data/$place/bookmarks-gone").split("\n") { if !g.is_empty() { a.past.gone.push(g.clone()) } }
     let calls = std.sys.Fs.exists("${std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder}/electron") catch { _ => false }
     if calls { a.media = .Off }
     let there = std.sys.Fs.exists("$engine/run.sh") catch { _ => false }
@@ -695,8 +695,9 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     std.sys.Fs.remove_tree(naps) catch { _ => {} }
     if a.past.folder.is_empty() { return }
     if a.aside.dirty { platelet.chores.write_private(a.aside.path, platelet.aside.write_notes(a.aside.book)) }
-    if a.past.tabs && !a.first { std.sys.Fs.write("${a.past.folder}/tabs", std.bytes.of_str(a.session())) catch { _ => {} } }
-    if a.past.fresh_visits { std.sys.Fs.write("${a.past.folder}/history", std.bytes.of_str(platelet.keep.write_visits(a.past.visits))) catch { _ => {} } }
+    if a.past.tabs && !a.first { platelet.chores.write_whole("${a.past.folder}/tabs", a.session(), "last") }
+    if a.past.fresh_visits { platelet.chores.write_whole("${a.past.folder}/history", platelet.keep.write_visits(a.past.visits), "last") }
+    if a.past.wipe { for n in ["tabs", "history"] { std.sys.Fs.remove("${a.past.folder}/$n.old") catch { _ => {} } } }
 }
 
 /// `platelet --convert-list IN OUT` turns an ad filter list into the engine's own format.

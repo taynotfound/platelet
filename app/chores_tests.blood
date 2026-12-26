@@ -59,3 +59,29 @@ test "a menu entry holds whatever a page calls itself" {
     assert text.contains("\nName=Mail Exec=rm\n")
     assert text.contains("\nExec=\"/opt/p\" --app \"https://a.example/\"\n")
 }
+
+fn raw(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+
+test "a broken file is brought back from its copy, and there is only one copy" {
+    provide { std.sys.Host } {
+        let at = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/platelet-whole-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(at) catch { _ => {} }
+        let f = "$at/tabs"
+        for t in ["one", "two", "three"] { write_whole(f, t, "new") }
+        assert read_whole(f) == "three" && raw("$f.old") == "two"
+        assert (std.sys.Fs.list(at) catch { _ => [] }).len() == 2
+        // Zeros, as after a power cut. What is written next does not make them the copy.
+        let zeros: Vec<u8> = [0, 0, 0]
+        std.sys.Fs.write(f, zeros.clone()) catch { _ => {} }
+        write_whole(f, "four", "new")
+        assert raw("$f.old") == "two"
+        std.sys.Fs.write(f, zeros) catch { _ => {} }
+        assert read_whole(f) == "two" && raw(f) == "two"
+        std.sys.Fs.remove(f) catch { _ => {} }
+        assert read_whole(f) == "two"
+        // Emptied on purpose, it stays empty.
+        write_whole(f, "", "new")
+        assert read_whole(f) == "" && !(std.sys.Fs.exists("$f.old") catch { _ => true })
+        std.sys.Fs.remove_tree(at) catch { _ => {} }
+    }
+}

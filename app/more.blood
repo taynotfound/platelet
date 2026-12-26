@@ -39,6 +39,8 @@ pub struct Past {
     /// Changes may be waiting to be written.
     pub waiting: bool = false
     pub fresh_visits: bool = false
+    /// Something was taken out that the copies of these files must not keep either.
+    pub wipe: bool = false
     /// Bring new entries over from other browsers at each start.
     pub follow: bool = false
     /// Older visits of theirs are left alone, and so are bookmarks removed here.
@@ -391,6 +393,8 @@ pub fn App.remember(mut a: App) {
         if text != a.past.told { a.past.told = text.clone(); a.write("tabs", move text) }
     }
     if a.past.fresh_visits { a.past.fresh_visits = false; let text = platelet.keep.write_visits(a.past.visits); a.write("history", move text) }
+    // After the writing, as that makes the copy.
+    if a.past.wipe { a.past.wipe = false; for n in ["tabs", "history"] { a.chore(.DropAddon { path: "${a.past.folder}/$n.old" }) } }
 }
 
 /// Opens the tabs of the last run. Only the one in front loads.
@@ -653,6 +657,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let i: u64 = 0
             while i < a.past.visits.len() { if a.past.visits[i].url == url { let _ = a.past.visits.remove(i) ?? return } else { i += 1 } }
             a.past.fresh_visits = true
+            a.past.wipe = true
         }
         .Import => {
             // Reached from the last step of the setup, which is done with then.
@@ -661,7 +666,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Move { act } => a.move_act(act)
         .Sync { act } => a.sync_act(act)
-        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.fresh_visits = true; a.toast = "History cleared." }
+        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.fresh_visits = true; a.past.wipe = true; a.toast = "History cleared." }
         .ClearData => a.clear_sites()
         .ForgetData => a.forget_here()
         .StopFetch { seq } => a.tell("dl-stop $seq")

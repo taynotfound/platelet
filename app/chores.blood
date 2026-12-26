@@ -732,7 +732,7 @@ fn backdrop(path: str, max_w: u32) -> Done needs { std.sys.Fs } {
 fn pack(to: str, config: str, data: str) -> Done needs { std.sys.Fs } {
     let files: Vec<platelet.keep.Kept> = []
     for name in ["settings", "keys", "filters.txt"] { let text = std.sys.Fs.read_text("$config/$name") catch { _ => continue }; files.push(platelet.keep.Kept { name: name.clone(), text }) }
-    let text = std.sys.Fs.read_text("$data/bookmarks") catch { _ => "" }
+    let text = read_whole("$data/bookmarks")
     files.push(platelet.keep.Kept { name: "bookmarks", text })
     let sites = std.sys.Fs.list("$data/sites") catch { _ => [] }
     for f in sites { let text = std.sys.Fs.read_text("$data/sites/${f.name}") catch { _ => continue }; files.push(platelet.keep.Kept { name: "sites/${f.name}", text }) }
@@ -812,6 +812,54 @@ pub fn write_private(path: str, text: str) needs { std.sys.Fs } {
     std.sys.Fs.rename(tmp, path) catch { _ => {} }
 }
 
+/// Whether a file came through. One that a power cut caught may be empty, or hold zeros.
+fn came_through(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) == 0 { return false } }
+    !text.is_empty()
+}
+
+/// Reads what [[write_whole]] wrote. If it is broken or gone, the copy of the time before takes its place.
+pub fn read_whole(path: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+    if came_through(text) { return text }
+    let old = std.sys.Fs.read_text("$path.old") catch { _ => "" }
+    if !came_through(old) { return "" }
+    // Some of these are read by others too, so it is put back at once.
+    std.sys.Fs.copy_file("$path.old", "$path.back") catch { _ => return old }
+    std.sys.Fs.rename("$path.back", path) catch { _ => {} }
+    old
+}
+
+/// Writes a file whole or not at all, and keeps the one before as its only copy, "PATH.old". Empty text
+/// is meant to leave nothing, so the copy goes too. `mark` keeps two that write at once apart.
+pub fn write_whole(path: str, text: str, mark: str) needs { std.sys.Fs } {
+    let tmp = "$path.$mark"
+    let safe = true
+    std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { _ => safe = false }
+    // On the disk before it takes the name, or a power cut could leave the name with nothing behind it.
+    if safe {
+        try {
+            let fd = std.sys.Fs.open(tmp, .Read)?
+            std.sys.Fs.sync(fd, .Stable) catch { _ => {} }
+            std.sys.Fs.close(move fd) catch { _ => {} }
+        } catch { _ => safe = false }
+    }
+    if !safe { std.sys.Fs.remove(tmp) catch { _ => {} }; return }
+    let had = came_through(std.sys.Fs.read_text(path) catch { _ => "" })
+    if text.is_empty() { std.sys.Fs.remove("$path.old") catch { _ => {} } }
+    else if had {
+        // Both change places in one step, so that the name is never without a file.
+        let swapped = true
+        std.sys.Fs.exchange(tmp, path) catch { _ => swapped = false }
+        if swapped { std.sys.Fs.rename(tmp, "$path.old") catch { _ => {} }; return }
+        std.sys.Fs.rename(path, "$path.old") catch { _ => {} }
+    }
+    std.sys.Fs.rename(tmp, path) catch { _ => {} }
+}
+
+/// The files that a copy is kept of.
+fn has_copy(path: str) -> bool { for n in ["/settings", "/tabs", "/bookmarks", "/bookmarks-gone", "/history"] { if path.ends_with(n) && !path.contains("/sites/") { return true } }; false }
+
 /// Does one piece of work. `helper` starts the full engine's program.
 pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
     match c {
@@ -868,6 +916,7 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
             .Given { what: what.clone(), paths }
         }
         .Save { path, text } => {
+            if has_copy(path) { write_whole(path, text, "new"); return .Nothing }
             let tmp = "$path.new"
             std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { _ => return .Nothing }
             std.sys.Fs.rename(tmp, path) catch { _ => {} }
