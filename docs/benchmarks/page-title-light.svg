@@ -3,32 +3,32 @@
 <text x="0" y="17" font-size="15" font-weight="600" fill="#0b0b0b">Start until the page's title is in the window</text>
 <text x="0" y="36" font-size="12" fill="#52514e">ms, lower is better</text>
 <text x="220" y="67" font-size="12.5" text-anchor="end" fill="#0b0b0b" font-weight="600">Platelet</text>
-<path d="M230,55h73.8a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-73.8z" fill="#2a78d6"><title>Platelet: 937 (811–1,034) ms</title></path>
-<path d="M297.3,63H315.8M297.3,59v8M315.8,59v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
-<text x="323.8" y="67" font-size="12" fill="#52514e">937 (811–1,034)</text>
+<path d="M230,55h64.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-64.5z" fill="#2a78d6"><title>Platelet: 821 (817–829) ms</title></path>
+<path d="M298.1,63H299.1M298.1,59v8M299.1,59v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
+<text x="307.1" y="67" font-size="12" fill="#52514e">821 (817–829)</text>
 <text x="220" y="97" font-size="12.5" text-anchor="end" fill="#0b0b0b" font-weight="600">Platelet, tabs never sleep</text>
-<path d="M230,85h70.3a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-70.3z" fill="#2a78d6"><title>Platelet, tabs never sleep: 895 (859–1,028) ms</title></path>
-<path d="M301.3,93H315.3M301.3,89v8M315.3,89v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
-<text x="323.3" y="97" font-size="12" fill="#52514e">895 (859–1,028)</text>
+<path d="M230,85h75.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-75.5z" fill="#2a78d6"><title>Platelet, tabs never sleep: 953 (795–1,290) ms</title></path>
+<path d="M296.3,93H337.6M296.3,89v8M337.6,89v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
+<text x="345.6" y="97" font-size="12" fill="#52514e">953 (795–1,290)</text>
 <text x="220" y="127" font-size="12.5" text-anchor="end" fill="#0b0b0b" font-weight="600">Platelet, full engine only</text>
-<path d="M230,115h172.1a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-172.1z" fill="#2a78d6"><title>Platelet, full engine only: 2,122 (2,083–2,186) ms</title></path>
-<path d="M402.9,123H411.4M402.9,119v8M411.4,119v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
-<text x="419.4" y="127" font-size="12" fill="#52514e">2,122 (2,083–2,186)</text>
+<path d="M230,115h141.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-141.7z" fill="#2a78d6"><title>Platelet, full engine only: 1,747 (1,592–1,831) ms</title></path>
+<path d="M362.8,123H382.7M362.8,119v8M382.7,119v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
+<text x="390.7" y="127" font-size="12" fill="#52514e">1,747 (1,592–1,831)</text>
 <text x="220" y="157" font-size="12.5" text-anchor="end" fill="#0b0b0b" font-weight="600">Platelet, full engine, no sleep</text>
-<path d="M230,145h185.8a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-185.8z" fill="#2a78d6"><title>Platelet, full engine, no sleep: 2,287 (1,993–4,579) ms</title></path>
-<path d="M395.4,153H610.0M395.4,149v8M610.0,149v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
-<text x="618.0" y="157" font-size="12" fill="#52514e">2,287 (1,993–4,579)</text>
+<path d="M230,145h143.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-143.5z" fill="#2a78d6"><title>Platelet, full engine, no sleep: 1,768 (1,664–2,232) ms</title></path>
+<path d="M368.8,153H416.2M368.8,149v8M416.2,149v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
+<text x="424.2" y="157" font-size="12" fill="#52514e">1,768 (1,664–2,232)</text>
 <text x="220" y="187" font-size="12.5" text-anchor="end" fill="#0b0b0b">Firefox</text>
-<path d="M230,175h257.8a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-257.8z" fill="#898781"><title>Firefox: 3,155 (3,081–3,257) ms</title></path>
-<path d="M485.7,183H500.3M485.7,179v8M500.3,179v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
-<text x="508.3" y="187" font-size="12" fill="#52514e">3,155 (3,081–3,257)</text>
+<path d="M230,175h259.1a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-259.1z" fill="#898781"><title>Firefox: 3,155 (3,081–3,257) ms</title></path>
+<path d="M487.0,183H501.7M487.0,179v8M501.7,179v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
+<text x="509.7" y="187" font-size="12" fill="#52514e">3,155 (3,081–3,257)</text>
 <text x="220" y="217" font-size="12.5" text-anchor="end" fill="#0b0b0b">Zen</text>
-<path d="M230,205h349.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-349.5z" fill="#898781"><title>Zen: 4,260 (4,085–4,556) ms</title></path>
-<path d="M569.0,213H608.1M569.0,209v8M608.1,209v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
-<text x="616.1" y="217" font-size="12" fill="#52514e">4,260 (4,085–4,556)</text>
+<path d="M230,205h351.3a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-351.3z" fill="#898781"><title>Zen: 4,260 (4,085–4,556) ms</title></path>
+<path d="M570.7,213H610.0M570.7,209v8M610.0,209v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
+<text x="618.0" y="217" font-size="12" fill="#52514e">4,260 (4,085–4,556)</text>
 <text x="220" y="247" font-size="12.5" text-anchor="end" fill="#0b0b0b">Chromium</text>
-<path d="M230,235h146.2a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-146.2z" fill="#898781"><title>Chromium: 1,810 (1,529–3,028) ms</title></path>
-<path d="M356.9,243H481.3M356.9,239v8M481.3,239v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
-<text x="489.3" y="247" font-size="12" fill="#52514e">1,810 (1,529–3,028)</text>
+<path d="M230,235h147.0a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-147.0z" fill="#898781"><title>Chromium: 1,810 (1,529–3,028) ms</title></path>
+<path d="M357.5,243H482.6M357.5,239v8M482.6,239v8" stroke="#0b0b0b" stroke-width="1" fill="none"/>
+<text x="490.6" y="247" font-size="12" fill="#52514e">1,810 (1,529–3,028)</text>
 <path d="M230,52v204" stroke="#c3c2b7" stroke-width="1"/>
 </svg>

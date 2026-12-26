@@ -142,21 +142,22 @@ def table(data, group, rows, columns):
     return head + body
 
 
-METHOD = """`bench/run.py` does it, on a laptop. A YouTube video played in another browser all the while and
-had the right of way, so times and scores are worse here than on an idle laptop. Every run has a fresh
+METHOD = """`bench/run.py` does it, on a laptop. Firefox, Zen and Chromium were measured with
+a YouTube video playing in another browser all the while, and Platelet later the same day without one. That makes their times
+and scores look worse beside Platelet's than they are; memory hardly depends on it. Every run has a fresh
 profile, and the order of the browsers changes from round to round. The test pages are five local ones written by
 `bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
 
-- Memory is PSS summed over the whole process tree, so that shared memory is counted once.
+- Memory is PSS summed over the whole process tree, so that shared memory is counted once. Hemoglobin seals
+  the processes of its pages, and nobody may read how their memory is shared, so they count in full (RSS).
 - Platelet puts background tabs to sleep after about 30 seconds, and their pages leave memory. That is part of
   the result, so the figures are given with sleep and without. Firefox, Zen and Chromium run as they come.
-- "Full engine only" makes Platelet use WebKitGTK for the test pages; otherwise it picks for itself, and draws
-  simple pages with its own light engine, which shows far less of a page's design than the others do.
+- "Full engine only" makes Platelet use WebKitGTK for the test pages; otherwise it picks for itself, and
+  these pages go to Hemoglobin.
 - It ran on a KDE desktop of its own that is not shown on the screen, drawn by the laptop's NVIDIA GeForce
   940MX, the same for all browsers. The driver's part in memory differs from card to card.
-- Speedometer 3.1 runs from a copy on the laptop, for all browsers in a run of its own after the
-  other figures, with commit `6665692219e3`. Before that commit Platelet opened Speedometer in its light engine and gave no
-  score. The change does not touch how the five test pages are shown. Platelet shows light pages dark unless you turn that off, which costs speed on pages that change
+- Speedometer 3.1 runs from a copy on the laptop, in a run of its own after the other figures. In Platelet it opens in
+  Hemoglobin. Platelet shows light pages dark unless you turn that off, which costs speed on pages that change
   all the time, so its score is given with and without. Chromium runs without its
   sandbox, which Ubuntu refuses to this build.
 - The page's title in the window is not the same as the page being drawn completely.

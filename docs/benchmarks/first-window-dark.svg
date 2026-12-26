@@ -3,21 +3,21 @@
 <text x="0" y="17" font-size="15" font-weight="600" fill="#ffffff">Time until the first window shows</text>
 <text x="0" y="36" font-size="12" fill="#c3c2b7">ms, lower is better</text>
 <text x="220" y="67" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet</text>
-<path d="M230,55h123.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-123.5z" fill="#3987e5"><title>Platelet: 870 (760–978) ms</title></path>
-<path d="M341.4,63H373.4M341.4,59v8M373.4,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="381.4" y="67" font-size="12" fill="#c3c2b7">870 (760–978)</text>
+<path d="M230,55h94.8a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-94.8z" fill="#3987e5"><title>Platelet: 674 (668–683) ms</title></path>
+<path d="M327.9,63H330.1M327.9,59v8M330.1,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="338.1" y="67" font-size="12" fill="#c3c2b7">674 (668–683)</text>
 <text x="220" y="97" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, tabs never sleep</text>
-<path d="M230,85h122.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-122.5z" fill="#3987e5"><title>Platelet, tabs never sleep: 863 (804–958) ms</title></path>
-<path d="M347.9,93H370.4M347.9,89v8M370.4,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="378.4" y="97" font-size="12" fill="#c3c2b7">863 (804–958)</text>
+<path d="M230,85h110.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-110.5z" fill="#3987e5"><title>Platelet, tabs never sleep: 781 (651–1,117) ms</title></path>
+<path d="M325.4,93H393.8M325.4,89v8M393.8,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="401.8" y="97" font-size="12" fill="#c3c2b7">781 (651–1,117)</text>
 <text x="220" y="127" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine only</text>
-<path d="M230,115h151.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-151.7z" fill="#3987e5"><title>Platelet, full engine only: 1,062 (1,009–1,172) ms</title></path>
-<path d="M377.9,123H401.8M377.9,119v8M401.8,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="409.8" y="127" font-size="12" fill="#c3c2b7">1,062 (1,009–1,172)</text>
+<path d="M230,115h121.9a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-121.9z" fill="#3987e5"><title>Platelet, full engine only: 859 (794–944) ms</title></path>
+<path d="M346.4,123H368.4M346.4,119v8M368.4,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="376.4" y="127" font-size="12" fill="#c3c2b7">859 (794–944)</text>
 <text x="220" y="157" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine, no sleep</text>
-<path d="M230,145h169.3a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-169.3z" fill="#3987e5"><title>Platelet, full engine, no sleep: 1,182 (1,009–1,948) ms</title></path>
-<path d="M377.9,153H515.6M377.9,149v8M515.6,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="523.6" y="157" font-size="12" fill="#c3c2b7">1,182 (1,009–1,948)</text>
+<path d="M230,145h123.0a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-123.0z" fill="#3987e5"><title>Platelet, full engine, no sleep: 866 (802–1,430) ms</title></path>
+<path d="M347.6,153H439.6M347.6,149v8M439.6,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="447.6" y="157" font-size="12" fill="#c3c2b7">866 (802–1,430)</text>
 <text x="220" y="187" font-size="12.5" text-anchor="end" fill="#ffffff">Firefox</text>
 <path d="M230,175h296.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-296.7z" fill="#898781"><title>Firefox: 2,051 (2,033–2,248) ms</title></path>
 <path d="M528.0,183H559.6M528.0,179v8M559.6,179v8" stroke="#ffffff" stroke-width="1" fill="none"/>

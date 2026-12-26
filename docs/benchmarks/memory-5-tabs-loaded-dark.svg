@@ -3,21 +3,21 @@
 <text x="0" y="17" font-size="15" font-weight="600" fill="#ffffff">Memory, five tabs, just loaded</text>
 <text x="0" y="36" font-size="12" fill="#c3c2b7">MB, lower is better</text>
 <text x="220" y="67" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet</text>
-<path d="M230,55h180.5a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-180.5z" fill="#3987e5"><title>Platelet: 420 (405–506) MB</title></path>
-<path d="M407.7,63H452.4M407.7,59v8M452.4,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="460.4" y="67" font-size="12" fill="#c3c2b7">420 (405–506)</text>
+<path d="M230,55h141.6a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-141.6z" fill="#3987e5"><title>Platelet: 331 (331–332) MB</title></path>
+<path d="M375.5,63H375.7M375.5,59v8M375.7,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="383.7" y="67" font-size="12" fill="#c3c2b7">331 (331–332)</text>
 <text x="220" y="97" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, tabs never sleep</text>
-<path d="M230,85h220.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-220.7z" fill="#3987e5"><title>Platelet, tabs never sleep: 512 (476–514) MB</title></path>
-<path d="M439.0,93H455.8M439.0,89v8M455.8,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="463.8" y="97" font-size="12" fill="#c3c2b7">512 (476–514)</text>
+<path d="M230,85h141.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-141.7z" fill="#3987e5"><title>Platelet, tabs never sleep: 332 (331–332) MB</title></path>
+<path d="M375.5,93H375.9M375.5,89v8M375.9,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="383.9" y="97" font-size="12" fill="#c3c2b7">332 (331–332)</text>
 <text x="220" y="127" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine only</text>
-<path d="M230,115h211.6a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-211.6z" fill="#3987e5"><title>Platelet, full engine only: 491 (489–492) MB</title></path>
-<path d="M444.9,123H445.9M444.9,119v8M445.9,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="453.9" y="127" font-size="12" fill="#c3c2b7">491 (489–492)</text>
+<path d="M230,115h199.1a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-199.1z" fill="#3987e5"><title>Platelet, full engine only: 462 (458–464) MB</title></path>
+<path d="M431.1,123H433.7M431.1,119v8M433.7,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="441.7" y="127" font-size="12" fill="#c3c2b7">462 (458–464)</text>
 <text x="220" y="157" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine, no sleep</text>
-<path d="M230,145h211.6a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-211.6z" fill="#3987e5"><title>Platelet, full engine, no sleep: 491 (490–503) MB</title></path>
-<path d="M445.3,153H450.8M445.3,149v8M450.8,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
-<text x="458.8" y="157" font-size="12" fill="#c3c2b7">491 (490–503)</text>
+<path d="M230,145h197.2a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-197.2z" fill="#3987e5"><title>Platelet, full engine, no sleep: 458 (457–469) MB</title></path>
+<path d="M430.8,153H435.8M430.8,149v8M435.8,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="443.8" y="157" font-size="12" fill="#c3c2b7">458 (457–469)</text>
 <text x="220" y="187" font-size="12.5" text-anchor="end" fill="#ffffff">Firefox</text>
 <path d="M230,175h274.7a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-274.7z" fill="#898781"><title>Firefox: 634 (632–636) MB</title></path>
 <path d="M507.7,183H509.3M507.7,179v8M509.3,179v8" stroke="#ffffff" stroke-width="1" fill="none"/>

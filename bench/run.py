@@ -116,7 +116,13 @@ def pss_mb(leader):
         except FileNotFoundError:
             pass
         except OSError:
-            unreadable += 1
+            # Hemoglobin seals its pages, so that nobody may look at how their memory is shared. All of it counts then,
+            # which is a little more than their part.
+            try:
+                with open(f"/proc/{pid}/status") as f:
+                    total += next(int(line.split()[1]) for line in f if line.startswith("VmRSS:"))
+            except (OSError, StopIteration):
+                unreadable += 1
     return round(total / 1024, 1), unreadable
 
 
