@@ -17,6 +17,12 @@
 - The setup asks whether Platelet should be the default browser and be pinned to the task bar. The settings have the same switches
 - Extensions that load their code as modules work, for example Control Panel for YouTube
 - Preparing the ad blocking rules no longer slows everything else down
+- A click on a notification opens the page it came from
+- Ctrl+N opens another window, Ctrl+Shift+R reloads, and Alt+D and F6 go to the address
+- Files on your computer open when you type where they are, and lists that open for a search take what you type
+- Films fill the screen on every site, not only on the large ones, and open by their own address
+- Printing into a file suggests your downloads folder and says where the file is
+- Narrow windows leave room for the address
 
 From 0.1.0-alpha.2 or later, Platelet offers this version by itself. From 0.1.0-alpha.1, download it by hand once.
 

@@ -631,6 +631,8 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
 static gboolean on_fail(WebKitWebView *web, WebKitLoadEvent event, char *uri, GError *error, gpointer u) {
     (void)event; (void)u;
     View *v = view_of(web);
+    // A film or a sound opened by its own address: its player loads it from here on, and nothing went wrong.
+    if (g_error_matches(error, WEBKIT_PLUGIN_ERROR, WEBKIT_PLUGIN_ERROR_WILL_HANDLE_LOAD)) return FALSE;
     bool gone = g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED);
     // Where the way itself is broken, going on without encryption would not help.
     if (v && !gone && !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PROXY_FAILED) && error->domain != G_RESOLVER_ERROR && guard_failed(web, uri)) return TRUE;
@@ -1155,6 +1157,7 @@ static gboolean on_choose(WebKitWebView *web, WebKitFileChooserRequest *r, gpoin
 }
 
 // GDK gives a window in memory no news of its state, which WebKit waits for.
+static char *film_script;
 static gboolean tell_state(gpointer u) {
     View *v = find(GPOINTER_TO_INT(u) >> 1);
     if (!v) return G_SOURCE_REMOVE;
@@ -1166,6 +1169,12 @@ static gboolean tell_state(gpointer u) {
     gdk_event_free(e);
     return G_SOURCE_REMOVE;
 }
+// For film.js, which may be waiting to ask for full screen again. The page has to have left it by then.
+static gboolean push_film(gpointer u) {
+    View *v = find(GPOINTER_TO_INT(u));
+    if (v) webkit_web_view_evaluate_javascript(v->web, "dispatchEvent(new Event('platelet-film'))", -1, NULL, NULL, NULL, NULL, NULL);
+    return G_SOURCE_REMOVE;
+}
 static gboolean on_full(WebKitWebView *web, gpointer u) {
     View *v = view_of(web);
     if (!v) return TRUE;
@@ -1173,6 +1182,7 @@ static gboolean on_full(WebKitWebView *web, gpointer u) {
     if (pip_open(web)) return FALSE;
     say("full %d %d", v->id, on);
     g_idle_add(tell_state, GINT_TO_POINTER(v->id << 1 | on));
+    if (!on && film_script) g_timeout_add(250, push_film, GINT_TO_POINTER(v->id));
     return FALSE;
 }
 
@@ -1905,6 +1915,12 @@ static void dress(View *v) {
     guard_dress(v->web, m, gpc);
     if (!v->alone) ext_dress(m);
     pip_dress(m, WORLD);
+    // In the page's own world: it changes what the page is told of full screen.
+    if (film_script) {
+        WebKitUserScript *s = webkit_user_script_new(film_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+        webkit_user_content_manager_add_script(m, s);
+        webkit_user_script_unref(s);
+    }
     if (motion_script) {
         WebKitUserScript *s = webkit_user_script_new_for_world(motion_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, NULL, NULL);
         webkit_user_content_manager_add_script(m, s);
@@ -3156,6 +3172,12 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "pip-script") || !strcmp(c, "pip-page-script")) { pip_script(rest, c[4] == 'p'); dress_all(); return; }
+    if (!strcmp(c, "film-script")) {
+        g_clear_pointer(&film_script, g_free);
+        if (!g_file_get_contents(rest, &film_script, NULL, NULL)) say("log cannot read %s", rest);
+        dress_all();
+        return;
+    }
     if (!strcmp(c, "motion-script")) {
         g_clear_pointer(&motion_script, g_free);
         if (!g_file_get_contents(rest, &motion_script, NULL, NULL)) say("log cannot read %s", rest);
