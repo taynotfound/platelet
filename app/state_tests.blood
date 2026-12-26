@@ -379,3 +379,26 @@ test "closing asks while a download runs" {
     send(mut b, .CloseActive)
     assert b.parted()
 }
+
+test "a stopped engine is started again with its page, but not without end" {
+    let a = App { now: 1000, helper: .On, status: .Web }
+    a.tabs = []
+    for i in 1..5u64 { a.tabs.push(Tab { id: i, url: "https://a$i.example/", full: true, live: i != 2, pinned: i < 3, used: i }) }
+    a.tabs[3].url = "https://github.com/"
+    a.active = 3
+    a.engine_gone(false)
+    // The one in front and the pinned one that ran; the other comes when it is looked at.
+    assert a.status is .Web && a.helper is .Starting && sent(a, "load 4 https://github.com/") && sent(a, "show 4")
+    assert sent(a, "load 1 https://a1.example/") && a.tabs[0].live && !a.tabs[1].live && !a.tabs[2].live
+    for _ in 0..2 { a.helper = .On; a.engine_gone(false); assert a.status is .Web }
+    a.helper = .On
+    a.engine_gone(false)
+    assert a.status is .Failed { .. } && a.helper is .Off && a.live_count() == 0
+    // The reader may try, and later it goes by itself again.
+    send(mut a, .Reload)
+    assert a.status is .Web && a.helper is .Starting
+    a.now = 2000
+    a.helper = .On
+    a.engine_gone(false)
+    assert a.status is .Web
+}

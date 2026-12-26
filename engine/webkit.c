@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -363,6 +364,7 @@ static void on_progress(WebKitWebView *web, GParamSpec *p, gpointer u) {
 }
 
 static void set_filter(View *v);
+static void note_place(View *v);
 static void obey_site(View *v, const char *url);
 
 static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
@@ -371,7 +373,7 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
     (void)u;
     View *v = view_of(web);
     if (!v) return;
-    if (event == WEBKIT_LOAD_FINISHED) say("done %d", v->id);
+    if (event == WEBKIT_LOAD_FINISHED) { say("done %d", v->id); note_place(v); }
     if (event == WEBKIT_LOAD_STARTED) say("start %d", v->id);
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_COMMITTED) pip_drop(web);
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED || event == WEBKIT_LOAD_COMMITTED) { set_filter(v); if (!v->own) obey_site(v, webkit_web_view_get_uri(web)); }
@@ -1862,6 +1864,11 @@ static void keep_nap(View *v) {
     webkit_web_view_session_state_unref(state);
 }
 
+// Notes where a page is while it runs, so that it comes back there if this engine stops.
+static void note_place(View *v) { if (v && v->web && !v->own && !v->alone && v != aside && v->id) keep_nap(v); }
+static void forget_place(View *v) { char *file = nap_file(v->id); unlink(file); g_free(file); if (lone_naps) g_hash_table_remove(lone_naps, GINT_TO_POINTER(v->id)); }
+static gboolean note_places(gpointer u) { (void)u; note_place(active); note_place(beside); return G_SOURCE_CONTINUE; }
+
 // Wakes page `v` where it was. False when it never slept, or was elsewhere than `url`.
 static bool wake(View *v, const char *url) {
     char *file = nap_file(v->id), *data = NULL;
@@ -2397,7 +2404,7 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "show")) {
-        if (active && active != v) focus(active, false);
+        if (active && active != v) { focus(active, false); note_place(active); }
         int other = 0, left = 0;
         sscanf(arg, "%d %d", &other, &left);
         View *had = beside;
@@ -2424,7 +2431,7 @@ static void run(char *line) {
         if (path) save_icon(v, path + 1);
         return;
     }
-    if (!strcmp(c, "close")) close_view(v);
+    if (!strcmp(c, "close")) { forget_place(v); close_view(v); }
     else if (!strcmp(c, "shield")) guard_tell(v->web, id);
     else if (!strcmp(c, "hand")) hand(v, arg);
     else if (!strcmp(c, "picked")) webkit_web_view_evaluate_javascript(v->web, "String(getSelection()).slice(0, 100000)", -1, WORLD, NULL, NULL, on_picked, GINT_TO_POINTER(id));
@@ -2566,6 +2573,10 @@ int main(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], "fetch")) return fetch_main(argv[2], argv[3], argv[4]);
     if (argc != 2) { fprintf(stderr, "usage: platelet-webkit FOLDER\n"); return 2; }
     signal(SIGPIPE, SIG_IGN);
+    // Many systems store a crashed program's memory, whatever the usual limit says. With pages in it that
+    // takes ten seconds and more, in which the browser waits, and puts what was on them on the disk. A
+    // limit of one byte is the kernel's word for none. The page processes inherit it.
+    if (!g_getenv("PLATELET_CORE")) setrlimit(RLIMIT_CORE, &(struct rlimit){ 1, 1 });
     struct sockaddr_un to = { .sun_family = AF_UNIX };
     char *frames = g_build_filename(argv[1], "frames", NULL);
     if (snprintf(to.sun_path, sizeof to.sun_path, "%s/s", argv[1]) >= (int)sizeof to.sun_path) { fprintf(stderr, "platelet-webkit: path too long\n"); return 1; }
@@ -2619,6 +2630,7 @@ int main(int argc, char **argv) {
     g_io_channel_set_encoding(in, NULL, NULL);
     g_io_channel_set_flags(in, G_IO_FLAG_NONBLOCK, NULL);
     g_io_add_watch(in, G_IO_IN | G_IO_HUP, on_input, NULL);
+    g_timeout_add_seconds(20, note_places, NULL);
     say("ready");
     gtk_main();
     forget_again();

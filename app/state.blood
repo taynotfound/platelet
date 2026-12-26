@@ -10,6 +10,9 @@ const MAX_LIVE: u64 = 6
 const MOST_LIVE: u64 = 12
 /// Seconds until a page that had to stay is asked again, and until one that says nothing counts as awake.
 const STAYS: u64 = 60
+/// The engine is started again by itself so many times in so many seconds.
+const STOPS: u64 = 3
+const STOPS_IN: u64 = 300
 const ANSWERS: u64 = 10
 /// Height of the progress line above the page.
 const LINE: f32 = 3.0
@@ -66,6 +69,8 @@ pub struct Tab {
     pub loud: bool = false
     /// A safe page with something unsafe in it.
     pub mixed: bool = false
+    /// Whether it was live when the engine stopped.
+    was_live: bool = false
     /// Asked to sleep and has until then to answer, and whether it was told that it must.
     asked: u64 = 0
     must: bool = false
@@ -214,6 +219,8 @@ pub struct App {
     pub dead: Vec<ui.ImageId> = []
 
     pub helper: Helper = Helper.Off
+    /// When it stopped of itself lately, so that it is not started without end.
+    stops: Vec<u64> = []
     /// Lines for the full engine, sent once it is connected.
     pub out: Vec<str> = []
     /// Whether the engine's picture on screen belongs to the active tab.
@@ -1808,7 +1815,7 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     let shown = a.status is .Web && !a.tabs[a.active].media
     a.pip = 0
     a.cut_fetches(false)
-    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
+    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }
     a.aside_gone()
@@ -1816,9 +1823,25 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     a.passkeys_gone(false)
     a.menu = .None
     a.framed = false
-    if !shown { return }
+    if !never_ran && a.revive(shown) || !shown { return }
     if never_ran { a.tabs[a.active].full = false; a.load(0) }
-    else { a.status = .Failed { why: "The web engine stopped." } }
+    else { a.status = .Failed { why: "The web engine stopped several times in a row. Reload the page to try once more." } }
+}
+
+/// Starts the engine again after it stopped of itself, and brings back the page in front and those that
+/// are to be heard from. The others come when they are looked at. False when it stops again and again.
+fn App.revive(mut a: App, shown: bool) -> bool {
+    a.stops = [t for t in a.stops if a.now < t + STOPS_IN]
+    if a.stops.len() >= STOPS { return false }
+    a.stops.push(a.now)
+    for i in 0..a.tabs.len() {
+        if !a.tabs[i].full || a.tabs[i].media || i == a.active || !(a.tabs[i].pinned || a.listens(i)) || a.tabs[i].alone { continue }
+        if !a.tabs[i].was_live { continue }
+        a.tabs[i].live = true
+        a.tell("load ${a.tabs[i].id} ${a.tabs[i].url}")
+    }
+    if shown { a.page_full = false; a.go_full(); a.toast = "The web engine stopped. Your page was loaded again." }
+    true
 }
 
 pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {

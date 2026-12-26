@@ -3,7 +3,7 @@
   PLATELET_ENGINE=... python3 engine/tests/keep_test.py [WORD]     only tests with WORD in their name
 See guard_run.py for what has to be set.
 """
-import http.server, os, shutil, sys, tempfile, threading, time
+import http.server, os, shutil, signal, sys, tempfile, threading, time
 from guard_run import Engine
 
 FORM = b"""<title>form</title><form><input id=f><textarea id=t></textarea><input type=file id=up style=display:none></form>
@@ -82,6 +82,34 @@ def test_a_picked_file_keeps_a_page_awake(e):
     assert behind(e) == 'napped 1 0'
     e.say('nap 1 must')
     assert e.wait('napped 1') == 'napped 1 1'
+
+
+def test_a_crash_ends_the_engine_at_once(e):
+    e.open(e.site + '/')
+    os.kill(e.p.pid, signal.SIGABRT)
+    began = time.time()
+    e.p.wait(20)
+    assert time.time() - began < 2, time.time() - began
+
+
+def test_a_page_comes_back_where_it_was_after_a_stop(e):
+    e.open(e.site + '/first')
+    e.open(e.site + '/second')
+    e.js('scrollTo(0, 900)')
+    e.wait(None, 1)
+    e.open(e.site + '/other', 2)
+    os.killpg(e.p.pid, signal.SIGKILL)
+    e.p.wait()
+    again = Engine(e.home)
+    try:
+        again.open(e.site + '/second')
+        assert again.js('scrollY + location.pathname') == '900/second'
+        assert 'history 1 1 0' in again.lines
+        # One that was closed on purpose does not.
+        again.say('close 1')
+        again.open(e.site + '/second')
+        assert again.js('scrollY') == '0'
+    finally: again.close()
 
 
 def test_calls_a_download_tells_where_it_came_from(e):
