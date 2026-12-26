@@ -1423,15 +1423,6 @@ static gboolean on_context_menu(WebKitWebView *web, WebKitContextMenu *m, GdkEve
     return TRUE;
 }
 
-// The window for printing runs a loop until it is answered. Started from the command reader, that loop
-// would leave every later command unread, and all pages still.
-static gboolean ask_printer(gpointer u) {
-    webkit_print_operation_run_dialog(u, NULL);
-    g_object_unref(u);
-    return G_SOURCE_REMOVE;
-}
-static void print_page(View *v) { g_idle_add(ask_printer, webkit_print_operation_new(v->web)); }
-
 typedef struct { int id; char *path; bool failed; } Pdf;
 static void on_pdf_failed(WebKitPrintOperation *op, GError *e, gpointer u) { (void)op; ((Pdf *)u)->failed = true; say("log pdf: %s", e->message); }
 static void on_pdf(WebKitPrintOperation *op, gpointer u) {
@@ -1442,21 +1433,29 @@ static void on_pdf(WebKitPrintOperation *op, gpointer u) {
     g_object_unref(op);
 }
 
-// Prints the page into a file in the downloads folder, with no questions.
-static void save_pdf(View *v) {
+// Settings for printing into a file in the downloads folder, named after the page. `path` is to be freed.
+static GtkPrintSettings *into_file(View *v, char **path) {
     const char *folder = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD), *title = webkit_web_view_get_title(v->web);
     if (!folder) folder = g_get_home_dir();
     char *name = g_strndup(title && *title ? title : "Page", 120);
     for (char *c = name; *c; c++) if (*c == '/' || (unsigned char)*c < 32) *c = ' ';
     g_utf8_make_valid(name, -1);
     if (*name == '.') *name = ' ';
-    char *path = g_strdup_printf("%s/%s.pdf", folder, g_strstrip(name));
-    for (int n = 2; g_file_test(path, G_FILE_TEST_EXISTS); n++) { g_free(path); path = g_strdup_printf("%s/%s (%d).pdf", folder, name, n); }
-    char *uri = g_filename_to_uri(path, NULL, NULL);
+    *path = g_strdup_printf("%s/%s.pdf", folder, g_strstrip(name));
+    for (int n = 2; g_file_test(*path, G_FILE_TEST_EXISTS); n++) { g_free(*path); *path = g_strdup_printf("%s/%s (%d).pdf", folder, name, n); }
+    char *uri = g_filename_to_uri(*path, NULL, NULL);
     GtkPrintSettings *how = gtk_print_settings_new();
     gtk_print_settings_set_printer(how, g_dgettext("gtk30", "Print to File"));
     gtk_print_settings_set(how, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
     gtk_print_settings_set(how, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+    g_free(uri); g_free(name);
+    return how;
+}
+
+// Prints the page there, with no questions.
+static void save_pdf(View *v) {
+    char *path;
+    GtkPrintSettings *how = into_file(v, &path);
     WebKitPrintOperation *op = webkit_print_operation_new(v->web);
     webkit_print_operation_set_print_settings(op, how);
     Pdf *p = g_new0(Pdf, 1);
@@ -1465,7 +1464,44 @@ static void save_pdf(View *v) {
     g_signal_connect(op, "finished", G_CALLBACK(on_pdf), p);
     webkit_print_operation_print(op);
     g_object_unref(how);
-    g_free(uri); g_free(name);
+}
+
+// The window for printing runs a loop until it is answered. Started from the command reader, that loop
+// would leave every later command unread, and all pages still.
+static gboolean ask_printer(gpointer u) {
+    webkit_print_operation_run_dialog(u, NULL);
+    g_object_unref(u);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_print_failed(WebKitPrintOperation *op, GError *e, gpointer id) {
+    g_object_set_data(G_OBJECT(op), "failed", op);
+    say("log print: %s", e->message);
+    say("pdf %d ", GPOINTER_TO_INT(id));
+}
+
+static void on_printed(WebKitPrintOperation *op, gpointer id) {
+    GtkPrintSettings *how = webkit_print_operation_get_print_settings(op);
+    const char *printer = how ? gtk_print_settings_get_printer(how) : NULL, *uri = how ? gtk_print_settings_get(how, GTK_PRINT_SETTINGS_OUTPUT_URI) : NULL;
+    char *path = uri && !g_strcmp0(printer, g_dgettext("gtk30", "Print to File")) ? g_filename_from_uri(uri, NULL, NULL) : NULL;
+    if (path && !g_object_get_data(G_OBJECT(op), "failed")) {
+        char *flat = escape(path);
+        say("pdf %d %s", GPOINTER_TO_INT(id), flat);
+        g_free(flat);
+    }
+    g_free(path);
+}
+
+// GTK would suggest the folder the engine was started in, which is a part of Platelet and cannot be written to.
+static void print_page(View *v) {
+    char *path;
+    GtkPrintSettings *how = into_file(v, &path);
+    WebKitPrintOperation *op = webkit_print_operation_new(v->web);
+    webkit_print_operation_set_print_settings(op, how);
+    g_signal_connect(op, "failed", G_CALLBACK(on_print_failed), GINT_TO_POINTER(v->id));
+    g_signal_connect(op, "finished", G_CALLBACK(on_printed), GINT_TO_POINTER(v->id));
+    g_object_unref(how); g_free(path);
+    g_idle_add(ask_printer, op);
 }
 
 static void inspect(View *v) {
