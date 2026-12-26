@@ -130,9 +130,11 @@ jobs:
           python3 engine/tests/carry_test.py out/platelet-vault
 
       - name: Sync between two pretend computers, and moving in from pretend browsers
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/webkit/lib/x86_64-linux-gnu
         run: |
           python3 engine/tests/sync_test.py out/platelet-vault
-          LD_LIBRARY_PATH="$RUNNER_TEMP/webkit/lib/x86_64-linux-gnu" python3 engine/tests/move_test.py out/platelet-webkit
+          python3 engine/tests/move_test.py out/platelet-webkit
 
       - name: Security keys in software, and nonsense for what reads their answers
         run: engine/tests/run.sh 60
