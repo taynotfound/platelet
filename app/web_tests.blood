@@ -20,6 +20,9 @@ test "copied text survives the trip" {
 
 test "browser shortcuts stay with the browser" {
     assert ours(.Char { ch: 'l' }, ui.Mods { cmd: true })
+    // Every Ctrl+Shift key that the list of commands names, also while a page has the keyboard.
+    let named: Vec<u32> = ['a', 'e', 'g', 'i', 'n', 'p', 's', 't']
+    for ch in named { assert ours(.Char { ch }, ui.Mods { cmd: true, shift: true }) }
     assert !ours(.Char { ch: 'c' }, ui.Mods { cmd: true })
     assert !ours(.Char { ch: 'l' }, ui.Mods {})
     assert keysym(.Char { ch: 'a' }) == 97

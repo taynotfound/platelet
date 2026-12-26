@@ -315,7 +315,7 @@ pub fn keysym(k: ui.KeyIn) -> u32 {
 
 /// Letters that are the browser's with Ctrl, and with Ctrl and Shift.
 const PLAIN: [u32; 24] = ['l', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
-const SHIFTED: [u32; 9] = ['t', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a']
+const SHIFTED: [u32; 10] = ['t', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's']
 
 /// Whether a chord belongs to the browser rather than the page.
 pub fn ours(k: ui.KeyIn, m: ui.Mods) -> bool {
