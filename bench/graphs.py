@@ -135,7 +135,7 @@ def table(data, group, rows, columns):
     return head + body
 
 
-METHOD = """`bench/run.py` does it, on a laptop with nothing else running. Every run has a fresh profile, and
+METHOD = """`bench/run.py` does it, on a laptop with an idle desktop in the background. Every run has a fresh profile, and
 the order of the browsers changes from round to round. The test pages are five local ones written by
 `bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
 
@@ -144,7 +144,8 @@ the order of the browsers changes from round to round. The test pages are five l
   the result, so the figures are given with sleep and without. Firefox and Chromium run as they come.
 - "Full engine only" makes Platelet use WebKitGTK for the test pages; otherwise it picks for itself, and draws
   simple pages with its own light engine, which shows far less of a page's design than the others do.
-- GitHub's runners have no graphics card. Figures from a desktop with one will differ.
+- It ran in a container on a virtual screen without a graphics card, the same for all browsers. Figures from a normal desktop will
+  differ.
 - The page's title in the window is not the same as the page being drawn completely.
 - The downloads are not alike: Platelet's AppImage carries WebKitGTK with it and leaves out the engine for
   calls (124 MB, fetched when first wanted); Firefox and Chromium use more libraries of the system.
