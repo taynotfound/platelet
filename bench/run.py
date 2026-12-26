@@ -330,13 +330,16 @@ def speedometer(variant, args, res, port):
     try:
         Quiet.score = None
         b.start([f"http://127.0.0.1:{port}/index.html?startAutomatically=true"])
-        deadline = time.time() + args.speedometer_limit
+        started = time.time()
+        deadline = started + args.speedometer_limit
         while Quiet.score is None and time.time() < deadline and b.alive():
             time.sleep(1)
         try:
             res.add("local", "speedometer", variant, float(Quiet.score))
+            print(f"  score {Quiet.score} after {time.time() - started:.0f} s", flush=True)
         except (TypeError, ValueError):
-            res.fail(variant, "speedometer gave no score")
+            why = "ran out of time" if b.alive() else "the browser ended"
+            res.fail(variant, f"speedometer gave no score: {why} after {time.time() - started:.0f} s")
     finally:
         b.close()
 
@@ -418,6 +421,7 @@ def main():
     p.add_argument("--live", action="store_true", help="also measure five live sites, as a group apart")
     p.add_argument("--speedometer", help="folder holding a copy of Speedometer 3")
     p.add_argument("--speedometer-limit", type=float, default=900)
+    p.add_argument("--speedometer-only", action="store_true", help="leave out start times and memory")
     p.add_argument("--unpacked", action="append", default=[], metavar="NAME=PATH", help="folder a package unpacks to")
     p.add_argument("--package", action="append", default=[], metavar="NAME=PATH", help="downloaded package file")
     p.add_argument("--seed", type=int, default=1, help="fixes the order of the variants")
@@ -463,7 +467,7 @@ def main():
             ]
             if args.live and VARIANTS[variant][1] is None:
                 steps.append(("live sites", lambda: five_tabs(variant, args, res, "live", LIVE, None)))
-            if variant == "platelet-light":
+            if variant == "platelet-light" or args.speedometer_only:
                 steps.clear()
             if speed and variant in ("platelet", "platelet-light", "firefox", "zen", "chromium"):
                 steps.append(("speedometer", lambda: speedometer(variant, args, res, speed.server_address[1])))

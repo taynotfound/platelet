@@ -138,8 +138,9 @@ def table(data, group, rows, columns):
     return head + body
 
 
-METHOD = """`bench/run.py` does it, on a laptop with an idle desktop in the background. Every run has a fresh profile, and
-the order of the browsers changes from round to round. The test pages are five local ones written by
+METHOD = """`bench/run.py` does it, on a laptop. A YouTube video played in another browser all the while and
+had the right of way, so times and scores are worse here than on an idle laptop. Every run has a fresh
+profile, and the order of the browsers changes from round to round. The test pages are five local ones written by
 `bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
 
 - Memory is PSS summed over the whole process tree, so that shared memory is counted once.
@@ -149,8 +150,9 @@ the order of the browsers changes from round to round. The test pages are five l
   simple pages with its own light engine, which shows far less of a page's design than the others do.
 - It ran on a KDE desktop of its own that is not shown on the screen, drawn by the laptop's NVIDIA GeForce
   940MX, the same for all browsers. The driver's part in memory differs from card to card.
-- Speedometer 3.1 runs from a copy on the laptop. Platelet shows light pages dark unless you turn that off, which costs
-  speed on pages that change all the time, so its score is given with and without. Chromium runs without its
+- Speedometer 3.1 runs from a copy on the laptop, for all browsers in a run of its own after the
+  other figures. Platelet shows light pages dark unless you turn that off, which costs speed on pages that change
+  all the time, so its score is given with and without. Chromium runs without its
   sandbox, which Ubuntu refuses to this build.
 - The page's title in the window is not the same as the page being drawn completely.
 - The downloads are not alike: Platelet's AppImage carries WebKitGTK with it and leaves out the engine for
