@@ -104,6 +104,9 @@
 #define UI_KEY_F10        0xF70D
 #define UI_KEY_F11        0xF70E
 #define UI_KEY_F12        0xF70F
+// The side buttons of a mouse, and the keys some keyboards have for the same.
+#define UI_KEY_BACK       0xF710
+#define UI_KEY_FORWARD    0xF711
 #define UI_KEY_INSERT     0xF727
 #define UI_KEY_DELETE     0xF728
 #define UI_KEY_HOME       0xF729

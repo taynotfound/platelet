@@ -189,6 +189,8 @@ ask how to send it.
 ### Mouse and keyboard
 
 - Mouse gestures with the right button (off by default, can be changed)
+- The side buttons of a mouse go back and forward
+- Cards, menus, tabs and switches move into place; the settings can turn that off
 - Two-finger swipe to go back and forward, on Wayland
 - Autoscroll with the middle button (off by default)
 - Command list with Ctrl+Shift+P, and your own shortcuts

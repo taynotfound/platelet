@@ -175,6 +175,7 @@ fn declare(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, plate
     sh.window_with(w, title, ui.app.WindowSpec {
         kind: .Standard { initial_size: if a.little { ui.app.Size { w: 960.0, h: 700.0 } } else { ui.app.Size { w: 1100.0, h: 760.0 } }, min: .Some(ui.app.Size { w: 480.0, h: 360.0 }) }
         theme: if a.dark { .Dark } else { .Light }
+        motion: if a.lively { .Full } else { .Instant }
     })
     sh.on_change { info => platelet.state.Msg.Resized { info } }
     // One of several goes alone. The last one takes the browser with it.

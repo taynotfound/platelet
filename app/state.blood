@@ -438,6 +438,8 @@ pub struct App {
     pub swept_media: bool = false
     /// Sites are told that the reader's data is not for sale.
     pub signal_on: bool = true
+    /// Cards, menus, tabs and switches move into place.
+    pub lively: bool = true
     /// Everything goes through this one, such as `socks5://127.0.0.1:9050`. "" for none.
     pub proxy: str = ""
     /// The server that looks names up over HTTPS, or "" for the system's own way.
@@ -1114,7 +1116,7 @@ fn App.settings_text(a: App) -> str {
     text.push("setup ${bit(!a.first)}\nkeep-tabs ${bit(a.past.tabs)}\nkeep-history ${bit(a.past.history)}\nfollow ${bit(a.past.follow)} ${a.past.since}\nhttps-first ${bit(a.guard.first)}\nguard ${a.guard.level}\nbad-sites ${bit(a.guard.bad)} ${a.guard.bad_at}\nsleep ${bit(a.sleep)}\nlittle ${bit(a.little_links)}\nagents ${bit(a.agents)}\nlook ${a.style.write()}\nsearch ${a.search.main}\ntiles ${a.tiles.len()}\n")
     text.push("spell ${bit(a.spell_on)}\nsweep ${bit(a.sweep_on)}\n")
     text.push("wm ${bit(a.wm)}\nletters ${bit(a.letters)}\nstatus-line ${bit(a.status_line)}\ngestures ${bit(a.gestures)}\nswipe ${bit(a.swipe_on)}\nautoscroll ${bit(a.autoscroll)}\nsuggest ${bit(a.suggest_on)}\nfinish ${bit(a.finish_on)}\nact ${bit(a.act)}\n")
-    text.push("signal ${bit(a.signal_on)}\n")
+    text.push("signal ${bit(a.signal_on)}\nlively ${bit(a.lively)}\n")
     text.push("size ${a.size}\n")
     if a.tab_age > 0 { text.push("tab-age ${a.tab_age}\n") }
     if !a.webkit.is_empty() { text.push("webkit ${a.webkit}\n") }
@@ -1194,6 +1196,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "sweep" => a.sweep_on = on
             "act" => a.act = on
             "signal" => a.signal_on = on
+            "lively" => a.lively = on
             "webkit" => { if good_version(value) { a.webkit = value.clone() } }
             "size" => { a.size = good_size(value) }
             "container-next" => { a.jars = []; a.jar_next = std.num.max<u64>(std.num.parse_u64(value) ?? 3, 1) }

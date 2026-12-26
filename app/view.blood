@@ -385,6 +385,7 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
             let ink = if active { s.on_surface } else { s.on_surface_variant }
             let st = v.style(ui.Style {
                 bg: .Some(bg), radii: .Some(ui.CornerRadii { tl: s.r(12.0), tr: s.r(12.0), br: 0.0, bl: 0.0 }), clip_children: true
+                animate: true, fade_enter: true, transition: .Curve(ui.motion.SNAP.enter)
                 hover_bg: .Some(platelet.theme.state(bg, s.on_surface, if active { 0.0 } else { 0.08 }))
             })
             let title = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
@@ -435,7 +436,7 @@ fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                 let active = i == a.active
                 let bg = if active { s.secondary_container } else { s.surface_container }
                 let ink = if active { s.on_secondary_container } else { s.on_surface_variant }
-                let st = v.style(ui.Style { bg: .Some(bg), radius: s.r(16.0), clip_children: true, hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)) })
+                let st = v.style(ui.Style { bg: .Some(bg), radius: s.r(16.0), clip_children: true, animate: true, fade_enter: true, transition: .Curve(ui.motion.SNAP.enter), hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)) })
                 let title = a.tabs[i].title
                 if thin || a.tabs[i].pinned && false {
                     v.row_ix(a.tabs[i].id, ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: st }) { mut v => face(a, mut v, s, i) }
@@ -639,7 +640,8 @@ fn progress(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
     v.row("busy", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(if busy { s.secondary_container } else { s.surface }) }) }) { mut v =>
         if busy {
             let share: f32 = if a.status is .Web { a.tabs[a.active].percent.to_f32() / 100.0 } else if a.status is .Loading { 0.35 } else { 0.85 }
-            v.rect("fill", ui.Box { w: .Fixed(a.w * share), h: .Fill, style: v.style(ui.Style { bg: .Some(s.primary), radius: s.pill() }) })
+            v.rect("fill", ui.Box { w: .Fixed(a.w * share), h: .Fill, style: v.style(ui.Style { bg: .Some(s.primary), radius: s.pill(), transition: .Curve(ui.motion.SETTLE.enter) }) })
+            v.spring_size()
         }
     }
 }
@@ -1126,11 +1128,11 @@ fn setting(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key: st
         }
         let track = v.style(ui.Style {
             bg: .Some(if on { s.primary } else { s.surface_container_highest }), radius: s.pill()
-            border: .Some(if on { s.primary } else { s.outline }), border_w: 2.0
+            border: .Some(if on { s.primary } else { s.outline }), border_w: 2.0, animate: true, transition: .Curve(ui.motion.SNAP.enter)
         })
         let size: f32 = if on { 24.0 } else { 16.0 }
         v.row("track", ui.Box { w: .Fixed(52.0), h: .Fixed(32.0), align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(if on { 4.0 } else { 8.0 }, 0.0), style: track }) { mut v =>
-            v.rect("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(if on { s.on_primary } else { s.outline }), radius: s.pill() }) })
+            v.rect("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(if on { s.on_primary } else { s.outline }), radius: s.pill(), animate: true, transition: .Curve(ui.motion.SNAP.enter) }) })
         }
     }
     v.on_click(move msg)
@@ -1237,7 +1239,7 @@ fn vault(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
 
 /// The side sheet with the built-in extensions.
 fn panel(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
-    let st = v.style(ui.Style { bg: .Some(s.surface_container), clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(s.surface_container), clip_children: true, fade_enter: true })
     v.col("panel", ui.Box { w: .Fixed(platelet.state.PANEL), h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0), style: st }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.text("t", "Extensions", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(22.0, ui.FACE_REGULAR) }))
@@ -2130,7 +2132,7 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
             if !bare && !a.little && !a.slim() && a.style.strip == .Right { side_tabs(a, mut v, b) }
         }
         if !a.toast.is_empty() && !bare {
-            let bar = v.style(ui.Style { bg: .Some(s.on_surface) })
+            let bar = v.style(comes(ui.Style { bg: .Some(s.on_surface) }, 12.0))
             v.row("toast", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: bar }) { mut v =>
                 v.text("t", a.toast, v.style(ui.Style { color: .Some(s.surface), font: ui.Font.sized(14.0, ui.FACE_REGULAR) }))
             }
@@ -2152,6 +2154,8 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
         let ctrl = ui.Mods { cmd: true }
         let alt = ui.Mods { opt: true }
         let none = ui.Mods {}
+        v.key(.Char { ch: platelet.web.BACK_KEY }, ui.Mods {}, .Back)
+        v.key(.Char { ch: platelet.web.FORWARD_KEY }, ui.Mods {}, .Forward)
         v.key(.Char { ch: 'l' }, ctrl, .FocusBar)
         for ch in chars(['a', 'A']) { v.key(.Char { ch }, ui.Mods { cmd: true, shift: true }, .Aside { what: .Toggle }) }
         if a.has_picked() { v.key(.Char { ch: 'c' }, ctrl, .CopyPicked) }

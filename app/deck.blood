@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 309] = [
+pub const COMMANDS: [str; 312] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -65,6 +65,7 @@ pub const COMMANDS: [str; 309] = [
     "pip", "Video in a small window, or back", "alt+p"
     "gestures", "Mouse gestures on or off", ""
     "swipe", "Back and forward by touchpad swipe, on or off", ""
+    "lively", "Animations, on or off", ""
     "autoscroll", "Scroll by middle click, on or off", ""
     "insert", "Send all keys to the page, until Escape", ""
     "letters", "Letter keys on or off", ""
@@ -426,6 +427,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "pip-close" => { if a.pip != 0 { a.tell("pip-close ${a.pip}") }; return }
         "insert" => { a.set_insert(true); return }
         "gestures" => { a.gestures = !a.gestures; a.trail = Trail {}; a.save(); return }
+        "lively" => { a.lively = !a.lively; a.save(); return }
         "swipe" => { a.swipe_on = !a.swipe_on; a.swipe = Swipe {}; a.save(); return }
         "autoscroll" => { a.autoscroll = !a.autoscroll; a.auto = Auto {}; a.save(); return }
         "letters" => { a.letters = !a.letters; a.set_insert(false); a.save(); return }

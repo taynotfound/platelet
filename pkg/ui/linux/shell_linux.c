@@ -582,6 +582,8 @@ static int32_t named_key_code(xkb_keysym_t sym) {
         case XKB_KEY_End: case XKB_KEY_KP_End: return 0xF72B;
         case XKB_KEY_Page_Up: case XKB_KEY_KP_Page_Up: return 0xF72C;
         case XKB_KEY_Page_Down: case XKB_KEY_KP_Page_Down: return 0xF72D;
+        case XKB_KEY_XF86Back: return UI_KEY_BACK;
+        case XKB_KEY_XF86Forward: return UI_KEY_FORWARD;
         default: return 0;
     }
 }
@@ -663,6 +665,11 @@ static inline uint32_t linux_key_event_mods(uint32_t mods, bool is_repeat) {
 static void push_key(LinuxShell *s, HostEvent ev) {
     s->down_as[s->key_now] = ev.kind == EV_KEY ? ev.a : ev.b;
     push(s, ev);
+}
+
+// A side button of the mouse counts as the key for the same, wherever the pointer is.
+UI_LINUX_INTERNAL void push_side(LinuxShell *s, bool back, uint32_t mods) {
+    push(s, (HostEvent){ .kind = EV_KEY, .mods = mods, .a = back ? UI_KEY_BACK : UI_KEY_FORWARD });
 }
 
 // A key was let go. One that was never sent, or was lost with the focus, says nothing.

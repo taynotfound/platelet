@@ -72,10 +72,13 @@ fn words(mut v: ui.View<platelet.state.Msg>, key: str, text: str, size: f32, fac
     v.text(key, text, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) }))
 }
 
+/// How a card or menu comes and goes: it fades, and slides into its place from `dy` points off.
+fn comes(st: ui.Style, dy: f32) -> ui.Style { ui.Style { fade_enter: true, fade_exit: true, enter_dy: dy, ..st } }
+
 /// A card at the top left of the page.
 fn sheet(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key: str, top: f32, left: f32, inner: |mut ui.View<platelet.state.Msg>| -> ()) {
     v.col(key, ui.Box { pad: ui.Insets { left: left + 16.0, top: top + 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.col("card", ui.Box { w: .Fixed(440.0), gap: 10.0, pad: ui.Insets.all(20.0), style: v.style(ui.Style { overlay: true, bg: .Some(s.surface_container_high), radius: s.r(28.0), border: .Some(s.outline_variant), border_w: 1.0 }) }) { mut v => inner(mut v) }
+        v.col("card", ui.Box { w: .Fixed(440.0), gap: 10.0, pad: ui.Insets.all(20.0), style: v.style(comes(ui.Style { overlay: true, bg: .Some(s.surface_container_high), radius: s.r(28.0), border: .Some(s.outline_variant), border_w: 1.0 }, -12.0)) }) { mut v => inner(mut v) }
     }
 }
 
@@ -335,7 +338,7 @@ fn menu_at(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
         v.on_click(.MenusAway)
         v.key(.Escape, ui.Mods {}, .MenusAway)
         let bg = s.surface_container_high
-        v.col("menu", ui.Box { w: .Fixed(228.0), h: .Fixed(tall), pad: ui.Insets.xy(0.0, 8.0), style: v.style(ui.Style { bg: .Some(bg), radius: s.r(12.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }) }) { mut v =>
+        v.col("menu", ui.Box { w: .Fixed(228.0), h: .Fixed(tall), pad: ui.Insets.xy(0.0, 8.0), style: v.style(comes(ui.Style { bg: .Some(bg), radius: s.r(12.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }, -6.0)) }) { mut v =>
             let i: u64 = 0
             for e in move list {
                 let Entry { label, msg } = move e
@@ -389,7 +392,7 @@ fn find_bar(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
     let w: f32 = 420.0
     v.col("find", ui.Box { pad: ui.Insets { left: std.num.max<f32>(a.w - w - right - 20.0, 0.0), top: top + 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let bg = s.surface_container_high
-        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(52.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { overlay: true, bg: .Some(bg), radius: s.pill(), border: .Some(s.outline_variant), border_w: 1.0 }) }) { mut v =>
+        v.row("bar", ui.Box { w: .Fixed(w), h: .Fixed(52.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(comes(ui.Style { overlay: true, bg: .Some(bg), radius: s.pill(), border: .Some(s.outline_variant), border_w: 1.0 }, -12.0)) }) { mut v =>
             v.col("box", ui.Box { w: .Fixed(200.0) }) { mut v =>
                 let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(bg), border: .Some(ui.Color.clear()), color: .Some(s.on_surface), caret_ink: .Some(s.primary), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
                 v.text_field("find", "Find in page", a.find.field, ui.FieldSpec { h: .Fixed(34.0), style: st }) { move change => platelet.state.Msg.Type { slot: .Find, change: move change } }
@@ -411,7 +414,7 @@ fn deck(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     let w = std.num.min<f32>(640.0, a.w - 32.0)
     let bg = s.surface_container_high
     v.col("deck", ui.Box { h: .Fill, pad: ui.Insets { left: (a.w - w) * 0.5, top: std.num.min<f32>(a.h * 0.14, 110.0), right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.col("card", ui.Box { w: .Fixed(w), pad: ui.Insets.all(8.0), style: v.style(ui.Style { overlay: true, bg: .Some(bg), radius: s.r(24.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }) }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(w), pad: ui.Insets.all(8.0), style: v.style(comes(ui.Style { overlay: true, bg: .Some(bg), radius: s.r(24.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }, -12.0)) }) { mut v =>
             v.row("box", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(bg), border: .Some(ui.Color.clear()), color: .Some(s.on_surface), caret_ink: .Some(s.primary), font: ui.Font.sized(17.0, ui.FACE_REGULAR) })
                 let ask = match a.deck.kind { .All => "What should Platelet do?", .Open => "Search with ${a.search.current().name}, or type an address", .Tabs => "Which tab?", .Links => "Which link?", .Split => "Which tab goes beside this one?" }
@@ -450,7 +453,7 @@ fn hint_list(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     let w = a.w - left - 8.0 - k * if a.style.theme_button { 2.0 } else { 1.0 }
     let bg = s.surface_container_high
     v.col("hints", ui.Box { pad: ui.Insets { left, top: a.top_h() + a.bar_h() - 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.col("card", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 8.0), style: v.style(ui.Style { overlay: true, bg: .Some(bg), radius: s.r(20.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }) }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 8.0), style: v.style(comes(ui.Style { overlay: true, bg: .Some(bg), radius: s.r(20.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }, -6.0)) }) { mut v =>
             for i in 0..a.hints.len() {
                 let h = a.hints[i]
                 let here = a.hint_at == i + 1
@@ -503,15 +506,16 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
     heading(mut v, s, "d2", "Keyboard and window managers")
     v.col("keyboard", ui.Box { gap: 3.0 }) { mut v =>
         let room = width - 172.0
-        setting(mut v, s, "wm", "Window manager mode", "The page and one line, no bars. For Hyprland, Sway, i3 and the like", a.wm, Row { icon: .Some(.Open), petals: 4, radii: .Some(joined(s, 0, 9)), room }, .Do { text: "wm" })
-        setting(mut v, s, "line", "Line at the bottom", "Tab, page and keys pressed, in window manager mode", a.status_line, Row { icon: .Some(.Tune), petals: 6, radii: .Some(joined(s, 1, 9)), room }, .Do { text: "status" })
-        setting(mut v, s, "letters", "Letter keys", "j and k scroll, f follows a link, o opens, : has the rest", a.letters, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 2, 9)), room }, .Do { text: "letters" })
-        setting(mut v, s, "finish", "Finish addresses", "From your bookmarks and history, as you type", a.finish_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 3, 9)), room }, .Do { text: "finish" })
-        setting(mut v, s, "guess", "Suggestions while typing", "Sends what you type to your search engine as you type it", a.suggest_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 4, 9)), room }, .Do { text: "suggest" })
-        setting(mut v, s, "gestures", "Mouse gestures", "Hold the right button and draw: left goes back, down opens a tab", a.gestures, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 5, 9)), room }, .Do { text: "gestures" })
-        setting(mut v, s, "swipe", "Swipe to go back and forward", "Two fingers sideways on a touchpad", a.swipe_on, Row { icon: .Some(.Back), petals: 6, radii: .Some(joined(s, 6, 9)), room }, .Do { text: "swipe" })
-        setting(mut v, s, "autoscroll", "Scroll by middle click", "On an empty spot, then move the mouse. A middle click no longer pastes there", a.autoscroll, Row { icon: .Some(.Tune), petals: 4, radii: .Some(joined(s, 7, 9)), room }, .Do { text: "autoscroll" })
-        setting(mut v, s, "spell", "Check spelling", "In text fields, in your system's languages. A right click offers words", a.spell_on, Row { icon: .Some(.Chat), petals: 6, radii: .Some(joined(s, 8, 9)), room }, .Do { text: "spell" })
+        setting(mut v, s, "wm", "Window manager mode", "The page and one line, no bars. For Hyprland, Sway, i3 and the like", a.wm, Row { icon: .Some(.Open), petals: 4, radii: .Some(joined(s, 0, 10)), room }, .Do { text: "wm" })
+        setting(mut v, s, "line", "Line at the bottom", "Tab, page and keys pressed, in window manager mode", a.status_line, Row { icon: .Some(.Tune), petals: 6, radii: .Some(joined(s, 1, 10)), room }, .Do { text: "status" })
+        setting(mut v, s, "letters", "Letter keys", "j and k scroll, f follows a link, o opens, : has the rest", a.letters, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 2, 10)), room }, .Do { text: "letters" })
+        setting(mut v, s, "finish", "Finish addresses", "From your bookmarks and history, as you type", a.finish_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 3, 10)), room }, .Do { text: "finish" })
+        setting(mut v, s, "guess", "Suggestions while typing", "Sends what you type to your search engine as you type it", a.suggest_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 4, 10)), room }, .Do { text: "suggest" })
+        setting(mut v, s, "gestures", "Mouse gestures", "Hold the right button and draw: left goes back, down opens a tab", a.gestures, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 5, 10)), room }, .Do { text: "gestures" })
+        setting(mut v, s, "swipe", "Swipe to go back and forward", "Two fingers sideways on a touchpad", a.swipe_on, Row { icon: .Some(.Back), petals: 6, radii: .Some(joined(s, 6, 10)), room }, .Do { text: "swipe" })
+        setting(mut v, s, "autoscroll", "Scroll by middle click", "On an empty spot, then move the mouse. A middle click no longer pastes there", a.autoscroll, Row { icon: .Some(.Tune), petals: 4, radii: .Some(joined(s, 7, 10)), room }, .Do { text: "autoscroll" })
+        setting(mut v, s, "spell", "Check spelling", "In text fields, in your system's languages. A right click offers words", a.spell_on, Row { icon: .Some(.Chat), petals: 6, radii: .Some(joined(s, 8, 10)), room }, .Do { text: "spell" })
+        setting(mut v, s, "lively", "Animations", "Cards, menus, tabs and switches move into place", a.lively, Row { icon: .Some(.Leaf), petals: 8, radii: .Some(joined(s, 9, 10)), room }, .Do { text: "lively" })
     }
     heading(mut v, s, "d3", "AI tools")
     setting(mut v, s, "agents", "Let AI tools in (MCP)", "Programs you connect can list, open and read your tabs, but no private ones", a.agents, Row { icon: .Some(.Chat), petals: 8, radii: .None, room: width - 172.0 }, .Agents)

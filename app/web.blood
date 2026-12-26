@@ -321,8 +321,13 @@ pub fn keysym(k: ui.KeyIn) -> u32 {
 const PLAIN: [u32; 24] = ['l', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
 const SHIFTED: [u32; 10] = ['t', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's']
 
+/// The side buttons of a mouse, and the keys some keyboards have for back and forward.
+pub const BACK_KEY: u32 = 0xF710
+pub const FORWARD_KEY: u32 = 0xF711
+
 /// Whether a chord belongs to the browser rather than the page.
 pub fn ours(k: ui.KeyIn, m: ui.Mods) -> bool {
+    if k is .Char { ch } && (ch == BACK_KEY || ch == FORWARD_KEY) { return true }
     if m.cmd && !m.opt {
         if k is .Tab { return true }
         if k is .Char { ch } {

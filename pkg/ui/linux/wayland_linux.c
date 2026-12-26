@@ -630,6 +630,9 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
         // Bits 16..17 name the button: 1 right, 2 middle.
         uint32_t which = (button - 0x110u) << 16;
         push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | which, s->ptr_x, s->ptr_y);
+    } else if (button >= 0x113u && button <= 0x116u && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        // Side and back, extra and forward: mice differ in which pair they send.
+        push_side(s, button == 0x113u || button == 0x116u, xkb_mods(s->xkb_st));
     }
 }
 // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
