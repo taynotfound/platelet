@@ -126,6 +126,10 @@ def picture(name, title, prefix):
 def where(data):
     m, v = data.get("machine", {}), data.get("versions", {})
     versions = ", ".join(f"{NAMES.get(k, k)} {x}" for k, x in v.items() if x)
+    others = data.get("others")
+    if others:
+        versions += (f". The figures of the other browsers are from an earlier run on the same laptop, on {others['date']} "
+                     f"beside commit `{others['commit'][:12]}`")
     return (f"Measured {data.get('date')} on {data.get('where')}, commit `{str(data.get('commit'))[:12]}`, "
             f"{data.get('method', {}).get('rounds')} rounds: {m.get('cpu')}, {m.get('cores')} cores, {m.get('memory_gb')} GB, "
             f"{m.get('system')}, {m.get('display')}. {versions}. Bars are medians, lines and brackets the lowest and highest run.\n")
