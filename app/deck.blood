@@ -445,7 +445,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "permissions" => .Open { url: "platelet://permissions" }
         "sweep" => { a.sweep_on = !a.sweep_on; a.save(); return }
         "keep-site" => { a.flip_keep(); return }
-        "spell" => { a.spell_on = !a.spell_on; a.save(); if a.helper is .On { a.out.push(if a.spell_on { "spell on" } else { "spell off" }) }; return }
+        "spell" => { a.spell_on = !a.spell_on; a.save(); let l = if a.spell_on { "spell on" } else { "spell off" }; if a.helper is .On { a.out.push(l.clone()) }; if a.media is .On { a.media_out.push(l) }; return }
         "finish" => { a.finish_on = !a.finish_on; a.save(); return }
         "suggest" => { a.suggest_on = !a.suggest_on; a.save(); return }
         "act" => { a.act = !a.act; a.save(); return }

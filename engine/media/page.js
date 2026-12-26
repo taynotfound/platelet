@@ -2,7 +2,10 @@
 // refuses everybody. What a page asks goes to push.js, which takes the site from the engine and not from the
 // page. Runs apart from the page; only the function below goes into the page's own world.
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
+
+// Which words are wrong is answered by speller.js. The language named here is of no matter.
+webFrame.setSpellCheckProvider('en-US', { spellCheck: (words, done) => { ipcRenderer.invoke('spell', words).then(done, () => done([])); } });
 
 // The page's script stands still until the answer is there.
 contextBridge.executeInMainWorld({

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""`prompt()` and the place of the computer in the engine for calls: ask_test.py FOLDER_WITH_ELECTRON PATH/TO/platelet-cage, on any screen.
-Drives the real engine by its lines. The place comes from a stand-in for ../run.sh."""
+"""`prompt()`, the place of the computer and spelling in the engine for calls: ask_test.py FOLDER_WITH_ELECTRON PATH/TO/platelet-cage, on any screen.
+Drives the real engine by its lines. Places and words come from a stand-in for ../run.sh."""
 import http.server, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
 home = tempfile.mkdtemp(prefix="at")
@@ -8,8 +8,16 @@ here = os.path.dirname(os.path.abspath(__file__)) + "/.."
 engine = home + "/engine"
 shutil.copytree(here, engine, ignore=shutil.ignore_patterns("tests", "*.c"))
 with open(engine + "/run.sh", "w") as f:
-    f.write(f"#!/bin/sh\necho start >> {home}/where\n[ -e {home}/nowhere ] && echo none || echo '52.5 13.25 40'\ncat > /dev/null\necho end >> {home}/where\n")
+    f.write(f"#!/bin/sh\n[ $2 = spell ] && exec python3 {engine}/words.py\necho start >> {home}/where\n[ -e {home}/nowhere ] && echo none || echo '52.5 13.25 40'\ncat > /dev/null\necho end >> {home}/where\n")
 os.chmod(engine + "/run.sh", 0o755)
+with open(engine + "/words.py", "w") as f:
+    f.write("""import sys
+learnt = set()
+for line in iter(sys.stdin.readline, ''):
+    n, verb, *words = line.rstrip('\\n').split('\\t')
+    if verb == 'learn': learnt.update(words)
+    print(n, *(['house', 'hose'] if verb == 'guess' else [w for w in words if w in ('huose', 'platlet') and w not in learnt] if verb == 'check' else []), sep='\\t', flush=True)
+""")
 shutil.copy(sys.argv[2], engine)
 bad = 0
 
@@ -113,6 +121,49 @@ try:
     send(f"decided location 127.0.0.1 1")
     send(PLACE)
     check("a computer that does not know is an error to the page, with no other way tried", (r := until("js 1 ok ")) == "js 1 ok error 2", r)
+    send("spell on")
+
+    def menu(word):
+        """Types a word into an empty field and right-clicks it: what the menu offers, by name."""
+        send("js 1 (()=>{document.body.innerHTML='<textarea style=\"position:fixed;left:0;top:0;width:700px;height:300px;font:60px monospace\">';document.querySelector('textarea').focus();return 'ready'})()")
+        until("js 1 ok ready")
+        send("focus 1 1")
+        for part in (word, " ", "x", " "):
+            send("text 1 " + part)
+        time.sleep(1.5)
+        send("down 1 60 40 0 3 1")
+        send("up 1 60 40 0 3")
+        head = until("menu 1 ", 5).split(" ")
+        return {until("item 1 ").split(" ", 5)[5]: i for i in range(int(head[-1]))} if len(head) > 1 else {}
+
+    def text():
+        send("js 1 'now '+document.querySelector('textarea').value")
+        return until("js 1 ok now ")[12:]
+
+    menu("x")
+    send("js 1 document.querySelector('textarea').value='';setTimeout(()=>{const t=Date.now();while(Date.now()-t<400);},30);0")
+    time.sleep(0.05)
+    for letter in "f\u00fcr sch\u00f6ne Gr\u00fc\u00dfe":
+        send("text 1 " + letter)
+        time.sleep(0.02)
+    time.sleep(1)
+    check("letters stay in order in a busy page", (t := text()) == "f\u00fcr sch\u00f6ne Gr\u00fc\u00dfe", t)
+    m = menu("huose")
+    check("a wrong word offers better ones", list(m)[:3] == ["house", "hose", "Add to dictionary"], m)
+    send(f"option 1 {m.get('house', 0)}")
+    time.sleep(0.5)
+    check("one of them takes its place", (t := text()) == "house x ", t)
+    m = menu("house")
+    check("a right word offers none", m and "Add to dictionary" not in m, m)
+    m = menu("platlet")
+    send(f"option 1 {m.get('Add to dictionary', 0)}")
+    time.sleep(0.7)
+    check("a learnt word stays as it is", (t := text()) == "platlet x ", t)
+    m = menu("platlet")
+    check("and is right from then on", m and "Add to dictionary" not in m, m)
+    send("spell off")
+    m = menu("huose")
+    check("switched off, nothing is looked at", m and "Add to dictionary" not in m, m)
     check("the engine is alive", proc.poll() is None)
 finally:
     os.killpg(proc.pid, 15)

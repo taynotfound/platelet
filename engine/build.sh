@@ -22,7 +22,7 @@ for name in webkit vault push key; do
     more=
     [ $name = webkit ] && more="$here/ext.c $here/fetch.c $here/move.c $here/signins.c $here/shelf.c $here/borrow.c $here/names.c $here/keys.c $here/keyway.c $here/policy.c $here/pip.c $here/steer.c $here/guard.c $here/ime.c $here/lists.c -lm"
     [ $name = webkit ] || more="$here/names.c $here/lists.c"
-    [ $name = push ] && more="$more $here/where.c"
+    [ $name = push ] && more="$more $here/where.c $here/spell.c"
     [ $name = vault ] && more="$here/names.c $here/lists.c $here/borrow.c $here/sync.c"
     [ $name = key ] && more="$here/ctap.c $here/usb.c $here/phone.c $here/hybrid.c $here/qr.c $here/names.c $here/lists.c $here/${KEY_DEVICES:-devices.c}"
     case $name in webkit) part="full engine";; vault) part="passwords";; push) part="push messages";; *) part="security keys";; esac

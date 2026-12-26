@@ -8,6 +8,7 @@
 //
 // It speaks lines with the browser over a socket. In: home, service, push-ask, push-drop, push-drop-host,
 // push-drop-all, push-took, push-note, quit. Out: push-live, push-made, push-fail, push-msg, push-click.
+#include "spell.h"
 #include "where.h"
 #include "way.h"
 #include <gio/gunixsocketaddress.h>
@@ -505,6 +506,7 @@ static void on_command(GObject *o, GAsyncResult *r, gpointer u) {
 
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
+    if (!strcmp(argv[1], "spell")) return spell_main();
     if (!strcmp(argv[1], "where")) return where_main();
     char *path = g_build_filename(argv[1], "s", NULL);
     GSocketAddress *at = g_unix_socket_address_new(path);

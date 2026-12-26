@@ -4,7 +4,7 @@
 const { app, BrowserWindow, clipboard, components, desktopCapturer, ipcMain, nativeImage, nativeTheme, net: electronNet, session, shell, webFrameMain } = require('electron');
 const crypto = require('crypto'), fs = require('fs'), net = require('net'), path = require('path');
 const { Push } = require('./push.js'), { Guard } = require('./guard.js');
-const { Where } = require('./where.js');
+const { Where } = require('./where.js'), { Speller } = require('./speller.js');
 
 const BUFFER = 4096 * 2304 * 4, MAX_W = 4096, MAX_H = 2304;
 // Numbers this engine gives out, kept apart from webkit.c's.
@@ -192,7 +192,7 @@ function known(kind, where) {
 }
 
 const guard = new Guard({ say, known, homes });
-const dressed = new Set(), whereabouts = new Where();
+const dressed = new Set(), whereabouts = new Where(), speller = new Speller();
 function dress(s) {
     if (dressed.has(s)) return;
     dressed.add(s);
@@ -311,7 +311,7 @@ function adopt(id, win, alone, jar) {
     wc.on('audio-state-changed', e => say(`sound ${id} ${+e.audible}`));
     wc.on('found-in-page', (e, r) => { if (r.finalUpdate) say(`found ${id} ${r.matches}`); });
     wc.on('page-favicon-updated', (e, urls) => { if (!alone) icon(v, urls); });
-    wc.on('context-menu', (e, p) => menu(v, p));
+    wc.on('context-menu', async (e, p) => menu(v, p, p.isEditable && p.misspelledWord ? await speller.ask('guess', [p.misspelledWord]) : []));
     wc.on('did-frame-finish-load', (e, main, pid, rid) => watch_swipes(webFrameMain.fromId(pid, rid)));
     wc.on('login', (e, details, info, done) => {
         e.preventDefault();
@@ -399,8 +399,14 @@ async function pip(v) {
     say(`pip ${v.id} none`);
 }
 
-function menu(v, p) {
+function menu(v, p, guesses) {
+    if (v.wc.isDestroyed()) return;
     const list = [], add = (label, act) => list.push({ label, act });
+    if (speller.on && p.isEditable && p.misspelledWord) {
+        for (const g of guesses) add(g, () => v.wc.replaceMisspelling(g));
+        // Put in its own place once more, so that it is looked at again.
+        add('Add to dictionary', () => speller.ask('learn', [p.misspelledWord]).then(() => v.wc.isDestroyed() || v.wc.replaceMisspelling(p.misspelledWord)));
+    }
     if (p.mediaType === 'video') add('Picture in picture', () => pip(v));
     if (web(p.linkURL)) {
         add('Open link in new tab', () => say(`open-behind ${v.id} ${p.linkURL}`));
@@ -478,7 +484,7 @@ async function under(v, x, y, holder = null) {
 }
 
 function feed(v, e) {
-    if (!v.kids.size && !v.feeding && e.type !== 'drop') { if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else if (e.type === 'compose') tell(v, null, 'Input.imeSetComposition', e.more).catch(() => { }); else v.wc.sendInputEvent(e); return; }
+    if (!v.kids.size && !v.feeding && e.type !== 'drop') { if (e.type === 'letters') letters(v, null, e.text); else if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else if (e.type === 'compose') tell(v, null, 'Input.imeSetComposition', e.more).catch(() => { }); else v.wc.sendInputEvent(e); return; }
     // One after the other, but a frame that hangs does not hold up the rest for long. Of moves that have to wait, only the last one counts.
     if (e.type === 'mouseMove' && v.moving) { Object.assign(v.moving, e); return; }
     if (e.type === 'mouseMove') v.moving = e; else v.moving = null;
@@ -515,6 +521,7 @@ async function deliver(v, e) {
         return;
     }
     const kid = v.typing, k = e.keyCode;
+    if (e.type === 'letters') return letters(v, kid, e.text);
     if (!kid) { if (e.type === 'text') return v.wc.insertText(e.text); if (e.type === 'compose') return tell(v, null, 'Input.imeSetComposition', e.more); if (e.type === 'edit') return v.wc[e.what](); return v.wc.sendInputEvent(e); }
     if (e.type === 'text') return tell(v, kid, 'Input.insertText', { text: e.text });
     if (e.type === 'compose') return tell(v, kid, 'Input.imeSetComposition', e.more);
@@ -618,10 +625,14 @@ function compose(v, line) {
     feed(v, { type: 'compose', more: { text, selectionStart: at, selectionEnd: at } });
 }
 
+// Each as a key that has no name, only a letter.
+const letters = (v, kid, text) => Promise.all([...text].map(c => tell(v, kid, 'Input.dispatchKeyEvent', { type: 'char', text: c, unmodifiedText: c }).catch(() => { })));
 function type(v, text) {
     // The end of a composition is one piece, more than a letter was no key, and Chromium knows only the keys of
     // an English keyboard.
-    if (v.composing || [...text].length > 1 || text < ' ' || text > '~') { v.composing = false; feed(v, { type: 'text', text }); return; }
+    if (v.composing) { v.composing = false; feed(v, { type: 'text', text }); return; }
+    // `insertText` would overtake the keys a busy page has not come to yet, and turn "für" into "frü".
+    if ([...text].length > 1 || text < ' ' || text > '~') { feed(v, { type: [...text].length > 40 || /[\x00-\x1f]/.test(text) ? 'text' : 'letters', text }); return; }
     press(v, text, /[A-Z]/.test(text) ? ['shift'] : [], text);
 }
 
@@ -677,6 +688,7 @@ const push = new Push(app.getPath('userData'), {
         return b.toString('base64');
     },
 });
+ipcMain.handle('spell', (event, words) => of(event.sender) && Array.isArray(words) ? speller.ask('check', words) : []);
 ipcMain.handle('push', (event, what, scope, key) => push.asked(event, what, scope, key));
 
 /* ---- lines from the browser ---- */
@@ -711,6 +723,7 @@ function run(line) {
             for (const m of text.matchAll(/"url-filter":"\^\[a-z-\]\+:\/\/\(\[\^\/\]\+\\\\\.\)\?((?:[a-z0-9-]+\\\\\.)+[a-z0-9-]+)\[\^a-z0-9_\.%-\]"(?!.*(?:if|unless)-domain).*"type":"block"/g)) found.add(m[1].replace(/\\/g, ''));
             blocked = found;
         }); return;
+        case 'spell': speller.on = rest === 'on'; if (!speller.on) speller.end(); return;
         case 'answer': take_answer(rest); return;
         case 'decided': { const [kind, where, how] = rest.split(' '); if (how === '-') decided.delete(`${kind} ${where}`); else decided.set(`${kind} ${where}`, how === '1'); return; }
         case 'dl-again': {

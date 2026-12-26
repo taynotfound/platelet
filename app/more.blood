@@ -138,6 +138,7 @@ fn App.tell_media(mut a: App, line: str) {
         a.swept_media = true
         a.media_out.push(a.jar_line())
         a.media_out.push("signal ${bit(a.signal_on)}")
+        a.media_out.push(if a.spell_on { "spell on" } else { "spell off" })
         for l in a.guard_greeting(true) { a.media_out.push(l.clone()) }
         a.media_out.push("block ${bit(a.extras.block)}")
         a.media_out.push("dark ${bit(a.extras.dark)}")
