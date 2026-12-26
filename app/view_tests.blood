@@ -10,3 +10,16 @@ test "things that come in one after the other all arrive" {
     assert turn(0.5, 0, 4) > turn(0.5, 3, 4)
     assert swing(1.0) == 1.0
 }
+
+fn let_go(from: f32, to: f32, kind: ui.DragKind) -> ui.DragEvent {
+    ui.DragEvent { kind, x: to, y: 20.0, start_x: from, start_y: 20.0, dx: to - from, dy: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 220.0, h: 40.0 } }
+}
+
+// What can be dragged gets no click from the kit, so the end of the drag has to pick the tab.
+test "a tab pressed and let go is picked, one carried away is moved" {
+    assert drop_tab(let_go(60.0, 60.0, .End), 3, 224.0, false) is .Some(.Pick { ix: 3 })
+    assert drop_tab(let_go(60.0, 75.0, .End), 3, 224.0, false) is .Some(.Pick { ix: 3 })
+    assert drop_tab(let_go(60.0, 290.0, .End), 3, 224.0, false) is .Some(.MoveTab { ix: 3, by: 1 })
+    assert drop_tab(let_go(60.0, 60.0, .Start), 3, 224.0, false) is .None
+    assert drop_tab(let_go(60.0, 60.0, .Cancel), 3, 224.0, false) is .None
+}

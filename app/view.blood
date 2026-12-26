@@ -507,12 +507,13 @@ fn tab_input(e: ui.InputEvent, ix: u64) -> ui.Reply<platelet.state.Msg> {
     }
 }
 
-/// A tab dragged along the row moves by as many places as it was carried over.
+/// A tab dragged along the row moves by as many places as it was carried over. One let go where it was
+/// pressed is picked: the kit sends no click for what can be dragged.
 fn drop_tab(e: ui.DragEvent, ix: u64, each: f32, down: bool) -> Option<platelet.state.Msg> {
     if e.kind != .End { return .None }
     let far = if down { e.y - e.start_y } else { e.x - e.start_x }
     let by = std.f32.round(far / each).to_i64()
-    if by == 0 { .None } else { .Some(.MoveTab { ix, by }) }
+    if by == 0 { .Some(.Pick { ix }) } else { .Some(.MoveTab { ix, by }) }
 }
 
 /// The picture of tab `i`, over a line in the colour of its container.
