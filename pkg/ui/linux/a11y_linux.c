@@ -277,7 +277,7 @@ typedef struct Node {
 
 typedef struct Tree { Node *n; uint32_t len; uint64_t focus; } Tree;
 
-enum { TREE_UI, TREE_PAGE, TREES };
+enum { TREE_UI = UI_LINUX_A11Y_WINDOW, TREE_PAGE = UI_LINUX_A11Y_PAGE, TREES };
 
 typedef struct Win {
     struct Win *next;
@@ -361,7 +361,7 @@ static char *clean_copy(const uint8_t *s, uint64_t total, uint32_t at, uint32_t 
     return out;
 }
 
-bool ui_linux_a11y_update(uint64_t host, bool page, const UiA11yNode *nodes, uint64_t count, const uint8_t *text, uint64_t text_len, uint64_t focus) {
+bool ui_linux_a11y_update(uint64_t host, int which, const UiA11yNode *nodes, uint64_t count, const uint8_t *text, uint64_t text_len, uint64_t focus) {
     if (!ui_linux_a11y_on() || count > 200000u) return false;
     Tree t = { .n = calloc(count ? count : 1, sizeof(Node)), .focus = focus };
     if (!t.n) return false;
@@ -375,7 +375,7 @@ bool ui_linux_a11y_update(uint64_t host, bool page, const UiA11yNode *nodes, uin
         // What a password field holds stays in the program, whoever fills the tree.
         if (f->role != UI_A11Y_ROLE_PASSWORD) n->value = clean_copy(text, text_len, f->value_at, f->value_len);
     }
-    post((Mail){ .kind = M_TREE, .which = page ? TREE_PAGE : TREE_UI, .host = host, .tree = t });
+    post((Mail){ .kind = M_TREE, .which = which, .host = host, .tree = t });
     return true;
 }
 
@@ -520,7 +520,6 @@ static uint64_t states_of(Spot s) {
     if (n->flags & UI_A11Y_FLAG_SELECTED) v |= S(23);
     if (n->role == UI_A11Y_ROLE_SWITCH && n->value && !strcmp(n->value, "mixed")) v |= S(32);
     if (writes(n)) v |= S(26) | (n->flags & UI_A11Y_FLAG_READ_ONLY ? S(43) : S(7));
-    if (n->role == UI_A11Y_ROLE_DOCUMENT) v |= S(43);
     return v;
 }
 
@@ -1017,6 +1016,21 @@ static void take_tree(Win *w, int which, Tree t) {
     tree_free(&was);
 }
 
+// The page's caret moved, and nothing else.
+static void take_caret(Win *w, Tree *t) {
+    Node *n = t->len ? node_of(w, t->n[0].id) : NULL;
+    if (!n) return;
+    Node was = *n;
+    if (marks(n)) { n->a = t->n[0].a; n->b = t->n[0].b; }
+    w->t[TREE_PAGE].focus = n->id;
+    uint64_t had = w->focus;
+    say_focus(w);
+    // Readers take a caret only from what has the focus, so it is said after that, and again when
+    // the entry is a new one though its own caret stands where it stood.
+    if (w->focus == n->id && w->focus != had && caret_of(&was) == caret_of(n) && has_text(n)) object_signal(w, n->id, "TextCaretMoved", "", caret_of(n), 0, NULL);
+    if (has_text(n)) say_text(w, &was, n);
+}
+
 static Win *win_of(uint64_t host) {
     for (Win *w = g_wins; w; w = w->next) if (w->host == host) return w;
     Win *w = calloc(1, sizeof *w);
@@ -1160,7 +1174,8 @@ static void *serve(void *arg) {
                 else if (!run || !g_bus) {}
                 else if (m->kind == M_GONE) drop_win(m->host);
                 else if ((v = win_of(m->host))) {
-                    if (m->kind == M_TREE) { take_tree(v, m->which, m->tree); m->tree = (Tree){ 0 }; }
+                    if (m->kind == M_TREE && m->which == UI_LINUX_A11Y_CARET) take_caret(v, &m->tree);
+                    else if (m->kind == M_TREE) { take_tree(v, m->which, m->tree); m->tree = (Tree){ 0 }; }
                     else if (m->kind == M_WINDOW) take_window(v, m);
                     else if (m->kind == M_SAY && m->text) object_signal(v, 0, "Announcement", "", m->polite ? 1 : 2, 0, m->text);
                 }
@@ -1218,8 +1233,8 @@ void ui_linux_a11y_ready(void) {}
 bool ui_linux_a11y_on(void) { return false; }
 void ui_linux_a11y_window(uint64_t host, const char *title, bool active, float x, float y) { (void)host; (void)title; (void)active; (void)x; (void)y; }
 void ui_linux_a11y_gone(uint64_t host) { (void)host; }
-bool ui_linux_a11y_update(uint64_t host, bool page, const UiA11yNode *nodes, uint64_t count, const uint8_t *text, uint64_t text_len, uint64_t focus) {
-    (void)host; (void)page; (void)nodes; (void)count; (void)text; (void)text_len; (void)focus;
+bool ui_linux_a11y_update(uint64_t host, int which, const UiA11yNode *nodes, uint64_t count, const uint8_t *text, uint64_t text_len, uint64_t focus) {
+    (void)host; (void)which; (void)nodes; (void)count; (void)text; (void)text_len; (void)focus;
     errno = ENOSYS;
     return false;
 }

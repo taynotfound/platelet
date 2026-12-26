@@ -133,8 +133,10 @@ void ui_linux_a11y_ready(void);
 bool ui_linux_a11y_on(void);
 void ui_linux_a11y_window(uint64_t host, const char *title, bool active, float x, float y);
 void ui_linux_a11y_gone(uint64_t host);
-// The whole tree each time: of the window's own controls, or of the page in it.
-bool ui_linux_a11y_update(uint64_t host, bool page, const UiA11yNode *nodes, uint64_t count, const uint8_t *text, uint64_t text_len, uint64_t focus);
+// The whole tree each time: of the window's own controls, or of the page in it. For the caret
+// alone, one node that names the page's entry it is in, with its selection.
+enum { UI_LINUX_A11Y_WINDOW, UI_LINUX_A11Y_PAGE, UI_LINUX_A11Y_CARET };
+bool ui_linux_a11y_update(uint64_t host, int which, const UiA11yNode *nodes, uint64_t count, const uint8_t *text, uint64_t text_len, uint64_t focus);
 bool ui_linux_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len, bool polite);
 // Called on the adapter's thread when a reader presses or focuses something.
 void ui_linux_a11y_act(uint64_t host, uint32_t act, uint64_t id);

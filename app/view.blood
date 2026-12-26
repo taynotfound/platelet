@@ -855,6 +855,7 @@ fn line_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
         match line.kind {
             .Rule => v.rect("hr", ui.Box { w: .Fixed(a.layout.width - line.x), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(s.outline_variant) }) })
             .Image { ix } => {
+                if a.caret.on() && a.caret.picture == i + 1 { v.rect("caret", ui.Box { w: .Fixed(4.0), h: .Fixed(line.h), style: v.style(ui.Style { bg: .Some(s.primary) }) }) }
                 let id = a.images[ix.to_u64()]
                 if id.is_none() {
                     let alt = a.page.pictures[ix.to_u64()].alt
@@ -879,8 +880,10 @@ fn line_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                         radius: if g.link > 0 || code { s.r(4.0) } else { 0.0 }
                     })
                     let high = std.num.min<f32>(line.text_h, g.size * 1.5)
-                    let from = std.num.max<u64>(std.num.min<u64>(a.picked.from, a.picked.to), g.a)
-                    let to = std.num.min<u64>(std.num.max<u64>(a.picked.from, a.picked.to), g.b)
+                    // What is picked, or else the letter that the caret is on.
+                    let lit_up = if a.has_picked() || !a.caret.on() { (std.num.min<u64>(a.picked.from, a.picked.to), std.num.max<u64>(a.picked.from, a.picked.to)) } else { platelet.caret.spot(a.page.text, a.caret) }
+                    let from = std.num.max<u64>(lit_up.0, g.a)
+                    let to = std.num.min<u64>(lit_up.1, g.b)
                     if from < to && a.page.text.is_char_boundary(from) && a.page.text.is_char_boundary(to) {
                         let font = ui.Font.sized(g.size, g.face)
                         let w0 = if from > g.a { v.measure_text(a.page.text[g.a..from].clone(), font) } else { 0.0 }
@@ -934,6 +937,8 @@ fn document(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
         else if a.page.board is .Some(b) { for i in at.first..at.end { thread_row(a, b, mut v, s, i, margin) } }
         else { for i in at.first..at.end { line_row(a, mut v, s, i, margin) } }
     }
+    // A screen reader gets the page whole and by paragraphs (speak.blood), not these lines.
+    if a.caret.reader && a.page.board is .None { v.decorative() }
 }
 
 /// The right button while gestures are on: it starts a drawing, and then belongs to it until let go.
@@ -2113,18 +2118,43 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
         v.key(.Right, alt, .Forward)
         for ch in chars(['p', 'P']) { v.key(.Char { ch }, alt, .Do { text: "pip" }) }
         v.key(.Escape, none, .Stop)
-        v.key(.Down, none, .Scroll { dy: 60.0 })
-        v.key(.Up, none, .Scroll { dy: -60.0 })
+        v.key(.F { n: 7 }, none, .CaretKey)
+        let caret = a.caret.on() && a.status is .Ready && a.page.board is .None
+        if caret { caret_keys(a, mut v) } else {
+            v.key(.Down, none, .Scroll { dy: 60.0 })
+            v.key(.Up, none, .Scroll { dy: -60.0 })
+            v.key(.Home, none, .Top)
+            v.key(.End, none, .Bottom)
+        }
         v.key(.PageDown, none, .Scroll { dy: a.h - 180.0 })
         v.key(.PageUp, none, .Scroll { dy: 180.0 - a.h })
         v.key(.Space, none, .Scroll { dy: a.h - 180.0 })
-        v.key(.Home, none, .Top)
-        v.key(.End, none, .Bottom)
     }
     over(a, mut v, s)
     if a.trail.held && a.trail.moved { trail_shows(a, mut v, s) }
     if a.swipe.reach() > 0.0 || a.auto.on && !a.auto.ending { motion_shows(a, mut v, s) }
     }
+}
+
+/// Keys that move the caret in a page of the light engine, as in any text; `h` and `k` go to the
+/// next heading and link, and with shift to the one before.
+fn caret_keys(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
+    for pick in [false, true] {
+        let bare = ui.Mods { shift: pick }
+        let held = ui.Mods { cmd: true, shift: pick }
+        for on in [false, true] {
+            v.key(if on { .Right } else { .Left }, bare, .CaretStep { step: .Letter, on, pick })
+            v.key(if on { .Right } else { .Left }, held, .CaretStep { step: .Word, on, pick })
+            v.key(if on { .Down } else { .Up }, bare, .CaretStep { step: .Line, on, pick })
+            v.key(if on { .End } else { .Home }, bare, .CaretStep { step: .Edge, on, pick })
+            v.key(if on { .End } else { .Home }, held, .CaretStep { step: .Page, on, pick })
+        }
+        if !a.letters {
+            v.key(.Char { ch: if pick { 'H' } else { 'h' } }, bare, .CaretStep { step: .Heading, on: !pick, pick: false })
+            v.key(.Char { ch: if pick { 'K' } else { 'k' } }, bare, .CaretStep { step: .Link, on: !pick, pick: false })
+        }
+    }
+    if platelet.caret.link(a.layout, a.caret) > 0 { v.key(.Enter, ui.Mods {}, .CaretFollow) }
 }
 
 /// Stands where the page was while its video is in the small window.

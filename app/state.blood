@@ -336,6 +336,7 @@ pub struct App {
     pub picked: Span = Span {}
     pub pick: Option<Pick> = .None
     pub picking: bool = false
+    pub caret: platelet.caret.Caret = platelet.caret.Caret {}
     pub pick_ns: u64 = 0
     /// Commands from outside, done at the next tick.
     pub todo: Vec<str> = []
@@ -515,6 +516,10 @@ pub enum Msg {
     Picks { line: u64, x: f32, y: f32, start: bool, ns: u64 }
     PickEnd
     CopyPicked
+    /// The text caret of the light engine: a step, and whether it marks what it goes over.
+    CaretStep { step: platelet.caret.Step, on: bool, pick: bool }
+    CaretKey
+    CaretFollow
     HintMove { down: bool }
     Default
     Edit { change: ui.FieldChange }
@@ -1416,6 +1421,13 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .NextTab => { a.pick(a.next_here(1)) }
         .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
         .Top => { let _ = a.list.scroll_to(0) }
+        // The focus leaves the controls, so that keys and a screen reader are both with the page.
+        .CaretStep { step, on, pick } => { a.caret_step(step, on, pick); cmds.focus(ui.Id.none()) }
+        .CaretKey => {
+            a.caret.wanted = !a.caret.wanted
+            a.toast = if a.caret.wanted { "Arrow keys now move a caret in light pages. F7 ends this." } else { "Arrow keys scroll again." }
+        }
+        .CaretFollow => { let link = platelet.caret.link(a.layout, a.caret); if link > 0 { return a.update(.Follow { link }, mut cmds) } }
         .Bottom => { let _ = a.list.scroll_to(std.i64.MAX / 4) }
         .Theme => { a.dark = !a.dark; a.save(); a.ask_tint() }
         .TintFrom { want } => { a.tint.want = want; a.style.theme = ""; a.restyle(); a.ask_tint() }
@@ -1691,6 +1703,7 @@ pub fn App.accept_page(mut a: App, move page: platelet.doc.Page, url: str, signa
 
 /// Puts `a.page` on screen as what is at `url`.
 fn App.take_page(mut a: App, url: str) {
+    a.caret = platelet.caret.Caret { at: 0, picture: 0, goal: -1.0, ..a.caret }
     a.picked = Span {}
     a.picking = false
     let board = std.mem.replace(mut a.page.board, .None)

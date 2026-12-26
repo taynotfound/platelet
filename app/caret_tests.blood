@@ -1,0 +1,36 @@
+namespace platelet.caret
+
+fn page() -> platelet.doc.Page { platelet.doc.parse("<h1>Big head</h1><p>One <a href='https://a.b/x'>two</a> three</p><img src='a.png' alt='Cat'><h2>Néxt</h2><p>End</p>") }
+
+fn laid(p: platelet.doc.Page) -> platelet.layout.Layout { platelet.layout.build(p, [platelet.layout.PictureSize { w: 10.0, h: 10.0 }], 600.0) { s, size, face => s.len().to_f32() * 8.0 } }
+
+fn rest(p: platelet.doc.Page, c: Caret) -> str { p.text[c.at..p.text.len()].clone() }
+
+test "steps by letter, word, line, heading and link" {
+    let p = page()
+    let l = laid(p)
+    let c = Caret { wanted: true }
+    assert(rest(p, c).starts_with("Big"))
+    c = moved(l, p, c, .Word, true)
+    assert(rest(p, c).starts_with("head"))
+    c = moved(l, p, c, .Word, true)
+    assert(rest(p, c).starts_with("One"))
+    c = moved(l, p, c, .Letter, false)
+    assert(rest(p, c).starts_with("d"))
+    c = moved(l, p, c, .Link, true)
+    assert(rest(p, c).starts_with("two") && link(l, c) == 1)
+    c = moved(l, p, c, .Edge, false)
+    assert(rest(p, c).starts_with("One") && link(l, c) == 0)
+    c = moved(l, p, c, .Line, true)
+    assert(c.picture > 0)
+    c = moved(l, p, c, .Line, true)
+    assert(c.picture == 0 && rest(p, c).starts_with("Néxt"))
+    c = moved(l, p, c, .Letter, true)
+    c = moved(l, p, c, .Letter, true)
+    assert(rest(p, c).starts_with("xt"))
+    c = moved(l, p, c, .Heading, false)
+    assert(rest(p, c).starts_with("Big"))
+    c = moved(l, p, c, .Page, true)
+    assert(rest(p, c).starts_with("d"))
+    assert(moved(l, p, c, .Letter, true).at == c.at)
+}

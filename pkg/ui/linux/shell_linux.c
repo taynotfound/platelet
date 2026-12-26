@@ -2304,8 +2304,9 @@ uint64_t blood_ui_a11y_update(
     uint64_t focus_id, uint64_t focus_changed
 ) {
     (void)removed; (void)removed_count;
-    // Linux takes whole trees (Window.access packs them so). 2 marks the tree of a page.
-    return ui_linux_a11y_update(host, focus_changed == 2uLL, nodes, node_count, text_bytes, text_len, focus_id) ? 1u : 0u;
+    // Linux takes whole trees (Window.access packs them so). 2 marks the tree of a page, 3 its caret.
+    int which = focus_changed == 2uLL ? UI_LINUX_A11Y_PAGE : focus_changed == 3uLL ? UI_LINUX_A11Y_CARET : UI_LINUX_A11Y_WINDOW;
+    return ui_linux_a11y_update(host, which, nodes, node_count, text_bytes, text_len, focus_id) ? 1u : 0u;
 }
 uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t polite) {
     return text && ui_linux_a11y_announce(host, text, text_len, polite != 0uLL) ? 1u : 0u;

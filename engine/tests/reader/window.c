@@ -28,7 +28,7 @@ static void tree(int step) {
     // A field that is handed over by mistake with what it holds, and a name that is not UTF-8.
     put(5, 1, UI_A11Y_ROLE_PASSWORD, 0, "Password", "hunter2", 0, 0);
     if (step) put(6, 1, UI_A11Y_ROLE_BUTTON, 0, "bad \xff\xc3 name", "", 0, 0);
-    ui_linux_a11y_update(7, false, g, n, (const uint8_t *)text, at, step ? 4 : 2);
+    ui_linux_a11y_update(7, UI_LINUX_A11Y_WINDOW, g, n, (const uint8_t *)text, at, step ? 4 : 2);
 }
 
 int main(void) {
