@@ -28,9 +28,13 @@ and [blood-lang.org](https://blood-lang.org/). The names and logos there belong 
 
 ## Copied into the AppImage from the system it is packed on
 
-WebKitGTK 2.52 (`libwebkit2gtk-4.1`, `libjavascriptcoregtk-4.1` and its helper programs; LGPL-2 and BSD, with
+WebKitGTK 2.54 (`libwebkit2gtk-4.1`, `libjavascriptcoregtk-4.1` and its helper programs; LGPL-2 and BSD, with
 MPL parts; [webkitgtk.org](https://webkitgtk.org/)), GStreamer with its base, good and bad plugins, GTK 3 and
 what they need, `xdg-dbus-proxy` (LGPL-2.1 or later), and `libenchant` and `libmanette` (LGPL).
+
+Since 26 December 2026 `pack/webkit.sh` takes WebKitGTK and what goes with it from Debian 13 instead, so the list
+below no longer matches in all versions, and dav1d, libgav1, rav1e, SVT-AV1, libyuv, Abseil, Highway, hidapi and
+others are new. `licences/SOURCES.txt` in the package has the exact list; sort it anew before publishing.
 
 The list below was worked out on 25 December 2026 from a build on an Ubuntu 24.04 based system, with the
 version of each source package. Sources: the Ubuntu archive, `apt source NAME=VERSION`. The licence given is

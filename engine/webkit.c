@@ -1377,7 +1377,7 @@ static void dress(View *v) {
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
-    guard_dress(m, gpc);
+    guard_dress(v->web, m, gpc);
     if (!v->alone) ext_dress(m);
     pip_dress(m, WORLD);
     if (motion_script) {
