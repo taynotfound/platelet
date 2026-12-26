@@ -24,10 +24,11 @@ NAMES = {
     "platelet-full": "Platelet, full engine only",
     "platelet-full-awake": "Platelet, full engine, no sleep",
     "firefox": "Firefox",
+    "zen": "Zen",
     "chromium": "Chromium",
 }
 ALL = list(NAMES)
-PRODUCTS = ["platelet", "firefox", "chromium"]
+PRODUCTS = ["platelet", "firefox", "zen", "chromium"]
 
 # file name, group, metric, title, unit, which way is better, rows
 FIGURES = [
@@ -41,7 +42,7 @@ FIGURES = [
     ("package-size", "sizes", "package_mb", "Size of the download", "MB", "lower", PRODUCTS),
     ("unpacked-size", "sizes", "unpacked_mb", "Size once unpacked", "MB", "lower", PRODUCTS),
     ("live-memory-5-tabs-idle", "live", "memory_5_tabs_idle_mb", "Live sites (they change daily): memory, five tabs, after a minute", "MB", "lower",
-     ["platelet", "platelet-awake", "firefox", "chromium"]),
+     ["platelet", "platelet-awake", "firefox", "zen", "chromium"]),
 ]
 IN_README = ["memory-5-tabs-idle", "memory-1-tab-idle", "first-window", "package-size"]
 
@@ -141,14 +142,14 @@ the order of the browsers changes from round to round. The test pages are five l
 
 - Memory is PSS summed over the whole process tree, so that shared memory is counted once.
 - Platelet puts background tabs to sleep after about 30 seconds, and their pages leave memory. That is part of
-  the result, so the figures are given with sleep and without. Firefox and Chromium run as they come.
+  the result, so the figures are given with sleep and without. Firefox, Zen and Chromium run as they come.
 - "Full engine only" makes Platelet use WebKitGTK for the test pages; otherwise it picks for itself, and draws
   simple pages with its own light engine, which shows far less of a page's design than the others do.
-- It ran in a container on a virtual screen without a graphics card, the same for all browsers. Figures from a normal desktop will
-  differ.
+- It ran on a KDE desktop of its own that is not shown on the screen, drawn by the laptop's NVIDIA GeForce
+  940MX, the same for all browsers. The driver's part in memory differs from card to card.
 - The page's title in the window is not the same as the page being drawn completely.
 - The downloads are not alike: Platelet's AppImage carries WebKitGTK with it and leaves out the engine for
-  calls (124 MB, fetched when first wanted); Firefox and Chromium use more libraries of the system.
+  calls (124 MB, fetched when first wanted); Firefox, Zen and Chromium use more libraries of the system.
 - The Chromium here is Google's "Chrome for Testing" build.
 """
 
@@ -182,7 +183,7 @@ def tables(data):
     if "live-memory-5-tabs-idle" in shown:
         text += ["**Live sites (MB)**\n",
                  "A group of its own: these sites change from day to day, and their figures cannot be repeated.\n",
-                 table(data, "live", ["platelet", "platelet-awake", "firefox", "chromium"],
+                 table(data, "live", ["platelet", "platelet-awake", "firefox", "zen", "chromium"],
                        [("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")])]
     if data.get("failures"):
         text.append("**Runs that failed**\n")

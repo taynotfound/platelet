@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures Platelet, Firefox and Chromium side by side on an X display, and writes results.json.
+"""Measures Platelet, Firefox, Zen and Chromium side by side on an X display, and writes results.json.
 
     python3 bench/run.py --platelet Platelet.AppImage --firefox /path/firefox --chromium /path/chrome \
         --rounds 5 --out bench/out/results.json
@@ -431,7 +431,7 @@ def main():
     for kind, path in have.items():
         if path:
             have[kind] = shutil.which(path) or os.path.abspath(path)
-    args.platelet, args.firefox, args.chromium = have["platelet"], have["firefox"], have["chromium"]
+    args.platelet, args.firefox, args.zen, args.chromium = (have[k] for k in ("platelet", "firefox", "zen", "chromium"))
 
     # The test pages are made, not kept in the repository.
     subprocess.run([sys.executable, os.path.join(HERE, "pages.py")], check=True)
@@ -458,7 +458,7 @@ def main():
             ]
             if args.live and VARIANTS[variant][1] is None:
                 steps.append(("live sites", lambda: five_tabs(variant, args, res, "live", LIVE, None)))
-            if speed and variant in ("platelet", "firefox", "chromium"):
+            if speed and variant in ("platelet", "firefox", "zen", "chromium"):
                 steps.append(("speedometer", lambda: speedometer(variant, args, res, speed.server_address[1])))
             for name, step in steps:
                 try:
@@ -488,6 +488,7 @@ def main():
         "versions": {
             "platelet": args.platelet_version,
             "firefox": version_of(args.firefox) if args.firefox else None,
+            "zen": version_of(args.zen) if args.zen else None,
             "chromium": version_of(args.chromium) if args.chromium else None,
         },
         "method": {"rounds": args.rounds, "settle_s": args.settle, "idle_s": args.idle, "seed": args.seed,
