@@ -43,6 +43,16 @@
 #define UI_CURSOR_TEXT      2u
 #define UI_CURSOR_RESIZE_EW 3u
 #define UI_CURSOR_RESIZE_NS 4u
+// Linux only from here on.
+#define UI_CURSOR_HIDDEN 5u
+#define UI_CURSOR_GRAB 6u
+#define UI_CURSOR_GRABBING 7u
+#define UI_CURSOR_MOVE 8u
+#define UI_CURSOR_NOT_ALLOWED 9u
+#define UI_CURSOR_WAIT 10u
+#define UI_CURSOR_CROSSHAIR 11u
+#define UI_CURSOR_ZOOM_IN 12u
+#define UI_CURSOR_LAST UI_CURSOR_ZOOM_IN
 
 // blood_ui_present_frame flag bits: synchronous subview transaction, or offscreen-only render.
 #ifndef UI_PRESENT_SYNC_TX

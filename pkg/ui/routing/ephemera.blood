@@ -533,6 +533,20 @@ pub fn Ephemera.scroll_by(mut e: ui.engine.Ephemera, id: ui.Id, dy: f32, most: f
     scroll_set(mut e, id, ui.engine.Sprung.rest(to), t_ns)
 }
 
+/// A mouse wheel with motion: as `scroll_by`, but the way is travelled on `spring`. A second notch adds to
+/// where the first was going, and one the other way starts from what is shown. Returns how far it will go.
+@budget(max_heap_allocs: 0)
+pub fn Ephemera.glide_by(mut e: ui.engine.Ephemera, id: ui.Id, dy: f32, most: f32, t_ns: u64, spring: Option<ui.motion.Spring>) -> f32 {
+    if !std.f32.is_finite(dy) { return 0.0 }
+    let i = scroll_slot(e, id)
+    let shown = e.scroll_at(id, t_ns)
+    let goal = if i < e.scroll.len() { e.scroll[i].y.seg.target } else { 0.0 }
+    let from = if (goal - shown.x) * dy > 0.0 { goal } else { shown.x }
+    let to = ui.engine.clamp(from + dy, ui.nonneg_f32(most))
+    let _ = scroll_set(mut e, id, ui.engine.Sprung.from(spring, shown, to, t_ns, 0.01), t_ns)
+    to - from
+}
+
 /// A trackpad pan by `dy` over a view `view` tall: past either end of `0..most` the content
 /// follows the hand less and less (the 0.55 rubber band) and springs back to the end on
 /// `spring`; with no spring it stops at the end. Momentum is the OS's: it sends more pans.

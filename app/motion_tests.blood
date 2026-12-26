@@ -39,3 +39,23 @@ test "the pointer's distance sets the speed of scrolling" {
     assert auto_speed(-100.0) == 0.0 - auto_speed(100.0)
     assert auto_speed(5000.0) == 80.0
 }
+
+test "a glide arrives exactly, soon, and slows down on the way" {
+    for way in [100.0f32, -100.0] {
+        let left = way
+        let last = way.abs()
+        let ticks: u32 = 0
+        loop {
+            if left == 0.0 || ticks > 100 { break () }
+            let step = glide_step(left)
+            // The last hop, shorter than a point, is made at once.
+            assert step.abs() <= last || step.abs() < 1.0
+            last = step.abs()
+            left -= step
+            ticks += 1
+        }
+        assert left == 0.0
+        // At 8 ms a tick: a third of a second.
+        assert ticks < 42
+    }
+}

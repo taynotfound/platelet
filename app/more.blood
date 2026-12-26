@@ -766,7 +766,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CopyPicked => if a.has_picked() { a.copy = .Some(a.picked_text()); a.toast = "Copied." }
         .CopyText { text } => { a.copy = .Some(text.clone()); a.toast = "Copied." }
         .HintMove { down } => { let n = a.hints.len() + 1; a.hint_at = if down { (a.hint_at + 1) % n } else { (a.hint_at + n - 1) % n } }
-        .Default => a.chore(.Default)
+        .AtHome { what } => a.chore(.AtHome { what })
         _ => {}
     }
 }

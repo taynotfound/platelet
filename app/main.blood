@@ -200,6 +200,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platele
     if a.wake_fd >= 0 { sh.fd(a.wake_fd, .Wire) }
     if a.media_wake >= 0 { sh.fd(a.media_wake, .MediaWire) }
     if a.push.wake >= 0 { sh.fd(a.push.wake, .PushWire) }
+    if a.glide != 0.0 { sh.every("glide", std.time.millis(8), .GlideTick) }
     if a.auto.on && !a.auto.ending { sh.every("auto", std.time.millis(16), .AutoTick) }
     if a.wants_full() != a.window_is { sh.every("full", std.time.millis(10), .FullTick) }
     if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live && !a.fetching(false) || a.media is .On && a.media_count() == 0 && !a.fetching(true) { sh.every("idle", std.time.seconds(20), .Idle) }
@@ -294,7 +295,7 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
     let want = if a.status is .Web { a.hover } else { 0 }
     if want != a.cursor {
         a.cursor = want
-        let shape = if want == 1 { ui.PointerCursor.Pointer } else if want == 2 { ui.PointerCursor.Text } else { ui.PointerCursor.Default }
+        let shape = ui.PointerCursor.from_raw(want) ?? ui.PointerCursor.Default
         let _ = r.with_window(a.win) { mut sh => let _ = sh.set_cursor(shape) }
     }
     changed

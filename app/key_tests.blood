@@ -1,0 +1,58 @@
+namespace platelet.state
+
+fn a_login(user: str) -> platelet.chores.Login { platelet.chores.Login { name: "Example", user: user.clone(), pass: "secret" } }
+
+fn at_login() -> App {
+    let a = App { helper: .On }
+    a.visit("https://example.com/login")
+    a.status = .Web
+    a.vault.state = .Open
+    a.out = []
+    a
+}
+
+fn engine_told(a: App, what: str) -> bool {
+    for l in a.out { if l.contains(what) { return true } }
+    false
+}
+
+test "the key shows only once a login for this very site is known" {
+    let a = at_login()
+    a.key_said(a.active, "?field")
+    assert a.vault.host == "example.com" && a.vault.busy
+    assert !engine_told(a, "login-key")
+    a.vault.busy = false
+    a.vault.found = [a_login("ann")]
+    a.offer_key()
+    assert engine_told(a, "login-key") && engine_told(a, "example.com 1")
+    a.out = []
+    a.vault.host = "other.example"
+    a.offer_key()
+    assert !engine_told(a, "login-key")
+}
+
+test "one login is filled at once, several are offered" {
+    let a = at_login()
+    a.vault.host = "example.com"
+    a.vault.found = [a_login("ann")]
+    a.key_said(a.active, "?key 10 20 300 40")
+    assert engine_told(a, "fill ") && a.menu is .None
+    a.out = []
+    a.vault.found = [a_login("ann"), a_login("ben")]
+    a.key_said(a.active, "?key 10 20 300 40")
+    assert !engine_told(a, "fill ") && a.key_menu
+    assert a.menu is .Some(m) && m.items.len() == 2 && m.y == 60.0 && m.items[1].label == "ben"
+}
+
+test "a closed vault and a page on another host get nothing" {
+    let a = at_login()
+    a.vault.host = "example.com"
+    a.vault.found = [a_login("ann")]
+    a.vault.state = .SignedOut
+    a.key_said(a.active, "?key 10 20 300 40")
+    assert a.out.is_empty()
+    a.vault.state = .Open
+    a.vault.host = "example.org"
+    a.key_said(a.active, "?key 10 20 300 40")
+    assert a.out.is_empty()
+}

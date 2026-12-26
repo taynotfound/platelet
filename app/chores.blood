@@ -87,8 +87,8 @@ pub enum Chore {
     /// Reads the things named by the letters in `what` from the profile at `path`, or from all with "*".
     /// Without letters, `path` is a file.
     Bring { home: str, config: str, cache: str, path: str, what: str, quiet: bool }
-    /// Makes Platelet the desktop's browser.
-    Default
+    /// "default", "undefault", "pin" or "unpin": Platelet as the desktop's browser and in its task bar. "look" only asks.
+    AtHome { what: str }
     /// Puts a site into the desktop's menu as an app of its own, or takes it out.
     AppEntry { program: str, profile: str, data: str, title: str, url: str, icon: bool, off: bool }
     /// Shows `url` in a little window, which is a Platelet of its own.
@@ -126,6 +126,8 @@ pub enum Done {
     Brought { haul: platelet.borrow.Haul, quiet: bool }
     /// Something to tell the reader.
     Said { text: str }
+    /// Whether Platelet opens the links of other programs, and is in the task bar; none where there is no way to tell.
+    AtHome { what: str, links: bool, pin: Option<bool> }
     Sheet { ok: bool }
     Backdrop { path: str, w: u32, h: u32, rgba: Vec<u8> }
     Source { url: str, text: str }
@@ -796,8 +798,13 @@ fn app_entry(program: str, profile: str, data: str, title: str, url: str, has_ic
 }
 
 /// Makes a menu entry for this copy and asks the desktop to use it for links.
-fn become_default(helper: str) -> Done needs { std.sys.Process } {
-    if go("${platelet.url.folder(helper)}/default.sh", []) { .Said { text: "Links from other programs now open in Platelet." } } else { .Said { text: "The desktop did not take the change." } }
+fn at_home(helper: str, what: str) -> Done needs { std.sys.Process } {
+    let cmd = std.sys.command("${platelet.url.folder(helper)}/default.sh")
+    cmd.args.push(what.clone())
+    cmd.stderr = .Null
+    let text = ""
+    try { text = platelet.doc.decode(std.sys.Process.run(cmd)?.stdout) } catch { _ => {} }
+    .AtHome { what: what.clone(), links: text.contains("default 1"), pin: if text.contains("pin 1") { .Some(true) } else if text.contains("pin 0") { .Some(false) } else { .None } }
 }
 
 fn backdrop(path: str, max_w: u32) -> Done needs { std.sys.Fs } {
@@ -991,7 +998,7 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
             let text = if what.is_empty() { moved(helper, cache, ["file", home.clone(), path.clone()]) } else { moved(helper, cache, ["bring", home.clone(), config.clone(), path.clone(), what.clone()]) }
             .Brought { haul: platelet.borrow.read_haul(text), quiet }
         }
-        .Default => become_default(helper)
+        .AtHome { what } => at_home(helper, what)
         .AppEntry { program, profile, data, title, url, icon, off } => app_entry(program, profile, data, title, url, icon, off)
         .Window { program, url } => { if go("setsid", ["-f".clone(), program.clone(), "--little".clone(), url.clone()]) { Done.Nothing } else { .Said { text: "No new window could be opened." } } }
         .Style { path } => {

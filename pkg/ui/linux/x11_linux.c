@@ -1696,7 +1696,7 @@ UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
     if (s->xkb_st) { xkb_state_unref(s->xkb_st); s->xkb_st = NULL; }
     if (s->xkb_map) { xkb_keymap_unref(s->xkb_map); s->xkb_map = NULL; }
     if (s->xcb) {
-        for (uint32_t i = 0u; i <= UI_CURSOR_RESIZE_NS; i++) {
+        for (uint32_t i = 0u; i <= UI_CURSOR_LAST; i++) {
             if (s->x11_cursors[i] != XCB_CURSOR_NONE) xcb_free_cursor(s->xcb, s->x11_cursors[i]);
         }
         if (s->x11_cursor_font != (xcb_font_t)XCB_NONE) xcb_close_font(s->xcb, s->x11_cursor_font);
@@ -1782,6 +1782,13 @@ static uint16_t x11_cursor_glyph(uint32_t kind) {
         case UI_CURSOR_TEXT:      return 152u; // XC_xterm
         case UI_CURSOR_RESIZE_EW: return 108u; // XC_sb_h_double_arrow
         case UI_CURSOR_RESIZE_NS: return 116u; // XC_sb_v_double_arrow
+        case UI_CURSOR_GRAB: return 58u; // XC_hand1
+        case UI_CURSOR_GRABBING: return 52u; // XC_fleur
+        case UI_CURSOR_MOVE: return 52u; // XC_fleur
+        case UI_CURSOR_WAIT: return 150u; // XC_watch
+        case UI_CURSOR_CROSSHAIR: return 34u; // XC_crosshair
+        case UI_CURSOR_ZOOM_IN: return 130u; // XC_tcross
+        case UI_CURSOR_NOT_ALLOWED: return 88u; // XC_pirate
         default:                  return 0u;
     }
 }
@@ -1804,12 +1811,29 @@ static bool x11_cursor_valid_xid(LinuxShell *s, uint32_t xid) {
 }
 
 UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind) {
-    if (!s || s->dead || !s->xcb || !s->xwin || kind > UI_CURSOR_RESIZE_NS) return 0uLL;
+    if (!s || s->dead || !s->xcb || !s->xwin || kind > UI_CURSOR_LAST) return 0uLL;
     if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
     if (s->cur_kind == kind) return 1uLL;
     xcb_cursor_t cid = XCB_CURSOR_NONE;
     if (kind != UI_CURSOR_DEFAULT) {
         cid = s->x11_cursors[kind];
+        if (cid == XCB_CURSOR_NONE && kind == UI_CURSOR_HIDDEN) {
+            xcb_pixmap_t none = xcb_generate_id(s->xcb);
+            xcb_cursor_t created = xcb_generate_id(s->xcb);
+            if (!x11_cursor_valid_xid(s, none) || !x11_cursor_valid_xid(s, created)) return 0uLL;
+            // A new pixmap holds anything, but the mask is what counts: cleared, it lets nothing through.
+            xcb_create_pixmap(s->xcb, 1u, none, s->xroot, 1u, 1u);
+            xcb_gcontext_t gc = xcb_generate_id(s->xcb);
+            uint32_t black = 0u;
+            xcb_create_gc(s->xcb, gc, none, XCB_GC_FOREGROUND, &black);
+            xcb_poly_fill_rectangle(s->xcb, none, gc, 1u, &(xcb_rectangle_t){ 0, 0, 1u, 1u });
+            bool made = x11_cursor_check(s, xcb_create_cursor_checked(s->xcb, created, none, none, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u));
+            xcb_free_gc(s->xcb, gc);
+            xcb_free_pixmap(s->xcb, none);
+            if (!made) return 0uLL;
+            s->x11_cursors[kind] = created;
+            cid = created;
+        }
         if (cid == XCB_CURSOR_NONE) {
             uint16_t glyph = x11_cursor_glyph(kind);
             if (glyph == 0u) return 0uLL;

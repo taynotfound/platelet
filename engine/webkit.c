@@ -28,6 +28,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <webkit2/webkit2.h>
@@ -58,6 +59,8 @@ typedef struct {
     bool filtered; // the ad filter is on
     bool gpu; // the page has asked for WebGPU
     bool brisk; // the graphics card draws it
+    int pointer; // the kind of pointer the page wants, see pointer_kind
+    char *over;  // the link under it
     gint64 beat, first_beat; // when it last drew, and when it began to draw without a pause
     int beats; // how often it has drawn since then
     gint64 effort, effort_at; // the processor time its process had used, and when that was asked
@@ -188,6 +191,8 @@ G_MODULE_EXPORT gint gtk_widget_get_scale_factor(GtkWidget *w) {
     return G_TYPE_CHECK_INSTANCE_TYPE(gtk_widget_get_toplevel(w), hidden_get_type()) ? dense : real(w);
 }
 
+static void stale(GdkWindow *g, cairo_region_t *part);
+
 static void hidden_realize(GtkWidget *w) {
     gtk_widget_set_realized(w, TRUE);
     int cw, ch;
@@ -198,6 +203,7 @@ static void hidden_realize(GtkWidget *w) {
     GdkWindow *g = gdk_window_new(gtk_widget_get_parent_window(w), &a, GDK_WA_VISUAL);
     gtk_widget_set_window(w, g);
     gtk_widget_register_window(w, g);
+    gdk_window_set_invalidate_handler(g, stale);
     GtkWidget *child = gtk_bin_get_child(GTK_BIN(w));
     if (child) gtk_widget_set_parent_window(child, g);
 }
@@ -281,31 +287,38 @@ static void area(const View *v, int *x, int *w) {
 
 static int left_of(const View *v) { int x, w; area(v, &x, &w); return x; }
 
-// The window's own picture has one dot to a point, so with more of them WebKit draws straight into the frame.
-static void draw_view(cairo_t *cr, View *v, cairo_surface_t *from, int x) {
-    if (dense == 1) { cairo_set_source_surface(cr, from, x, 0); cairo_paint(cr); return; }
+// WebKit draws straight into the frame. The window's own picture lies with the X server, and fetching a large one
+// from there takes longer than a screen shows it.
+static void draw_view(cairo_t *cr, View *v, int x) {
     cairo_translate(cr, x, 0);
     cairo_scale(cr, dense, dense);
     gtk_widget_draw(GTK_WIDGET(v->web), cr);
+    if (pip_holds(v->window)) return;
+    // GTK need not draw it once more on its own clock.
+    GdkWindow *drawn[] = { gtk_widget_get_window(GTK_WIDGET(v->web)), gtk_widget_get_window(v->window) };
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    for (size_t i = 0; i < G_N_ELEMENTS(drawn); i++) {
+        cairo_region_t *had = drawn[i] ? gdk_window_get_update_area(drawn[i]) : NULL;
+        if (had) cairo_region_destroy(had);
+    }
+    G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
 static void draw_page(cairo_t *cr, View *v) {
-    cairo_surface_t *from = gdk_offscreen_window_get_surface(gtk_widget_get_window(v->window));
     int x, w;
     area(v, &x, &w);
-    if (!from || pip_holds(v->window)) return;
+    if (!gtk_widget_get_mapped(v->window) || pip_holds(v->window)) return;
     cairo_save(cr);
     cairo_rectangle(cr, x, 0, w, scr->height);
     cairo_clip(cr);
-    draw_view(cr, v, from, x);
+    draw_view(cr, v, x);
     cairo_restore(cr);
 }
 
 static gboolean paint_now(void) {
     scr->paint_queued = false;
     if (!scr->active || scr->waiting || !scr->dirty) return G_SOURCE_REMOVE;
-    cairo_surface_t *from = gdk_offscreen_window_get_surface(gtk_widget_get_window(scr->active->window));
-    if (!from) return G_SOURCE_REMOVE;
+    if (!gtk_widget_get_mapped(scr->active->window)) return G_SOURCE_REMOVE;
     scr->dirty = false;
     int w = MIN(scr->width, MAX_W), h = MIN(scr->height, MAX_H);
     uint8_t *to = pixels + (size_t)picture() * BUFFER_BYTES;
@@ -336,15 +349,14 @@ static gboolean paint_aside(gpointer unused) {
     (void)unused;
     aside_queued = false;
     if (!aside || aside_waiting || !aside_dirty) return G_SOURCE_REMOVE;
-    cairo_surface_t *from = gdk_offscreen_window_get_surface(gtk_widget_get_window(aside->window));
-    if (!from) return G_SOURCE_REMOVE;
+    if (!gtk_widget_get_mapped(aside->window)) return G_SOURCE_REMOVE;
     aside_dirty = false;
     uint8_t *to = pixels + (size_t)(2 + aside_buffer) * BUFFER_BYTES;
     cairo_surface_t *surface = cairo_image_surface_create_for_data(to, CAIRO_FORMAT_ARGB32, aside_w, aside_h, aside_w * 4);
     cairo_t *cr = cairo_create(surface);
     cairo_set_source_rgb(cr, 1, 1, 1);
     cairo_paint(cr);
-    draw_view(cr, aside, from, 0);
+    draw_view(cr, aside, 0);
     cairo_destroy(cr);
     cairo_surface_finish(surface);
     cairo_surface_destroy(surface);
@@ -468,6 +480,22 @@ static char *mesa_driver(void) {
     return found;
 }
 
+// With two cards, GL takes NVIDIA's driver by itself. When all screens hang on the other card, each picture would
+// have to cross over, which costs more than that card saves.
+static bool screens_elsewhere(void) {
+    bool nvidia = false, other = false;
+    GDir *d = g_dir_open("/sys/class/drm", 0, NULL);
+    for (const char *n; d && (n = g_dir_read_name(d));) {
+        // card1-eDP-1
+        if (!g_str_has_prefix(n, "card") || !strchr(n, '-')) continue;
+        char *state = NULL, *maker = NULL, *at = g_strdup_printf("/sys/class/drm/%s/status", n), *card = g_strdup_printf("/sys/class/drm/%.*s/device/vendor", (int)(strchr(n, '-') - n), n);
+        if (g_file_get_contents(at, &state, NULL, NULL) && g_str_has_prefix(state, "connected") && g_file_get_contents(card, &maker, NULL, NULL)) *(g_str_has_prefix(maker, "0x10de") ? &nvidia : &other) = true;
+        g_free(at); g_free(card); g_free(state); g_free(maker);
+    }
+    if (d) g_dir_close(d);
+    return other && !nvidia;
+}
+
 static gboolean on_page_word(WebKitWebView *web, WebKitUserMessage *m, gpointer u) {
     (void)u;
     if (g_strcmp0(webkit_user_message_get_name(m), "bare")) return FALSE;
@@ -535,6 +563,14 @@ static gboolean on_damage(GtkWidget *w, GdkEventExpose *e, gpointer u) {
     scr = had;
     if (aside && aside->window == w) want_aside();
     return FALSE;
+}
+
+// The page has something new. It is fetched at once, as GTK's own clock would let it lie for up to a picture's time.
+static void stale(GdkWindow *g, cairo_region_t *part) {
+    (void)part;
+    gpointer w = NULL;
+    gdk_window_get_user_data(g, &w);
+    if (w && !pip_holds(w)) on_damage(w, NULL, NULL);
 }
 
 static void on_title(WebKitWebView *web, GParamSpec *p, gpointer u) {
@@ -1475,12 +1511,48 @@ static gboolean on_option_menu(WebKitWebView *web, WebKitOptionMenu *menu, GdkEv
     return TRUE;
 }
 
+// GDK keeps no name of a pointer, so what WebKit asks for is noted as it passes through here. The numbers are
+// those of PointerCursor in pkg/ui/host/abi.blood.
+static int pointer_kind(const char *name) {
+    static const struct { const char *name; int kind; } known[] = {
+        { "pointer", 1 }, { "text", 2 }, { "vertical-text", 2 }, { "none", 5 }, { "grab", 6 }, { "grabbing", 7 }, { "move", 8 }, { "all-scroll", 8 },
+        { "not-allowed", 9 }, { "no-drop", 9 }, { "wait", 10 }, { "crosshair", 11 }, { "cell", 11 }, { "zoom-in", 12 }, { "zoom-out", 12 },
+        { "ew-resize", 3 }, { "e-resize", 3 }, { "w-resize", 3 }, { "col-resize", 3 }, { "ns-resize", 4 }, { "n-resize", 4 }, { "s-resize", 4 }, { "row-resize", 4 },
+    };
+    for (size_t i = 0; name && i < G_N_ELEMENTS(known); i++) if (!strcmp(name, known[i].name)) return known[i].kind;
+    return 0;
+}
+
+G_MODULE_EXPORT GdkCursor *gdk_cursor_new_from_name(GdkDisplay *d, const gchar *name) {
+    static GdkCursor *(*real)(GdkDisplay *, const gchar *);
+    if (!real) real = (GdkCursor *(*)(GdkDisplay *, const gchar *))dlsym(RTLD_NEXT, "gdk_cursor_new_from_name");
+    GdkCursor *c = real(d, name);
+    if (c) g_object_set_data(G_OBJECT(c), "platelet-kind", GINT_TO_POINTER(pointer_kind(name)));
+    return c;
+}
+
+static void say_hover(View *v) { say("hover %d %d %s", v->id, v->pointer, v->over ? v->over : ""); }
+
+G_MODULE_EXPORT void gdk_window_set_cursor(GdkWindow *g, GdkCursor *c) {
+    static void (*real)(GdkWindow *, GdkCursor *);
+    if (!real) real = (void (*)(GdkWindow *, GdkCursor *))dlsym(RTLD_NEXT, "gdk_window_set_cursor");
+    real(g, c);
+    gpointer w = NULL;
+    if (g) gdk_window_get_user_data(g, &w);
+    View *v = w && WEBKIT_IS_WEB_VIEW(w) ? view_of(w) : NULL;
+    int kind = c ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(c), "platelet-kind")) : 0;
+    if (!v || v->pointer == kind) return;
+    v->pointer = kind;
+    say_hover(v);
+}
+
 static void on_hover(WebKitWebView *web, WebKitHitTestResult *hit, guint mods, gpointer u) {
     (void)mods; (void)u;
     View *v = view_of(web);
-    // GTK 3 cannot tell which named cursor a page set, so the browser picks one from this.
-    if (v) say("hover %d %d %s", v->id, webkit_hit_test_result_context_is_link(hit) ? 1 : webkit_hit_test_result_context_is_editable(hit) ? 2 : 0,
-        webkit_hit_test_result_context_is_link(hit) ? webkit_hit_test_result_get_link_uri(hit) : "");
+    if (!v) return;
+    g_free(v->over);
+    v->over = webkit_hit_test_result_context_is_link(hit) ? g_strdup(webkit_hit_test_result_get_link_uri(hit)) : NULL;
+    say_hover(v);
 }
 
 // A free path among the reader's downloads for a file called `name`.
@@ -1566,7 +1638,12 @@ static void on_typed(WebKitUserContentManager *m, WebKitJavascriptResult *result
     View *v = view_of(u);
     if (!v || v->alone || !vault_open) return;
     char *line = jsc_value_to_string(webkit_javascript_result_get_js_value(result));
-    if (line && !strpbrk(line, "\r\n")) say("typed %d %s", v->id, line);
+    double x, y, w, h;
+    // Where the field with the key is, in dots of the picture.
+    if (line && sscanf(line, "?key %lf %lf %lf %lf", &x, &y, &w, &h) == 4) {
+        double by = dense * webkit_web_view_get_zoom_level(v->web);
+        say("typed %d ?key %d %d %d %d", v->id, (int)(x * by) + left_of(v), (int)(y * by), (int)(w * by), (int)(h * by));
+    } else if (line && !strpbrk(line, "\r\n")) say("typed %d %s", v->id, line);
     if (line) memset(line, 0, strlen(line));
     g_free(line);
 }
@@ -2019,6 +2096,7 @@ static void close_view(View *v) {
     pip_drop(v->web);
     g_free(v->sought);
     g_free(v->at);
+    g_free(v->over);
     g_free(v->posted);
     g_free(v->vouched);
     gtk_widget_destroy(v->window);
@@ -2034,6 +2112,16 @@ static void focus(View *v, bool in) {
     e->focus_change.in = in;
     gtk_widget_send_focus_change(GTK_WIDGET(v->web), e);
     gdk_event_free(e);
+}
+
+// Any mouse GDK knows. The browser's window has the real one, and WebKit only looks at the kind.
+static GdkDevice *a_mouse(void) {
+    static GdkDevice *found;
+    if (found) return found;
+    GList *all = gdk_seat_get_slaves(gdk_display_get_default_seat(gdk_display_get_default()), GDK_SEAT_CAPABILITY_POINTER);
+    for (GList *l = all; l && !found; l = l->next) if (gdk_device_get_source(l->data) == GDK_SOURCE_MOUSE) found = g_object_ref(l->data);
+    g_list_free(all);
+    return found;
 }
 
 static void deliver(View *v, GdkEvent *e) {
@@ -2200,6 +2288,35 @@ static void on_filter(GObject *o, GAsyncResult *r, gpointer u) {
     say("filter-ready");
 }
 
+// Compiling takes half a minute of a processor. Nobody waits for it, so it only gets what nothing else wants.
+static gboolean compile_calmly(gpointer u) {
+    (void)u;
+    GDir *all = g_dir_open("/proc/self/task", 0, NULL);
+    const char *id;
+    while (all && (id = g_dir_read_name(all))) {
+        char path[64], *name = NULL;
+        g_snprintf(path, sizeof path, "/proc/self/task/%s/comm", id);
+        if (g_file_get_contents(path, &name, NULL, NULL) && g_str_has_prefix(name, "ListStore")) setpriority(PRIO_PROCESS, (id_t)atoi(id), 19);
+        g_free(name);
+    }
+    if (all) g_dir_close(all);
+    return G_SOURCE_REMOVE;
+}
+
+// A list whose compiling was cut short leaves tens of megabytes under a name of six random letters.
+static void sweep_filters(const char *dir) {
+    GDir *all = g_dir_open(dir, 0, NULL);
+    const char *name;
+    while (all && (name = g_dir_read_name(all))) {
+        if (!g_str_has_prefix(name, "ContentRuleList-") || strlen(name) != 22 || g_str_has_suffix(name, "-secure")) continue;
+        char *path = g_build_filename(dir, name, NULL);
+        struct stat is;
+        if (!lstat(path, &is) && S_ISREG(is.st_mode) && time(NULL) - is.st_mtime > 3600) unlink(path);
+        g_free(path);
+    }
+    if (all) g_dir_close(all);
+}
+
 static void on_filter_loaded(GObject *o, GAsyncResult *r, gpointer u) {
     (void)o; (void)u;
     WebKitUserContentFilter *f = webkit_user_content_filter_store_load_finish(filter_store, r, NULL);
@@ -2224,6 +2341,26 @@ static void on_clip_owner(GtkClipboard *c, GdkEvent *e, gpointer u) {
     GdkWindow *owner = e->owner_change.owner;
     if (!owner || gdk_window_get_window_type(owner) == GDK_WINDOW_FOREIGN) return;
     gtk_clipboard_request_text(c, on_clip, NULL);
+}
+
+// Pages that were there before the vault opened get their script now, and lose the key when it closes.
+static void keys_all(void) {
+    const char *with = vault_open ? typed_script : "globalThis.plateletKey?.(false)";
+    for (int i = 0; i < MAX_VIEWS && with; i++) {
+        View *v = &views[i];
+        if (v->id && !v->alone && v->web) webkit_web_view_evaluate_javascript(v->web, with, -1, WORLD, NULL, NULL, NULL, NULL);
+    }
+}
+
+// Whether the browser's vault has a login for the page: "HOST 1". The page itself is told nothing else.
+static void show_key(View *v, const char *rest) {
+    char host[256];
+    int yes = 0;
+    const char *uri = webkit_web_view_get_uri(v->web);
+    GUri *at = uri ? g_uri_parse(uri, G_URI_FLAGS_NONE, NULL) : NULL;
+    if (at && vault_open && !v->alone && sscanf(rest, "%255s %d", host, &yes) == 2 && !g_strcmp0(g_uri_get_host(at), host))
+        webkit_web_view_evaluate_javascript(v->web, yes ? "globalThis.plateletKey?.(true)" : "globalThis.plateletKey?.(false)", -1, WORLD, NULL, NULL, NULL, NULL);
+    if (at) g_uri_unref(at);
 }
 
 // Puts a login into the page's form. Runs only while the page is still on the host it is for.
@@ -2917,6 +3054,7 @@ static void run(char *line) {
     if (!strcmp(c, "filter")) {
         GFile *f = g_file_new_for_path(rest);
         webkit_user_content_filter_store_save_from_file(filter_store, "ads", f, NULL, on_filter, NULL);
+        g_timeout_add(100, compile_calmly, NULL);
         g_object_unref(f);
         return;
     }
@@ -2963,7 +3101,7 @@ static void run(char *line) {
     if (!strcmp(c, "steer")) { ext_steer(rest); set_ways(); return; }
     if (!strcmp(c, "steer-not")) { ext_steer_not(); return; }
     if (!strcmp(c, "vault-open")) {
-        if (vault_open != (*rest == '1')) { vault_open = *rest == '1'; dress_all(); }
+        if (vault_open != (*rest == '1')) { vault_open = *rest == '1'; dress_all(); keys_all(); }
         return;
     }
     if (!strcmp(c, "signal")) {
@@ -3086,6 +3224,7 @@ static void run(char *line) {
     else if (!strcmp(c, "read")) webkit_web_view_evaluate_javascript(v->web, "document.body ? document.body.innerText.slice(0, 100000) : ''", -1, WORLD, NULL, NULL, on_text, GINT_TO_POINTER(id));
     else if (!strcmp(c, "js")) webkit_web_view_evaluate_javascript(v->web, arg, -1, NULL, NULL, NULL, on_js, GINT_TO_POINTER(id));
     else if (!strcmp(c, "fill")) fill(v, arg);
+    else if (!strcmp(c, "login-key")) show_key(v, arg);
     else if (!strcmp(c, "paste")) {
         v->typed = true;
         char *text = unescape(arg);
@@ -3133,10 +3272,11 @@ static void run(char *line) {
     }
     else if (!strcmp(c, "pinch")) { int x, y, by; if (sscanf(arg, "%d %d %d", &x, &y, &by) == 3) { v = under(v, x); pinch(v, x - left_of(v), y, by); } }
     else if (!strcmp(c, "wheel")) {
-        // Thousandths of a wheel notch.
-        int x, y, dx, dy, mods = 0;
-        if (sscanf(arg, "%d %d %d %d %d", &x, &y, &dx, &dy, &mods) >= 4) {
+        // Thousandths of a wheel notch, and whether a real wheel turned: WebKit glides then, and follows a finger closely.
+        int x, y, dx, dy, mods = 0, notched = 0;
+        if (sscanf(arg, "%d %d %d %d %d %d", &x, &y, &dx, &dy, &mods, &notched) >= 4) {
             GdkEvent *e = gdk_event_new(GDK_SCROLL);
+            if (notched && !(mods & 16) && a_mouse()) gdk_event_set_source_device(e, a_mouse());
             v = under(v, x);
             x -= left_of(v);
             e->scroll.time = now(); e->scroll.x = e->scroll.x_root = (double)x / dense; e->scroll.y = e->scroll.y_root = (double)y / dense;
@@ -3229,6 +3369,11 @@ int main(int argc, char **argv) {
     pixels = mmap(NULL, (2 + 2 * SCREENS) * BUFFER_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (pixels == MAP_FAILED) { perror("platelet-webkit: mmap"); return 1; }
+    if (!g_getenv(VENDORS) && screens_elsewhere()) {
+        char *mesa = mesa_driver();
+        if (mesa) { g_setenv(VENDORS, mesa, TRUE); webgl_way = MESA; }
+        g_free(mesa);
+    }
     gtk_init(NULL, NULL);
     static const PipHost pips = { pip_said, pip_moved };
     pip_start(&pips);
@@ -3244,6 +3389,7 @@ int main(int argc, char **argv) {
     context = kept_context("webkit");
     g_signal_connect(webkit_web_context_get_cookie_manager(context), "changed", G_CALLBACK(ext_cookies_differ), NULL);
 
+    sweep_filters(filters);
     filter_store = webkit_user_content_filter_store_new(filters);
     char *data = g_build_filename(g_get_user_data_dir(), place_name(), "webkit", NULL);
     guard_start(&(GuardHost){ say_line, may, every_decided, dress_all }, filter_store, data, webkit_web_context_get_website_data_manager(context));

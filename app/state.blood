@@ -18,7 +18,9 @@ const ANSWERS: u64 = 10
 const LINE: f32 = 3.0
 pub const PANEL: f32 = 360.0
 /// Steps of the setup.
-pub const STEPS: u64 = 6
+pub const STEPS: u64 = 7
+/// The step of the setup that asks about the desktop.
+pub const DESKTOP_STEP: u64 = 5
 const WEEK: u64 = 7 * 24 * 3600
 
 pub enum Status {
@@ -53,6 +55,8 @@ fn good_version(s: str) -> bool {
 /// One tab. A tab in the background keeps only its address, history and scroll position.
 pub struct Tab {
     pub id: u64
+    /// The page has fields for a login. Only known while the vault is open.
+    pub keyed: bool = false
     pub url: str = "platelet://home"
     pub title: str = "New tab"
     pub back: Vec<str> = []
@@ -267,6 +271,8 @@ pub struct App {
     pub zoom: f32 = 1.0
     pub looks: u64 = 0
     pub menu: Option<platelet.web.Menu> = Option.None
+    /// That menu holds logins and not what a page asked for.
+    pub key_menu: bool = false
     /// The list of tabs the engine was last given.
     pub tabs_told: str = ""
     pub hover: u32 = 0
@@ -399,6 +405,11 @@ pub struct App {
     pub swipe: Swipe = Swipe {}
     pub autoscroll: bool = false
     pub auto: Auto = Auto {}
+    /// Links of other programs open here, and the task bar has Platelet; none where it cannot be told.
+    pub links_here: bool = false
+    pub pinned_here: Option<bool> = Option.None
+    /// Points a light page still has to go, see `glide_by`.
+    pub glide: f32 = 0.0
     /// Letters are commands where nothing is being written.
     pub letters: bool = false
     pub insert: bool = false
@@ -567,6 +578,7 @@ pub enum Msg {
     AutoUp
     AutoStop
     AutoTick
+    GlideTick
     MenusAway
     Pin { ix: u64 }
     Mute { ix: u64 }
@@ -630,7 +642,7 @@ pub enum Msg {
     CaretKey
     CaretFollow
     HintMove { down: bool }
-    Default
+    AtHome { what: str }
     Edit { change: ui.FieldChange }
     Go
     Open { url: str }
@@ -759,6 +771,7 @@ fn App.show_address(mut a: App) {
 
 /// Frees everything the visible page holds.
 fn App.drop_page(mut a: App) {
+    a.glide = 0.0
     a.reading = false
     a.guard.card = false
     a.guard.stopped = .None
@@ -1340,14 +1353,15 @@ fn App.load(mut a: App, restore: i64) {
     let url = a.tabs[a.active].url.clone()
     let was_full = a.tabs[a.active].full
     a.tabs[a.active].full = false
-    if a.panel { a.find_logins() }
+    a.tabs[a.active].keyed = false
+    if a.panel || a.tabs[a.active].keyed { a.find_logins(); a.offer_key() }
     if platelet.url.own(url) is .Some(page) {
         a.hide()
         a.fresh_step = false
         let t = a.active
         match page {
             "home" => { a.status = .Home; a.tabs[t].title = "New tab" }
-            "settings" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Settings" }
+            "settings" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Settings"; a.chore(.AtHome { what: "look" }) }
             "bookmarks" => { a.sift.set(""); a.movein.shelf = ""; a.status = .Own { page: page.clone() }; a.tabs[t].title = "Bookmarks" }
             "history" => { a.sift.set(""); a.status = .Own { page: page.clone() }; a.tabs[t].title = "History" }
             "downloads" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Downloads" }
@@ -1494,7 +1508,7 @@ fn App.reopen(mut a: App) {
         a.show_address()
         if a.tabs[t].media && !a.tabs[t].live && a.restart_for_graphics() { return }
         a.go_full()
-        if a.panel { a.find_logins() }
+        if a.panel || a.tabs[a.active].keyed { a.find_logins(); a.offer_key() }
         return
     }
     let at = a.tabs[t].scroll
@@ -1555,7 +1569,7 @@ fn passing_by(what: AsideDo) -> bool {
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => platelet.web.in_passing(verb), .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
     // Timers and engines speak up at any moment. That closes no menu and ends no typing.
-    let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
+    let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .GlideTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
     // Clocks belong to no window, and the one used last hears them.
     if clockwork { a.attend(a.key) } else if !passing { a.key = a.win }
     if !passing && !clockwork { a.editing = false; a.tabs_moved = true }
@@ -1628,7 +1642,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CloseActive => { let ix = a.active; if !a.close_tab(ix) { a.part() } }
         .Pick { ix } => a.pick(ix)
         .NextTab => { a.pick(a.next_here(1)) }
-        .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
+        .Scroll { dy } => a.glide_by(dy)
         .Top => { let _ = a.list.scroll_to(0) }
         // The focus leaves the controls, so that keys and a screen reader are both with the page.
         .CaretStep { step, on, pick } => { a.caret_step(step, on, pick); cmds.focus(ui.Id.none()) }
@@ -1691,6 +1705,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .DropTile { ix } => { let _ = a.tiles.remove(ix) ?? return; a.save() }
         .Step { to } => {
             a.step = to
+            if to == DESKTOP_STEP { a.chore(.AtHome { what: "look" }) }
             if to < STEPS { return }
             a.step = 0
             a.first = false
@@ -1724,12 +1739,17 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .AutoUp => a.auto_up()
         .AutoStop => a.auto.ending = true
         .AutoTick => a.auto_tick()
+        .GlideTick => a.glide_tick()
         .Web { verb, rest } => { if a.status is .Web && !a.catches(verb, rest) { a.tell("$verb ${a.tabs[a.active].id} $rest") } }
         .Aside { what } => a.aside_do(move what)
         .PageFocus { on, x, y } => { a.page_keys = on; if on { a.aside.keys = false; a.page_x = x; a.page_y = y }; if a.status is .Web { a.tell("focus ${a.tabs[a.active].id} ${bit(on)}") } }
         .Compose { line, x, y } => { a.page_x = x; a.page_y = y; if a.status is .Web { a.tell("preedit ${a.tabs[a.active].id} $line") } }
         .Paste => a.paste = true
-        .Choose { ix } => { a.menu = .None; if a.status is .Web { a.tell("option ${a.tabs[a.active].id} $ix") } }
+        .Choose { ix } => {
+            a.menu = .None
+            if std.mem.replace(mut a.key_menu, false) { if ix >= 0 { a.fill_login(ix.to_u64()) }; return }
+            if a.status is .Web { a.tell("option ${a.tabs[a.active].id} $ix") }
+        }
         .Zoom { by } => {
             let k = if by == 0.0 { 1.0 } else { std.num.min<f32>(std.num.max<f32>(a.zoom + by, 0.5), 3.0) }
             // Adding tenths again and again drifts off them.
@@ -1754,7 +1774,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.panel = !a.panel
             a.stale = true
             a.push_size()
-            if a.panel { a.find_logins() }
+            if a.panel || a.tabs[a.active].keyed { a.find_logins(); a.offer_key() }
         }
         .Block => {
             a.extras.block = !a.extras.block
@@ -1819,14 +1839,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.ask(.Unlock { account })
         }
         .VaultLock => { a.lock_vault(); a.vault.busy = true; a.ask(.Lock) }
-        .Fill { ix } => {
-            if ix >= a.vault.found.len() || !(a.status is .Web) { return }
-            let line = "fill ${a.tabs[a.active].id} ${a.vault.host}\t${platelet.web.escape(a.vault.found[ix].user)}\t${platelet.web.escape(a.vault.found[ix].pass)}"
-            a.tell(line)
-            a.vault.coded = if a.vault.found[ix].code {
-                .Some(Coded { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone(), tab: a.tabs[a.active].id, until: a.now + CODE_OFFERED })
-            } else { .None }
-        }
+        .Fill { ix } => a.fill_login(ix)
         .OneTime { ix } => {
             if ix >= a.vault.found.len() || !a.vault.found[ix].code { return }
             a.ask(.OneTime { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone() })
@@ -2105,6 +2118,7 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
             if host != a.vault.host { return }
             a.vault.busy = false
             a.vault.found = move found
+            a.offer_key()
         }
         .EngineGone => {}
         .MediaGone => {}
@@ -2125,6 +2139,13 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .Brought { haul, quiet } => a.take_haul(move haul, quiet)
         .Sheet { ok } => a.style_written(ok)
         .Said { text } => a.toast = move text
+        .AtHome { what, links, pin } => {
+            a.links_here = links
+            a.pinned_here = pin
+            if what == "default" && !links { a.toast = "The desktop did not take the change." }
+            if what == "undefault" && links { a.toast = "Pick another browser in the settings of the desktop." }
+            if what == "pin" && !(pin is .Some(true)) || what == "unpin" && pin is .Some(true) { a.toast = "The task bar did not take the change." }
+        }
         .Source { url, text } => { if a.status is .Ready && a.tabs[a.active].url == url { a.drop_page(); a.reading = true; a.page = platelet.doc.plain(text); a.take_page(url) } }
         .Backdrop { path, w, h, rgba } => {
             if path != a.backdrop_path { return }
@@ -2153,7 +2174,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
             a.visited(t)
             if id == shown {
                 if !(ui.TextField.selected(a.omni).len() > 0) { a.show_address() }
-                if a.panel { a.find_logins() }
+                if a.panel || a.tabs[a.active].keyed { a.find_logins(); a.offer_key() }
                 a.use_zoom()
             }
         }
@@ -2275,7 +2296,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Letter { id, key } => { if id == shown { a.todo.push("press $key") } }
         .Hinted { id, what } => { if id == shown { a.hinted(what) } }
         .Article { id, html } => a.read_article(id, html)
-        .Typed { id, line } => { if a.tab_of(id) is .Some(t) { if !a.tabs[t].alone { a.typed_login(line) } } }
+        .Typed { id, line } => { if a.tab_of(id) is .Some(t) { if line.starts_with("?") { a.key_said(t, line) } else if !a.tabs[t].alone { a.typed_login(line) } } }
         .Passkey { id, line } => a.passkey_asked(id, line)
         .OwnSearch { id, text } => { if id == shown { a.take_search(text) } }
         .Parts { id, text } => { if id == shown { a.style_picked(text) } }
@@ -2297,7 +2318,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Jar { id, had, url } => a.jar_wanted(id, had, url)
         .Hover { id, kind, link } => { if id == shown { a.hover = kind; a.link = move link } }
         .Caret { id, on, x, y, w, h } => { if on { a.typing = .Some(Typing { id, x, y, w, h }) } else if a.typing is .Some(t) && t.id == id { a.typing = .None } }
-        .MenuOpen { id, x, y, w } => { if id == shown { a.menu = .Some(platelet.web.Menu { x, y, w, items: [] }) } }
+        .MenuOpen { id, x, y, w } => { if id == shown { a.key_menu = false; a.menu = .Some(platelet.web.Menu { x, y, w, items: [] }) } }
         .MenuItem { id, item } => {
             if id != shown { return }
             let m = std.mem.replace(mut a.menu, Option<platelet.web.Menu>.None)

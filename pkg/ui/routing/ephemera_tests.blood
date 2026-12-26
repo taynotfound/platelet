@@ -1,0 +1,22 @@
+namespace ui.engine
+
+test "wheel notches add up, stop at the end and turn back at once" {
+    let e = Ephemera.new()
+    let id = ui.Id { bits: 7u64 }
+    let soon: u64 = 1000000
+    let late: u64 = 9000000000
+    assert e.glide_by(id, 60.0, 1000.0, soon, .Some(ui.motion.SNAP)) == 60.0
+    // On the way, not there yet; the second notch goes on from where the first was going.
+    assert e.scroll_at(id, soon).x < 60.0
+    assert e.scroll_busy(soon)
+    assert e.glide_by(id, 60.0, 1000.0, soon, .Some(ui.motion.SNAP)) == 60.0
+    assert e.scroll_at(id, late).x == 120.0
+    // The end takes what fits and leaves the rest to whatever scrolls around it.
+    assert e.glide_by(id, 5000.0, 1000.0, late, .Some(ui.motion.SNAP)) == 880.0
+    assert e.glide_by(id, 60.0, 1000.0, late, .Some(ui.motion.SNAP)) == 0.0
+    // The other way starts from what is shown, still 120 here.
+    assert e.glide_by(id, -20.0, 1000.0, late, .Some(ui.motion.SNAP)) == -20.0
+    // With no spring it is a jump.
+    assert e.glide_by(id, 30.0, 1000.0, late, .None) == 30.0
+    assert !e.scroll_busy(late)
+}

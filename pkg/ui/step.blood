@@ -4128,10 +4128,11 @@ priv fn on_wheel<Msg>(
             }
             if rem != 0.0 && s.most > 0.0 {
                 let before = w.eph.scroll_at(id, w.now_ns).x
-                if w.eph.scroll_by(id, rem, s.most, w.now_ns) {
+                let notched = !precise && phase is .None && momentum_phase is .None && allow_stretch
+                let glided = if notched { w.eph.glide_by(id, rem, s.most, w.now_ns, w.motion.spring(.Scroll)) } else { 0.0 }
+                if glided != 0.0 || !notched && w.eph.scroll_by(id, rem, s.most, w.now_ns) {
                     moved = true
-                    let after = w.eph.scroll_at(id, w.now_ns).x
-                    let used = after - before
+                    let used = if notched { glided } else { w.eph.scroll_at(id, w.now_ns).x - before }
                     if can_stretch && w.eph.stretch_active(id) {
                         // Content moved while an edge was stretched (e.g. new rows arrived); release it.
                         let _ = w.eph.stretch_release(id, w.now_ns)

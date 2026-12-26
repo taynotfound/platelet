@@ -133,6 +133,7 @@ Clicking and typing need a second permission. Both are off by default.
 ### Passwords and passkeys
 
 - Bitwarden is built in and needs no extension. It fills logins and offers to save new ones
+- A golden key in a login field shows that Bitwarden has a login for the site. One click fills it in
 - Passkeys from your Bitwarden vault, a USB security key, or your phone via QR code
 - Passkeys also work inside embedded frames, if the site allows it
 

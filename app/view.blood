@@ -1073,9 +1073,9 @@ fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> u
             .Send(.Web { verb: "up", rest: "$x $y $m $b" })
         }
         .Move => .Send(.Web { verb: "move", rest: "$x $y $m" })
-        .Wheel { dx, dy, .. } => {
-            // One wheel notch is 24 points here and 1000 thousandths there.
-            .Send(.Web { verb: "wheel", rest: "$x $y ${(dx * far).to_i32()} ${(dy * far).to_i32()} $m" })
+        .Wheel { dx, dy, precise } => {
+            // One wheel notch is 24 points here and 1000 thousandths there. The last says that it was a wheel.
+            .Send(.Web { verb: "wheel", rest: "$x $y ${(dx * far).to_i32()} ${(dy * far).to_i32()} $m ${if precise { "0" } else { "1" }}" })
         }
         .Key { key, .. } => {
             if platelet.web.ours(key, e.mods) { return .Pass }
@@ -1944,6 +1944,17 @@ fn search_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pla
     else { complaint(mut v, s, a.form.engine_why, width) }
 }
 
+/// Platelet as the desktop's browser, and in its task bar where that can be done.
+pub fn at_home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, room: f32) {
+    let rows: u64 = if a.pinned_here is .Some(_) { 2 } else { 1 }
+    v.col("at-home", ui.Box { gap: 3.0 }) { mut v =>
+        setting(mut v, s, "default", "Default browser", "Links from mail, chats and other programs open in Platelet", a.links_here, Row { icon: .Some(.Globe), petals: 9, radii: .Some(joined(s, 0, rows)), room }, .AtHome { what: if a.links_here { "undefault" } else { "default" } })
+        if a.pinned_here is .Some(on) {
+            setting(mut v, s, "pin", "Pin to the task bar", "Its flower stays there when Platelet is closed", on, Row { icon: .Some(.Star), petals: 6, radii: .Some(joined(s, 1, rows)), room }, .AtHome { what: if on { "unpin" } else { "pin" } })
+        }
+    }
+}
+
 /// The first start: a few choices, each of which can be left as it is.
 fn welcome(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     let width = std.num.min<f32>(680.0, a.w - 32.0)
@@ -1977,12 +1988,19 @@ fn welcome(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 arrives(mut v, go, 0, 1) { mut v => extras(a, mut v, s, true) }
             }
             4 => arrives(mut v, go, 0, 1) { mut v => guard_step(a, mut v, s, width) }
+            platelet.state.DESKTOP_STEP => {
+                banner(mut v, s, width, "Feel at home", "Always one click away, if you like.", true)
+                v.spacer("air", .Fixed(1.0), .Fixed(4.0))
+                arrives(mut v, go, 0, 2) { mut v => at_home(a, mut v, s, width - 172.0) }
+                arrives(mut v, go, 1, 2) { mut v => note(mut v, s, "later", "Both are done as soon as you switch them, and can be undone here or in the settings.") }
+                if !a.toast.is_empty() { note(mut v, s, "said", a.toast) }
+            }
             _ => {
                 banner(mut v, s, width, "All set", "Everything can be changed later in the settings.", false)
                 arrives(mut v, go, 0, 2) { mut v =>
                 heading(mut v, s, "h", "Coming from another browser?")
                 note(mut v, s, "along", "Bookmarks, history and tabs can come along, and your logins on the sites you pick.")
-                v.row("move", ui.Box { gap: 8.0 }) { mut v => tonal(mut v, s, "import", "Move in", 120.0, .Import); tonal(mut v, s, "default", "Open links in Platelet", 184.0, .Default) }
+                v.row("move", ui.Box { gap: 8.0 }) { mut v => tonal(mut v, s, "import", "Move in", 120.0, .Import) }
                 if !a.toast.is_empty() { note(mut v, s, "said", a.toast) }
                 }
                 arrives(mut v, go, 1, 2) { mut v =>

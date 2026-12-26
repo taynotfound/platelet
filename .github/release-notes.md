@@ -3,11 +3,16 @@
 
 **To start it:** download `Platelet-x86_64.AppImage`, run `chmod +x Platelet-x86_64.AppImage`, and open it. It needs Linux on x86-64 with glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, current Arch).
 
-**New since 0.1.0-alpha.4:**
+**New since 0.1.0-alpha.5:**
 
-- Pages that use WebGL, such as Proton's sign-in, crashed on some computers, for example with an AMD and an NVIDIA card. A crash report showed why: the graphics driver gave a drawing context that did not answer. Platelet now copes with that, tries the other driver, and turns WebGL off only if neither works. We rebuilt the fault to test this; if a page still crashes for you, please send a report
-- With dark pages on, light sites no longer flash white while they load
-- Menus, cards and the command list pop out of their place, and the setup comes in piece by piece. The settings can turn animations off
+- A click on a tab switches to it again
+- Films no longer freeze the page when they come into sight, and use much less of the processor where the graphics card can draw them
+- The pointer hides over a film that fills the screen, and pages can show a hand, a cross and other pointers
+- Pages glide under the mouse wheel in both engines
+- A golden key in a login field shows that Bitwarden has a login for the site. One click fills it in
+- The setup asks whether Platelet should be the default browser and be pinned to the task bar. The settings have the same switches
+- Extensions that load their code as modules work, for example Control Panel for YouTube
+- Preparing the ad blocking rules no longer slows everything else down
 
 From 0.1.0-alpha.2 or later, Platelet offers this version by itself. From 0.1.0-alpha.1, download it by hand once.
 

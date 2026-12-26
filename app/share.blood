@@ -211,3 +211,39 @@ pub fn App.flip_keep(mut a: App) {
     if was { a.forget_site_rule(host, "keep") } else { a.set_site(host, "keep", true) }
     a.toast = if was { "$host is forgotten at the next start." } else { "$host stays, sign-in and all." }
 }
+
+/// Puts the login `ix` that Bitwarden has for the page into its fields.
+pub fn App.fill_login(mut a: App, ix: u64) {
+    if ix >= a.vault.found.len() || !(a.status is .Web) { return }
+    let line = "fill ${a.tabs[a.active].id} ${a.vault.host}\t${platelet.web.escape(a.vault.found[ix].user)}\t${platelet.web.escape(a.vault.found[ix].pass)}"
+    a.tell(line)
+    a.vault.coded = if a.vault.found[ix].code {
+        .Some(Coded { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone(), tab: a.tabs[a.active].id, until: a.now + CODE_OFFERED })
+    } else { .None }
+}
+
+/// What the page's own script says of its login fields, in our own world: that there are some, or that the key
+/// in one was clicked, with where that field is.
+pub fn App.key_said(mut a: App, t: u64, line: str) {
+    if t >= a.tabs.len() || a.tabs[t].alone || !(a.vault.state is .Open) { return }
+    let p = line.split(" ")
+    if p[0] == "?field" { a.tabs[t].keyed = true; if t == a.active { a.find_logins(); a.offer_key() } }
+    if p[0] != "?key" || p.len() != 5 || t != a.active || a.vault.busy || a.vault.found.is_empty() || platelet.url.host(a.tabs[t].url) != a.vault.host { return }
+    if a.vault.found.len() == 1 { a.fill_login(0); return }
+    let items: Vec<platelet.web.Item> = []
+    for i in 0..a.vault.found.len() {
+        let who = if a.vault.found[i].user.is_empty() { a.vault.found[i].name.clone() } else { a.vault.found[i].user.clone() }
+        items.push(platelet.web.Item { ix: i.to_u32(), on: true, picked: false, label: who })
+    }
+    let at: Vec<f32> = []
+    for i in 1..5u64 { at.push((std.num.parse_i64(p[i]) ?? 0).to_f32()) }
+    a.menu = .Some(platelet.web.Menu { x: at[0], y: at[1] + at[3], w: at[2], items })
+    a.key_menu = true
+}
+
+/// Shows the key in the page's login field once Bitwarden is known to have a login for it.
+pub fn App.offer_key(mut a: App) {
+    if !(a.status is .Web) || !a.tabs[a.active].keyed || a.vault.busy || !(a.vault.state is .Open) { return }
+    if a.vault.host.is_empty() || platelet.url.host(a.tabs[a.active].url) != a.vault.host { return }
+    a.tell("login-key ${a.tabs[a.active].id} ${a.vault.host} ${if a.vault.found.is_empty() { "0" } else { "1" }}")
+}

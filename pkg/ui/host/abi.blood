@@ -105,6 +105,22 @@ pub enum PointerCursor {
     ResizeEW
     /// Vertical north-south resize cursor for horizontal splitters (`UI_CURSOR_RESIZE_NS`).
     ResizeNS
+    /// No pointer at all, as over a film (Linux).
+    Hidden
+    /// An open hand, over what can be dragged (Linux).
+    Grab
+    /// A closed hand, while dragging (Linux).
+    Grabbing
+    /// Arrows to all sides (Linux).
+    Move
+    /// What is under it cannot be used (Linux).
+    NotAllowed
+    /// Something takes a while (Linux).
+    Wait
+    /// A cross for exact picking (Linux).
+    Crosshair
+    /// A click makes it larger (Linux).
+    ZoomIn
 }
 
 /// Base surface kind discriminants in `WindowHost.open` (`UI_WINDOW_*`, bits 0..6).
@@ -356,6 +372,14 @@ pub fn PointerCursor.raw(c: ui.PointerCursor) -> u32 {
         ui.PointerCursor.Text => 2u32
         ui.PointerCursor.ResizeEW => 3u32
         ui.PointerCursor.ResizeNS => 4u32
+        ui.PointerCursor.Hidden => 5u32
+        ui.PointerCursor.Grab => 6u32
+        ui.PointerCursor.Grabbing => 7u32
+        ui.PointerCursor.Move => 8u32
+        ui.PointerCursor.NotAllowed => 9u32
+        ui.PointerCursor.Wait => 10u32
+        ui.PointerCursor.Crosshair => 11u32
+        ui.PointerCursor.ZoomIn => 12u32
     }
 }
 
@@ -368,6 +392,14 @@ pub fn PointerCursor.from_raw(raw: u32) -> Option<ui.PointerCursor> {
         2u32 => Option.Some(ui.PointerCursor.Text)
         3u32 => Option.Some(ui.PointerCursor.ResizeEW)
         4u32 => Option.Some(ui.PointerCursor.ResizeNS)
+        5u32 => Option.Some(ui.PointerCursor.Hidden)
+        6u32 => Option.Some(ui.PointerCursor.Grab)
+        7u32 => Option.Some(ui.PointerCursor.Grabbing)
+        8u32 => Option.Some(ui.PointerCursor.Move)
+        9u32 => Option.Some(ui.PointerCursor.NotAllowed)
+        10u32 => Option.Some(ui.PointerCursor.Wait)
+        11u32 => Option.Some(ui.PointerCursor.Crosshair)
+        12u32 => Option.Some(ui.PointerCursor.ZoomIn)
         _ => Option.None
     }
 }

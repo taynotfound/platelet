@@ -519,8 +519,9 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
         }
         if a.past.old.len() > 0 { tonal(mut v, s, "list", "Closed ones", 112.0, .Do { text: "tabs-old" }) }
     }
+    v.spacer("home-air", .Fixed(1.0), .Fixed(8.0))
+    at_home(a, mut v, s, 220.0)
     v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        tonal(mut v, s, "default", "Open links here", 144.0, .Default)
         tonal(mut v, s, "import", "Move in", 120.0, .Import)
         tonal(mut v, s, "groups", "Tab groups", 108.0, .Groups { mover: 0 })
         tonal(mut v, s, "jars", "Containers", 112.0, .Do { text: "container" })

@@ -75,7 +75,7 @@ pub fn auto_speed(d: f32) -> f32 {
 pub fn App.swiped(mut a: App, dx: f32, dy: f32, precise: bool, web: str, mut cmds: ui.Cmds<Msg>) {
     let ours = web.is_empty()
     if !ours && (dx != 0.0 || dy != 0.0) { a.tell("wheel ${a.tabs[a.active].id} $web") }
-    if ours && a.status is .Ready && dy != 0.0 { let _ = a.list.scroll_by(dy) }
+    if ours && a.status is .Ready && dy != 0.0 { a.glide = 0.0; let _ = a.list.scroll_by(dy) }
     if !a.swipe_on { return }
     let began = !a.swipe.on
     let go = a.swipe.feed(dx, dy, precise)
@@ -85,6 +85,31 @@ pub fn App.swiped(mut a: App, dx: f32, dy: f32, precise: bool, web: str, mut cmd
     }
     if go < 0 { a.obey("back", mut cmds) }
     if go > 0 { a.obey("forward", mut cmds) }
+}
+
+/// How much of what is left of a glide goes by in one tick of 8 ms: most of it in the first tenth of a second.
+const GLIDE: f32 = 0.14
+
+/// Moves a light page by `dy` points, as a wheel or a key asks for: not in one jump, but quickly at first and
+/// then ever slower, as pages of the full engine do. More on the way adds up.
+pub fn App.glide_by(mut a: App, dy: f32) {
+    if !std.f32.is_finite(dy) { return }
+    if !a.lively { let _ = a.list.scroll_by(dy); return }
+    // Turning back does not wait for the rest of the way there.
+    if a.glide * dy < 0.0 { a.glide = 0.0 }
+    a.glide += dy
+    a.glide_tick()
+}
+
+/// The part of `left` points that goes by in one tick.
+pub fn glide_step(left: f32) -> f32 { if left.abs() < 1.0 { left } else { left * GLIDE } }
+
+pub fn App.glide_tick(mut a: App) {
+    if !(a.status is .Ready) { a.glide = 0.0; return }
+    let step = glide_step(a.glide)
+    a.glide -= step
+    // At either end nothing is left to do.
+    if !a.list.scroll_by(step) && step.abs() >= 1.0 { a.glide = 0.0 }
 }
 
 pub fn App.auto_from(mut a: App, x: f32, y: f32, web: str) {
