@@ -157,6 +157,13 @@ pub fn App.media_count(a: App) -> u64 {
     n
 }
 
+/// Fetches the engine for calls anew when it is not the one that belongs to this Platelet.
+pub fn App.want_media(mut a: App) {
+    if a.media_new != .Old || a.little || a.media_folder.is_empty() { return }
+    a.media_new = .Coming
+    a.chore(.NewMedia { to: a.media_folder.clone() })
+}
+
 fn App.load_verb(a: App, t: u64) -> str { if a.tabs[t].alone { "load-private" } else { "load" } }
 
 /// The sign-ins have arrived, or never will: loads the page that waited for them.

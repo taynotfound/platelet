@@ -64,6 +64,8 @@ pub enum Chore {
     DropAddon { path: str }
     /// Fetches the engine for calls into folder `to`.
     GetMedia { to: str }
+    /// Fetches the engine for calls beside an older one, which stays in use until Platelet starts again.
+    NewMedia { to: str }
     /// Hands a link or a file to the program the desktop has for it.
     Outside { what: str }
     /// Which other browsers are there.
@@ -95,6 +97,8 @@ pub enum Done {
     PushGone
     MediaReady
     MediaFailed { why: str }
+    /// The newer one is there, or did not come.
+    MediaNext { ok: bool }
     Around { found: platelet.borrow.Found }
     Carried { lines: Vec<str> }
     /// Files were written, or not if `paths` is empty.
@@ -148,7 +152,7 @@ pub struct Way {
 }
 
 /// Whether a chore reaches out to the web.
-pub fn outward(c: Chore) -> bool { c is .Lists { .. } || c is .Source { .. } || c is .Guess { .. } || c is .FindAddon { .. } || c is .GetAddon { .. } || c is .GetMedia { .. } || c is .Trade { .. } || c is .Join { .. } || c is .Part { .. } || c is .BadHosts { .. } }
+pub fn outward(c: Chore) -> bool { c is .Lists { .. } || c is .Source { .. } || c is .Guess { .. } || c is .FindAddon { .. } || c is .GetAddon { .. } || c is .GetMedia { .. } || c is .NewMedia { .. } || c is .Trade { .. } || c is .Join { .. } || c is .Part { .. } || c is .BadHosts { .. } }
 
 struct Pulled { ok: bool, why: str = "", body: Vec<u8> = [] }
 
@@ -616,6 +620,26 @@ pub fn vault(program: str, asks: std.sync.Channel<Ask>, done: std.sync.Channel<D
 const MEDIA: str = "https://github.com/castlabs/electron-releases/releases/download/v45.5.0%2Bwvcus/electron-v45.5.0%2Bwvcus-linux-x64.zip"
 const MEDIA_SUM: str = "e935b347a661ad4f12714fae91bdc63d3be650bc2742d20485114f13a600914f"
 
+/// What its file `version` says. .github/newer.py reads this and the lines above.
+pub const MEDIA_VERSION: str = "45.5.0+wvcus"
+
+/// The version of the engine for calls in a folder, or "" if there is none that could run.
+pub fn media_version(folder: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$folder/electron") catch { _ => false }) { return "" }
+    (std.sys.Fs.read_text("$folder/version") catch { _ => "" }).trim().clone()
+}
+
+/// Puts a newer engine for calls in the place of the old one, if one was fetched. Only for the start,
+/// before it runs. The old one stays beside it until the next start, as another profile may use it.
+/// True when there is one to throw away.
+pub fn swap_media(to: str, want: str) -> bool needs { std.sys.Fs } {
+    let had = std.sys.Fs.exists("$to.old") catch { _ => false }
+    if had || media_version("$to.next") != want || media_version(to) == want { return had }
+    std.sys.Fs.rename(to, "$to.old") catch { _ => return false }
+    std.sys.Fs.rename("$to.next", to) catch { _ => { std.sys.Fs.rename("$to.old", to) catch { _ => {} } } }
+    false
+}
+
 /// Runs a program to its end and says whether it was content.
 fn go(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command(program)
@@ -627,6 +651,22 @@ fn go(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
     ok
 }
 
+/// The same for one that takes minutes. It ends with Platelet, which would otherwise wait for it.
+fn go_long(program: str, move args: Vec<str>) -> bool needs { std.sys.Process, std.tasks.Tasks } {
+    let cmd = std.sys.command(program)
+    for a in move args { cmd.args.push(move a) }
+    let options = std.sys.SpawnOptions.piped()
+    options.stdout = .Null
+    options.stderr = .Null
+    let p = std.sys.spawn_io(cmd, options) catch { _ => return false }
+    while true {
+        p = std.sys.IoChild.abort_if_cancelled(move p) ?? return false
+        let end = p.wait_within(300_000_000) catch { _ => { p.abort(); return false } }
+        if end is .Some(how) { let _ = p.wait() catch { _ => return how is .Code { code } && code == 0 }; return how is .Code { code } && code == 0 }
+    }
+    false
+}
+
 /// Runs a program in the terminal's place and gives its answer back.
 pub fn replace_with(program: str, move args: Vec<str>) -> u8 needs { std.sys.Process } {
     let cmd = std.sys.command(program)
@@ -636,19 +676,27 @@ pub fn replace_with(program: str, move args: Vec<str>) -> u8 needs { std.sys.Pro
     end
 }
 
-fn get_media(helper: str, to: str, way: Way) -> Done needs { std.sys.Fs, std.sys.Process } {
+fn get_media(helper: str, to: str, way: Way) -> Done needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let fresh = "$to.new"
     std.sys.Fs.remove_tree(fresh) catch { _ => {} }
     std.sys.Fs.make_dir_all(platelet.url.folder(to)) catch { _ => return .MediaFailed { why: "The folder for it could not be made." } }
     let args: Vec<str> = ["fetch", MEDIA.clone(), MEDIA_SUM.clone(), fresh.clone()]
     if !way.door.is_empty() { args.push(way.door.clone()) }
-    if !go(helper, move args) {
+    if !go_long(helper, move args) {
         std.sys.Fs.remove_tree(fresh) catch { _ => {} }
         return .MediaFailed { why: "It could not be fetched. Check the connection and the free space." }
     }
     std.sys.Fs.remove_tree(to) catch { _ => {} }
     std.sys.Fs.rename(fresh, to) catch { _ => return .MediaFailed { why: "It could not be put in place." } }
     .MediaReady
+}
+
+/// The fetching checks the sum, and what it says of itself is checked here.
+fn new_media(helper: str, to: str, way: Way) -> Done needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let got = get_media(helper, "$to.next", way)
+    let ok = got is .MediaReady && media_version("$to.next") == MEDIA_VERSION
+    if !ok { std.sys.Fs.remove_tree("$to.next") catch { _ => {} } }
+    .MediaNext { ok }
 }
 
 /// Lets the engine's program look at other browsers. It writes into a file that is gone again at once.
@@ -861,7 +909,7 @@ pub fn write_whole(path: str, text: str, mark: str) needs { std.sys.Fs } {
 fn has_copy(path: str) -> bool { for n in ["/settings", "/tabs", "/bookmarks", "/bookmarks-gone", "/history"] { if path.ends_with(n) && !path.contains("/sites/") { return true } }; false }
 
 /// Does one piece of work. `helper` starts the full engine's program.
-pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     match c {
         .Lists { to, own, file } => lists(to, own, file, way)
         .BadHosts { from, to } => bad_hosts(from, to, way)
@@ -886,6 +934,7 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         .Part { dir, me } => { let _ = go(helper, sync_args("leave", dir, me, way)); Done.Nothing }
         .Tint { want, config, home, desktop, dark, known } => .Tint { found: platelet.tint.find(want, config, home, desktop, dark, known) }
         .GetMedia { to } => get_media(helper, to, way)
+        .NewMedia { to } => new_media(helper, to, way)
         .Outside { what } => { if go("xdg-open", [what.clone()]) { Done.Nothing } else { .Said { text: "No program on this computer opens that." } } }
         .Around { home, config, cache } => .Around { found: platelet.borrow.read_found(moved(helper, cache, ["find", home.clone(), config.clone()])) }
         .Bring { home, config, cache, path, what, quiet } => {

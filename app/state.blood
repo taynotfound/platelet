@@ -37,6 +37,17 @@ pub enum Status {
 @derive(Copy, Eq)
 pub enum Helper { Off, Starting, On, Missing }
 
+/// Whether the engine for calls is behind the one that belongs to this Platelet: not, or it is, a newer
+/// one is on its way, or that waits for the next start.
+@derive(Copy, Eq)
+pub enum Newer { No, Old, Coming, Next }
+
+/// Only digits and dots, as it is written into the settings.
+fn good_version(s: str) -> bool {
+    for i in 0..s.len() { let b = s.byte(i); if !(b == 46 || b >= 48 && b <= 57) { return false } }
+    !s.is_empty() && s.len() < 20
+}
+
 /// One tab. A tab in the background keeps only its address, history and scroll position.
 pub struct Tab {
     pub id: u64
@@ -282,6 +293,12 @@ pub struct App {
     /// The engine for calls and protected video. `.Missing` until it has been fetched.
     pub media: Helper = Helper.Missing
     pub media_out: Vec<str> = []
+    /// The version of it, and whether a newer one is wanted. And the last WebKit that ran.
+    pub media_version: str = ""
+    pub media_new: Newer = Newer.No
+    /// The one before lies beside it, for nobody any more.
+    pub drop_media: bool = false
+    pub webkit: str = ""
     pub media_wake: i32 = -1
     pub media_ready: bool = false
     /// Sites to open with WebGPU, and whether the engine for calls was started for them.
@@ -1000,6 +1017,7 @@ fn App.settings_text(a: App) -> str {
     text.push("wm ${bit(a.wm)}\nletters ${bit(a.letters)}\nstatus-line ${bit(a.status_line)}\ngestures ${bit(a.gestures)}\nswipe ${bit(a.swipe_on)}\nautoscroll ${bit(a.autoscroll)}\nsuggest ${bit(a.suggest_on)}\nfinish ${bit(a.finish_on)}\nact ${bit(a.act)}\n")
     text.push("signal ${bit(a.signal_on)}\n")
     text.push("size ${a.size}\n")
+    if !a.webkit.is_empty() { text.push("webkit ${a.webkit}\n") }
     if !a.aside.url.is_empty() { text.push("side-page ${a.aside.url}\n") }
     text.push("side-width ${a.aside.width.to_u32()}\n")
     text.push("side-left ${if a.aside.left { "1" } else { "0" }}\n")
@@ -1069,6 +1087,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "sweep" => a.sweep_on = on
             "act" => a.act = on
             "signal" => a.signal_on = on
+            "webkit" => { if good_version(value) { a.webkit = value.clone() } }
             "size" => { a.size = good_size(value) }
             "side-page" => { if platelet.aside.address(value) is .Some(to) { a.aside.url = to } }
             "side-width" => a.aside.width = platelet.aside.good_width((std.num.parse_u64(value) ?? 380).to_f32())
@@ -1903,7 +1922,8 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .EngineGone => {}
         .MediaGone => {}
         .PushGone => {}
-        .MediaReady => { a.offer = .None; a.media = .Off; a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
+        .MediaReady => { a.offer = .None; a.media = .Off; a.media_version = platelet.chores.MEDIA_VERSION.clone(); a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
+        .MediaNext { ok } => { a.media_new = if ok { .Next } else { .Old }; if ok { a.toast = "A newer engine for calls is here. It is used when Platelet starts again." } }
         .MediaFailed { why } => a.offer = .Failed { why: move why }
         .Carried { lines } => a.carried(lines)
         .Given { what, paths } => a.given(what, paths)
@@ -2091,6 +2111,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
             if a.extras.block && (!ready || old) { a.update_lists() }
         }
         .Ready => {}
+        .Version { text } => { if text != a.webkit && good_version(text) { a.webkit = move text; a.save() } }
         .Frame { .. } => {}
         .AsideFrame { .. } => {}
         .Picked { .. } => {}

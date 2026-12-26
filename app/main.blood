@@ -345,6 +345,8 @@ struct Wires {
     pictures: std.sync.Channel<platelet.net.Job>
     replies: std.sync.Channel<platelet.net.Reply>
     chores: std.sync.Channel<platelet.chores.Chore>
+    /// Work that takes minutes.
+    slow: std.sync.Channel<platelet.chores.Chore>
     done: std.sync.Channel<platelet.chores.Done>
     asks: std.sync.Channel<platelet.chores.Ask>
     dirs: std.sync.Channel<str>
@@ -432,7 +434,11 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
     }
     if tend_aside(mut a, mut r) { changed = true }
     let later: Vec<platelet.chores.Chore> = []
-    for c in move std.mem.take(mut a.chores) { if a.steer_waits() && platelet.chores.outward(c) { later.push(move c) } else { let _ = w.chores.try_send(move c) } }
+    for c in move std.mem.take(mut a.chores) { if a.steer_waits() && platelet.chores.outward(c) { later.push(move c) } else {
+        // An engine takes minutes to fetch, and tabs and settings must not wait for that to be written.
+        if c is .Way { folder, door } { a.chores_due += 1; let _ = w.slow.try_send(.Way { folder: folder.clone(), door: door.clone() }) }
+        if c is .GetMedia { .. } || c is .NewMedia { .. } { let _ = w.slow.try_send(move c) } else { let _ = w.chores.try_send(move c) }
+    } }
     a.chores = move later
     for q in move std.mem.take(mut a.asks) { let _ = w.asks.try_send(move q) }
     if trade(mut a, mut r, mut l, w.dirs) { changed = true }
@@ -593,6 +599,10 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     a.past.marks = platelet.keep.read_marks(platelet.chores.read_whole("$data/$place/bookmarks"))
     a.past.visits = platelet.keep.read_visits(platelet.chores.read_whole("$data/$place/history"))
     for g in platelet.chores.read_whole("$data/$place/bookmarks-gone").split("\n") { if !g.is_empty() { a.past.gone.push(g.clone()) } }
+    let own = std.sys.Env.var("PLATELET_MEDIA") is .None
+    if own && platelet.chores.swap_media(a.media_folder, platelet.chores.MEDIA_VERSION) { a.drop_media = true }
+    a.media_version = platelet.chores.media_version(std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder)
+    if own && !a.media_version.is_empty() && a.media_version != platelet.chores.MEDIA_VERSION { a.media_new = .Old }
     let calls = std.sys.Fs.exists("${std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder}/electron") catch { _ => false }
     if calls { a.media = .Off }
     let there = std.sys.Fs.exists("$engine/run.sh") catch { _ => false }
@@ -649,6 +659,8 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     // Small windows too, or their icons and lists would go past the proxy.
     a.spread_way()
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
+    if !little { a.want_media() }
+    if a.drop_media { a.chore(.DropFolder { path: "${a.media_folder}.old" }) }
     if !little { a.expire_allowed(); a.want_bad_list() }
     if !little { a.trade() }
     if a.past.follow && !little { a.import(true) }
@@ -759,6 +771,7 @@ pub fn main() -> u8 {
             pictures: std.sync.Channel.new<platelet.net.Job>(0)
             replies: std.sync.Channel.new<platelet.net.Reply>(0)
             chores: std.sync.Channel.new<platelet.chores.Chore>(0)
+            slow: std.sync.Channel.new<platelet.chores.Chore>(0)
             done: std.sync.Channel.new<platelet.chores.Done>(0)
             asks: std.sync.Channel.new<platelet.chores.Ask>(0)
             dirs: std.sync.Channel.new<str>(0)
@@ -772,6 +785,7 @@ pub fn main() -> u8 {
             let t3 = fork { work(w.pictures, w.replies) }
             let t4 = fork { work(w.pictures, w.replies) }
             let t5 = fork { chore("$engine/run.sh", w.chores, w.done) }
+            let t11 = fork { chore("$engine/run.sh", w.slow, w.done) }
             let t6 = fork { keep("$engine/run.sh", false, w.dirs, w.done) }
             let t9 = fork { keep("$engine/media/run.sh", true, w.calls, w.done) }
             let t10 = fork { wait_push("$engine/push.sh", w.push, w.done) }
@@ -783,6 +797,7 @@ pub fn main() -> u8 {
             w.pictures.close()
             w.replies.close()
             w.chores.close()
+            w.slow.close()
             w.asks.close()
             w.done.close()
             w.dirs.close()
@@ -800,8 +815,9 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move t8)
             let _ = std.tasks.Task.join(move t9)
             let _ = std.tasks.Task.join(move t10)
+            let _ = std.tasks.Task.join(move t11)
         } } }
-        let Wires { pages, near, pictures, replies, chores, done, asks, dirs, calls, push, asked } = move w
+        let Wires { pages, near, pictures, replies, chores, slow, done, asks, dirs, calls, push, asked } = move w
         std.sync.Shared.release_mutex<str>(move asked)
         std.sync.Channel.release(move pages)
         std.sync.Channel.release(move calls)
@@ -810,6 +826,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move pictures)
         std.sync.Channel.release(move replies)
         std.sync.Channel.release(move chores)
+        std.sync.Channel.release(move slow)
         std.sync.Channel.release(move done)
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move dirs)

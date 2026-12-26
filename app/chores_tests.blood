@@ -85,3 +85,29 @@ test "a broken file is brought back from its copy, and there is only one copy" {
         std.sys.Fs.remove_tree(at) catch { _ => {} }
     }
 }
+
+test "a newer engine for calls takes over at a start, and the old one goes at the next" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let at = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/platelet-media-${std.sys.Process.pid()}"
+        let to = "$at/media-engine"
+        std.sys.Fs.make_dir_all(to) catch { _ => {} }
+        std.sys.Fs.write("$to/version", std.bytes.of_str("1.0.0+wvcus")) catch { _ => {} }
+        assert media_version(to) == ""
+        std.sys.Fs.write("$to/electron", std.bytes.of_str("x")) catch { _ => {} }
+        assert media_version(to) == "1.0.0+wvcus"
+        // In place of the helper: `fetch URL SUM FOLDER`, first with the wrong thing in it, then the right one.
+        for said in ["9.9.9", MEDIA_VERSION] {
+            std.sys.Fs.write("$at/run.sh", std.bytes.of_str("mkdir $$4; echo x > $$4/electron; echo $said > $$4/version")) catch { _ => {} }
+            let _ = go("chmod", ["+x".clone(), "$at/run.sh"])
+            std.sys.Fs.write("$at/sh", std.bytes.of_str("#!/bin/sh\n. $at/run.sh\n")) catch { _ => {} }
+            let _ = go("chmod", ["+x".clone(), "$at/sh"])
+            assert new_media("$at/sh", to, Way { helper: "" }) is .MediaNext { ok } && ok == (said == MEDIA_VERSION)
+            // The old one is still in its place.
+            assert media_version(to) == "1.0.0+wvcus"
+        }
+        assert !swap_media(to, MEDIA_VERSION)
+        assert media_version(to) == MEDIA_VERSION && media_version("$to.old") == "1.0.0+wvcus"
+        assert swap_media(to, MEDIA_VERSION)
+        std.sys.Fs.remove_tree(at) catch { _ => {} }
+    }
+}

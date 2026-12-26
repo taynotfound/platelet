@@ -402,3 +402,22 @@ test "a stopped engine is started again with its page, but not without end" {
     a.engine_gone(false)
     assert a.status is .Web
 }
+
+test "an older engine for calls is replaced in the background, once" {
+    let a = App { media: .Off, media_folder: "/m", media_new: .Old, media_version: "1.0.0" }
+    a.want_media()
+    a.want_media()
+    assert a.chores.len() == 1 && a.chores[0] is .NewMedia { .. } && a.media is .Off
+    a.accept_done(.MediaNext { ok: false })
+    assert a.media_new == .Old && a.offer is .None && a.toast.is_empty()
+    let b = App { media: .Off, media_folder: "/m" }
+    b.want_media()
+    assert b.chores.is_empty()
+}
+
+test "the version of WebKit is remembered, and nothing else passes for one" {
+    let a = App { config: "/x/settings" }
+    a.accept_event(platelet.web.parse("version 2.52.6"))
+    a.accept_event(platelet.web.parse("version 1\tproxy x"))
+    assert a.webkit == "2.52.6" && a.settings_text().contains("\nwebkit 2.52.6\n")
+}

@@ -2631,6 +2631,7 @@ int main(int argc, char **argv) {
     g_io_channel_set_flags(in, G_IO_FLAG_NONBLOCK, NULL);
     g_io_add_watch(in, G_IO_IN | G_IO_HUP, on_input, NULL);
     g_timeout_add_seconds(20, note_places, NULL);
+    say("version %u.%u.%u", webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version());
     say("ready");
     gtk_main();
     forget_again();
