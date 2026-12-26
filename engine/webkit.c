@@ -10,6 +10,7 @@
 #include "signins.h"
 #include "ext.h"
 #include "guard.h"
+#include "ime.h"
 #include "pip.h"
 #include "way.h"
 #include <gtk/gtk.h>
@@ -418,6 +419,11 @@ static void on_crash(WebKitWebView *web, WebKitWebProcessTerminationReason reaso
     if (v) pip_drop(web);
     if (v) say("fail %d %s", v->id, reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT
         ? "The page used too much memory and was stopped." : "The page crashed.");
+}
+
+static void on_caret(WebKitWebView *web, bool on, int x, int y, int w, int h) {
+    View *v = view_of(web);
+    if (v) say("caret %d %d %d %d %d %d", v->id, on, x + left_of(v), y, w, h);
 }
 
 static View *open_view(int id, const char *url, View *from, bool alone);
@@ -1489,6 +1495,7 @@ static View *open_view(int id, const char *url, View *from, bool alone) {
     webkit_settings_set_enable_back_forward_navigation_gestures(s, FALSE);
     webkit_settings_set_javascript_can_open_windows_automatically(s, FALSE);
     if (!v->own) guard_view(v->web, id, v->alone);
+    ime_dress(v->web, on_caret);
     put_styles(v, true);
     dress(v);
     webkit_web_view_set_zoom_level(v->web, zoom);
@@ -2466,9 +2473,16 @@ static void run(char *line) {
         unsigned k; int mods;
         if (sscanf(arg, "%u %d", &k, &mods) == 2) { key(v, k, mods, true); key(v, k, mods, false); }
     }
+    else if (!strcmp(c, "preedit")) {
+        char *text = NULL;
+        int caret = (int)strtol(arg, &text, 10);
+        if (*text == ' ') text++;
+        if (g_utf8_validate(text, -1, NULL)) { v->typed = true; ime_preedit(v->web, text, caret); }
+    }
     else if (!strcmp(c, "text") || !strcmp(c, "raw")) {
         if (!g_utf8_validate(arg, -1, NULL)) return;
         v->typed = true;
+        if (*c == 't' && ime_commit(v->web, arg)) return;
         for (const char *p = arg; *p; p = g_utf8_next_char(p)) {
             guint k = gdk_unicode_to_keyval(g_utf8_get_char(p));
             key(v, k, 0, true);

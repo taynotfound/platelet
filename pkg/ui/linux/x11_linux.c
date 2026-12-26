@@ -1271,6 +1271,25 @@ static uint32_t x11_pointer_mods(const LinuxShell *s, uint16_t state) {
          | ((mods & XCB_MOD_MASK_4) ? MOD_SUPER : 0u);
 }
 
+// The symbol of a key with the modifiers and the layout it was pressed with; `core` when the server's own
+// table overrules the compiled layout.
+static xkb_keysym_t x11_key_sym(LinuxShell *s, uint8_t detail, uint16_t state, bool *core) {
+    uint32_t eff_group = x11_effective_group(state, s->x11_has_xkb, s->x11_mod_mode_switch);
+    xkb_state_update_mask(s->xkb_st, x11_state_mods(s, state), 0, 0, 0, 0, eff_group);
+    xkb_keysym_t xkb_sym = xkb_state_key_get_one_sym(s->xkb_st, detail);
+    xkb_keysym_t core_sym = x11_lookup_core_keysym(s, detail, state, xkb_sym, core);
+    return *core ? core_sym : xkb_sym;
+}
+
+// A pressed key that no input method wanted.
+UI_LINUX_INTERNAL void x11_key_plain(LinuxShell *s, uint8_t detail, uint16_t state, bool is_rep) {
+    if (!s->xkb_st) return;
+    bool core = false;
+    xkb_keysym_t sym = x11_key_sym(s, detail, state, &core);
+    if (!core) key_down_repeat(s, detail, is_rep);
+    else if (sym != XKB_KEY_NoSymbol) key_down_sym_repeat(s, sym, xkb_keysym_to_utf32(sym), is_rep);
+}
+
 UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
     X11ClipState *cs = x11_clip_find(s);
     xcb_generic_event_t *ev;
@@ -1298,24 +1317,20 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 &s->x11_has_rel, s->x11_last_rel_detail, s->x11_last_rel_time,
                 synthetic, (uint8_t)kp->detail, (uint32_t)kp->time, (uint32_t)XCB_CURRENT_TIME);
             if (!s->no_key && s->xkb_st) {
-                uint32_t eff_group = x11_effective_group(kp->state, s->x11_has_xkb, s->x11_mod_mode_switch);
-                xkb_state_update_mask(s->xkb_st, x11_state_mods(s, kp->state), 0, 0, 0, 0, eff_group);
-                xkb_keysym_t xkb_sym = xkb_state_key_get_one_sym(s->xkb_st, kp->detail);
-                bool core_override = false;
-                xkb_keysym_t core_sym = x11_lookup_core_keysym(s, kp->detail, kp->state, xkb_sym, &core_override);
-                if (core_override) {
-                    if (core_sym != XKB_KEY_NoSymbol) {
-                        key_down_sym_repeat(s, core_sym, xkb_keysym_to_utf32(core_sym), is_rep);
-                    }
-                } else {
-                    key_down_repeat(s, kp->detail, is_rep);
-                }
+                bool core = false;
+                xkb_keysym_t sym = x11_key_sym(s, (uint8_t)kp->detail, kp->state, &core);
+                if (!ui_linux_ibus_key(s, (uint8_t)kp->detail, kp->state, sym, is_rep, true)) x11_key_plain(s, (uint8_t)kp->detail, kp->state, is_rep);
             }
         } else if (type == XCB_KEY_RELEASE) {
             const xcb_key_release_event_t *kr = (const xcb_key_release_event_t *)ev;
             x11_repeat_record_release(
                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);
+            if (!s->no_key && s->xkb_st) {
+                bool core = false;
+                xkb_keysym_t sym = x11_key_sym(s, (uint8_t)kr->detail, kr->state, &core);
+                (void)ui_linux_ibus_key(s, (uint8_t)kr->detail, kr->state, sym, false, false);
+            }
         } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
             s->x11_has_rel = false;
             compose_reset(s);
@@ -1456,6 +1471,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
         }
         free(ev);
     }
+    ui_linux_ibus_pump(s);
     if (exposed) ui_linux_request_repaint(s);
 }
 
@@ -1606,6 +1622,7 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint6
 
 UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
     x11_clip_release(s);
+    ui_linux_ibus_free(s);
     free(s->x11_syms);
     s->x11_syms = NULL;
     s->x11_has_xkb = false;

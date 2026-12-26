@@ -22,7 +22,7 @@ cp "$src/AppRun" "$src/platelet.desktop" "$src/platelet.svg" "$app/"
 for f in run.sh platelet-webkit platelet-vault platelet-push platelet-key platelet-cage ext.js dark-all.js sponsor.js tube.js store.js tools.js ads.js typed.js gpu.js pip.js pip-page.js motion.js keys.js keyrelay.js guard.js fonts.sh push.sh default.sh; do cp "$engine/$f" "$app/engine/"; done
 mkdir -p "$app/engine/media"
 cp /usr/bin/xdg-dbus-proxy "$app/engine/"
-cp "$engine/media/main.js" "$engine/media/push.js" "$engine/media/page.js" "$engine/media/passkeys.js" "$engine/media/guard.js" "$engine/media/guard-page.js" "$engine/media/package.json" "$engine/media/run.sh" "$app/engine/media/"
+cp "$engine/media/main.js" "$engine/media/push.js" "$engine/media/page.js" "$engine/media/caret.js" "$engine/media/passkeys.js" "$engine/media/guard.js" "$engine/media/guard-page.js" "$engine/media/package.json" "$engine/media/run.sh" "$app/engine/media/"
 
 from=$engine/usr/lib/$arch
 cp -L "$from/libwebkit2gtk-4.1.so.0" "$from/libjavascriptcoregtk-4.1.so.0" "$libs/"

@@ -1149,6 +1149,17 @@ pub fn Window.set_ime_cursor(mut sh: ui.Window, cursor: ui.ImeCursor) -> bool ne
     ui.WindowHost.set_ime_cursor(sh.core.host_handle(), one) == 1u64
 }
 
+/// Tells input methods where the caret is inside something the toolkit only shows, such as a web page, or
+/// with an inactive one that nothing is typed there. A field of the toolkit's own goes before it. What is
+/// typed arrives at the focused `on_input` as `Composing` and `Text`.
+@budget(max_heap_allocs: 0)
+pub fn Window.set_ime_spot(mut sh: ui.Window, spot: ui.ImeCursor) needs { ui.WindowHost } {
+    if sh.core.ime_spot == spot { return }
+    sh.core.ime_spot = spot
+    sh.core.ime_dirty = true
+    flush_ime(mut sh)
+}
+
 /// Copies the window's active UTF-8 IME preedit text into `out` (`CAP_IME`); returns bytes written.
 @budget(max_heap_allocs: 0)
 pub fn Window.ime_preedit(sh: ui.Window, mut out: [u8]) -> u64 needs { ui.WindowHost } {
@@ -1276,9 +1287,9 @@ priv fn flush_overlay_hits(mut sh: ui.Window) needs { ui.WindowHost } {
 priv fn flush_ime(mut sh: ui.Window) needs { ui.WindowHost } {
     if sh.core.cancel_ime && sh.set_ime_cursor(ui.ImeCursor.inactive()) {
         sh.core.cancel_ime = false
-        sh.core.ime_dirty = sh.core.ime_cursor.active != 0u32
+        sh.core.ime_dirty = sh.core.ime_cursor.active != 0u32 || sh.core.ime_spot.active != 0u32
     }
-    if sh.core.ime_dirty && sh.set_ime_cursor(sh.core.ime_cursor) {
+    if sh.core.ime_dirty && sh.set_ime_cursor(if sh.core.ime_cursor.active != 0u32 { sh.core.ime_cursor } else { sh.core.ime_spot }) {
         sh.core.ime_dirty = false
     }
 }

@@ -374,6 +374,7 @@ UI_LINUX_INTERNAL void set_focus(LinuxShell *s, bool on) {
     if (s->focused == on) return;
     s->focused = on;
     push(s, (HostEvent){ .kind = on ? EV_FOCUS : EV_BLUR, .t_ns = mono_ns() });
+    ui_linux_ibus_focus(s, on);
 }
 
 UI_LINUX_INTERNAL int32_t clamp_fp16(double v) {
@@ -695,6 +696,7 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
 #ifdef UI_LINUX_SHELL_UNITY
 #include "wayland_linux.c"
 #include "x11_linux.c"
+#include "ibus_linux.c"
 #endif
 
 // --- Shared dispatch -------------------------------------------------------------------------
@@ -1015,11 +1017,13 @@ static void reset_fd_watches(uint64_t host) {
 // Wait on the display, wake pipe and this window's armed watches together. A zero
 // host is a Wayland protocol-only wait: it must not consume a wake-only watch.
 UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pollfd *display, int timeout) {
-    struct pollfd fds[2 + UI_FD_WATCH_CAP];
+    struct pollfd fds[3 + UI_FD_WATCH_CAP];
     uint64_t handles[UI_FD_WATCH_CAP];
     fds[0] = display ? *display : (struct pollfd){ .fd = -1 };
     fds[1] = (struct pollfd){ .fd = s->wake_fds[0], .events = POLLIN };
-    nfds_t n = 2;
+    // What the input method says is read with the window's own events.
+    fds[2] = (struct pollfd){ .fd = ui_linux_ibus_fd(s), .events = POLLIN };
+    nfds_t n = 3;
     if (host) {
         pthread_mutex_lock(&g_fd_mu);
         for (uint32_t i = 0; i < UI_FD_WATCH_CAP; i++) {
@@ -1027,7 +1031,7 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
             if (w->host != host) continue;
             if (w->pending_ns) timeout = 0;
             if (!w->armed) continue;
-            handles[n - 2] = w->handle;
+            handles[n - 3] = w->handle;
             fds[n++] = (struct pollfd){ .fd = w->fd, .events = POLLIN };
         }
         s->fd_waiting = timeout > 0;
@@ -1038,9 +1042,9 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
     if (host) {
         pthread_mutex_lock(&g_fd_mu);
         s->fd_waiting = false;
-        for (nfds_t i = 2; ready > 0 && i < n; i++) {
+        for (nfds_t i = 3; ready > 0 && i < n; i++) {
             if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) continue;
-            LinuxFdWatch *w = fd_watch_locked(handles[i - 2]);
+            LinuxFdWatch *w = fd_watch_locked(handles[i - 3]);
             if (!w || !w->armed) continue;
             w->armed = false;
             if (w->kind) w->pending_ns = mono_ns();
@@ -2367,6 +2371,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
         pthread_mutex_unlock(&s->mu);
     }
     if (s->kind == UI_SURFACE_WAYLAND) return wayland_sync_ime_cursor(s, next);
+    if (s->kind == UI_SURFACE_XCB) return ui_linux_ibus_cursor(s, next);
     return 0u;
 #endif
 #if !UI_LINUX_HAS_TEXT_INPUT

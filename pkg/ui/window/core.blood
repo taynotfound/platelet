@@ -166,6 +166,8 @@ pub struct ShellCore {
     cancel_ime: bool = false
     /// Committed IME cursor snapshot from the latest encoded frame.
     ime_cursor: ui.ImeCursor = ui.ImeCursor.inactive()
+    /// The caret inside something the toolkit only shows, such as a web page; used while no field has one.
+    ime_spot: ui.ImeCursor = ui.ImeCursor.inactive()
     ime_dirty: bool = false
     a11y_updates: u64
     last_kind: ui.engine.FrameKind

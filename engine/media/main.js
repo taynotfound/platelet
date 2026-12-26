@@ -160,6 +160,7 @@ function dress(s) {
     s.registerPreloadScript({ type: 'frame', id: 'guard', filePath: path.join(__dirname, 'guard-page.js') });
     // With the session too, as a window takes only one script of its own, which is that for passkeys.
     s.registerPreloadScript({ type: 'frame', id: 'push', filePath: path.join(__dirname, 'page.js') });
+    s.registerPreloadScript({ type: 'frame', id: 'caret', filePath: path.join(__dirname, 'caret.js') });
     // Twice the same language would be a mark of its own.
     const tongues = [...new Set(app.getPreferredSystemLanguages().slice(0, 2).flatMap(l => [l, l.split('-')[0]]))];
     s.setUserAgent(app.userAgentFallback, tongues.join(',') || 'en');
@@ -432,7 +433,7 @@ async function under(v, x, y, holder = null) {
 }
 
 function feed(v, e) {
-    if (!v.kids.size && !v.feeding) { if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else v.wc.sendInputEvent(e); return; }
+    if (!v.kids.size && !v.feeding) { if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else if (e.type === 'compose') tell(v, null, 'Input.imeSetComposition', e.more).catch(() => { }); else v.wc.sendInputEvent(e); return; }
     // One after the other, but a frame that hangs does not hold up the rest for long. Of moves that have to wait, only the last one counts.
     if (e.type === 'mouseMove' && v.moving) { Object.assign(v.moving, e); return; }
     if (e.type === 'mouseMove') v.moving = e; else v.moving = null;
@@ -464,8 +465,9 @@ async function deliver(v, e) {
         return;
     }
     const kid = v.typing, k = e.keyCode;
-    if (!kid) { if (e.type === 'text') return v.wc.insertText(e.text); if (e.type === 'edit') return v.wc[e.what](); return v.wc.sendInputEvent(e); }
+    if (!kid) { if (e.type === 'text') return v.wc.insertText(e.text); if (e.type === 'compose') return tell(v, null, 'Input.imeSetComposition', e.more); if (e.type === 'edit') return v.wc[e.what](); return v.wc.sendInputEvent(e); }
     if (e.type === 'text') return tell(v, kid, 'Input.insertText', { text: e.text });
+    if (e.type === 'compose') return tell(v, kid, 'Input.imeSetComposition', e.more);
     if (e.type === 'edit') return tell(v, kid, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: [e.what] });
     if (e.type === 'char') return tell(v, kid, 'Input.dispatchKeyEvent', { type: 'char', text: k, key: k, modifiers });
     const vk = CODES[k] || (/^F\d+$/.test(k) ? 111 + +k.slice(1) : /^[a-z0-9]$/i.test(k) ? k.toUpperCase().charCodeAt(0) : 0);
@@ -473,6 +475,18 @@ async function deliver(v, e) {
     const code = /^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : k === 'Space' || !vk ? k : name;
     return tell(v, kid, 'Input.dispatchKeyEvent', { type: e.type === 'keyDown' ? 'rawKeyDown' : 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers });
 }
+
+// Where the caret of the page is, from caret.js. Each frame counts from its own corner. One within the page's own
+// process is found by its place in its parent; the corner of one with a process of its own is known from the click.
+ipcMain.on('caret', (event, line) => {
+    const v = of(event.sender), frame = event.senderFrame;
+    if (!v || !frame || typeof line !== 'string' || !/^(-?\d+( -?\d+){3})?$/.test(line)) return;
+    const mine = `${frame.processId} ${frame.routingId}`;
+    if (!line) { if (v.caret === mine) { v.caret = null; say(`caret ${v.id} 0`); } return; }
+    v.caret = mine;
+    const [x, y, w, h] = line.split(' ').map(Number), kid = frame.parent ? v.typing : null;
+    say(`caret ${v.id} 1 ${[x + (kid?.x || 0), y + (kid?.y || 0), w, h].map(n => Math.round(n * zoom)).join(' ')}`);
+});
 
 function key(v, sym, mods) {
     const m = held(mods);
@@ -496,7 +510,18 @@ function key(v, sym, mods) {
     if (mods === 5 && /^z$/i.test(code)) feed(v, { type: 'edit', what: 'redo' });
 }
 
+// What an input method puts together, with the caret as a place in its bytes.
+function compose(v, line) {
+    const cut = line.indexOf(' '), text = cut < 0 ? '' : line.slice(cut + 1);
+    if (!text && !v.composing) return;
+    v.composing = !!text;
+    const at = Buffer.from(text).subarray(0, parseInt(line) || 0).toString().length;
+    feed(v, { type: 'compose', more: { text, selectionStart: at, selectionEnd: at } });
+}
+
 function type(v, text) {
+    // The end of a composition is one piece, and more than a letter was no key.
+    if (v.composing || [...text].length > 1) { v.composing = false; feed(v, { type: 'text', text }); return; }
     for (const c of text) {
         if (c < ' ' || c > '~') { feed(v, { type: 'text', text: c }); continue; }
         const m = /[A-Z]/.test(c) ? ['shift'] : [];
@@ -625,7 +650,11 @@ function run(line) {
         case 'reload': wc.reload(); return;
         case 'shield': guard.tell(v); return;
         case 'stop': wc.stop(); return;
-        case 'focus': if (arg === '1') wc.focus(); return;
+        case 'focus':
+            if (arg === '1') wc.focus();
+            // The window behind the page is never shown, so Chromium would say that nothing in it has the focus.
+            tell(v, null, 'Emulation.setFocusEmulationEnabled', { enabled: arg === '1' }).catch(() => { });
+            return;
         case 'mute': v.muted = arg === '1'; v.hush(); return;
         case 'print': wc.print(); return;
         case 'pip': pip(v); return;
@@ -643,6 +672,7 @@ function run(line) {
         case 'wheel': { const [x, y, dx, dy, m] = n; feed(v, { type: 'mouseWheel', x, y, deltaX: -dx / 10, deltaY: -dy / 10, canScroll: true, modifiers: held(m) }); return; }
         case 'key': key(v, n[0], n[1]); return;
         case 'text': type(v, arg); return;
+        case 'preedit': compose(v, arg); return;
         case 'fill': {
             const [where, user, pass] = arg.split('\t');
             if (wc.getURL().startsWith('https://') && host(wc.getURL()) === where && pass !== undefined)

@@ -101,7 +101,8 @@ pub enum AsideDo {
     Ask { picked: bool }
     /// Input for the panel's page.
     Input { verb: str, rest: str }
-    Focus { on: bool }
+    Focus { on: bool, x: f32, y: f32 }
+    Compose { line: str, x: f32, y: f32 }
     Paste
     Option { ix: i32 }
     Reload
@@ -251,8 +252,10 @@ pub fn App.aside_do(mut a: App, move what: AsideDo) {
         .Drop => if a.aside.grip is .Some(_) { a.aside.grip = .None; a.save() }
         .Ask { picked } => a.aside_ask(picked)
         .Input { verb, rest } => { if a.aside.live { a.tell("$verb ${platelet.aside.ID} $rest") } }
-        .Focus { on } => {
+        .Compose { line, x, y } => { a.page_x = x; a.page_y = y; if a.aside.live { a.tell("preedit ${platelet.aside.ID} $line") } }
+        .Focus { on, x, y } => {
             a.aside.keys = on
+            if on { a.page_x = x; a.page_y = y }
             if a.aside.live { a.tell("focus ${platelet.aside.ID} ${bit(on)}") }
         }
         .Paste => { a.aside.keys = true; a.paste = true }

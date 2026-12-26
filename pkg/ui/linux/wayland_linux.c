@@ -774,7 +774,11 @@ static void ti_copy_str(char *dst, uint32_t *len_out, const char *src) {
 }
 
 static void ti_enter(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *surf) {
-    (void)d; (void)ti; (void)surf;
+    (void)ti; (void)surf;
+    LinuxShell *s = d;
+    // The compositor forgets a field when the keys go elsewhere, and hears of it only from here on.
+    s->ti_on = false;
+    if (s->ti_at.active != 0u) (void)wayland_sync_ime_cursor(s, s->ti_at);
 }
 static void ti_leave(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *surf) {
     (void)ti; (void)surf;
@@ -1351,9 +1355,12 @@ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMe
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor next) {
     if (!s->ti) return 0u;
+    s->ti_at = next;
     if (next.active != 0u) {
         float ui_sc = ui_scale_of(s);
-        zwp_text_input_v3_enable(s->ti);
+        // Asked for again, it starts afresh and drops what is being put together.
+        if (!s->ti_on) zwp_text_input_v3_enable(s->ti);
+        s->ti_on = true;
         float cx = isfinite(next.x) ? fminf(fmaxf(next.x * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
         float cy = isfinite(next.y) ? fminf(fmaxf(next.y * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
         float cw_in = (isfinite(next.w) && next.w > 0.0f) ? next.w : 1.0f;
@@ -1366,6 +1373,7 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
         );
     } else {
         zwp_text_input_v3_disable(s->ti);
+        s->ti_on = false;
     }
     zwp_text_input_v3_commit(s->ti);
     if (s->wl_dpy) wl_display_flush(s->wl_dpy);

@@ -1,0 +1,21 @@
+namespace platelet.state
+
+test "an input method learns where a page is typed in" {
+    let a = App { helper: .On, scale: 2.0, w: 1000.0, h: 700.0 }
+    a.visit("https://a.org/x")
+    a.status = .Web
+    let id = a.tabs[a.active].id
+    let cmds = ui.Cmds.new<Msg>()
+    a.update(.PageFocus { on: true, x: 10.0, y: 100.0 }, mut cmds)
+    assert a.typing_spot() is .None
+    a.accept_event(.Caret { id, on: true, x: 40.0, y: 60.0, w: 2.0, h: 36.0 })
+    if a.typing_spot() is .Some(r) { assert r.x == 30.0 && r.y == 130.0 && r.h == 18.0 } else { assert false }
+    a.update(.Compose { line: "2 ni", x: 0.0, y: 0.0 }, mut cmds)
+    assert a.out[a.out.len() - 1] == "preedit $id 2 ni"
+    // The page has lost the keys, or another field, such as one for a password, has them.
+    a.update(.PageFocus { on: false, x: 0.0, y: 0.0 }, mut cmds)
+    assert a.typing_spot() is .None
+    a.update(.PageFocus { on: true, x: 0.0, y: 0.0 }, mut cmds)
+    a.accept_event(.Caret { id, on: false, x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    assert a.typing_spot() is .None
+}

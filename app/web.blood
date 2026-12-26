@@ -106,6 +106,8 @@ pub enum Event {
     Hop { url: str }
     /// What the pointer is over: 1 for a link, 2 for a text field.
     Hover { id: u64, kind: u32, link: str }
+    /// The caret of the field that is typed in, or that there is none.
+    Caret { id: u64, on: bool, x: f32, y: f32, w: f32, h: f32 }
     MenuOpen { id: u64, x: f32, y: f32, w: f32 }
     MenuItem { id: u64, item: Item }
     MenuClosed
@@ -241,6 +243,12 @@ pub fn parse(line: str) -> Event {
         "ext-move" => .AddonMoves { id, to: rest.parse_i64() ?? -1 }
         "hop" => .Hop { url: move rest }
         "hover" => { let kind = num(mut rest).to_u32(); .Hover { id, kind, link: move rest } }
+        "caret" => {
+            let on = num(mut rest) == 1
+            let at: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            for i in 0..4 { at[i] = (word(mut rest).parse_i64() ?? 0).to_f32() }
+            .Caret { id, on, x: at[0], y: at[1], w: at[2], h: at[3] }
+        }
         "menu" => {
             let x = num(mut rest).to_f32()
             let y = num(mut rest).to_f32()
