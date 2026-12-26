@@ -12,7 +12,6 @@ Speed and memory come first, then the gaps listed under [known problems](README.
 
 - Touch screens, tried on real ones
 - Screen readers in pages of the full engine
-- Buttons on notifications, and push messages that are not text
 - Extensions that load their code as modules
 - Extensions, spell checking, location and `window.prompt()` in the calls engine
 - Several windows, tried on several real screens

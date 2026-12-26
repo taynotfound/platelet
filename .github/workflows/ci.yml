@@ -137,6 +137,7 @@ jobs:
           python3 engine/tests/move_test.py out/platelet-webkit
           xvfb-run -a python3 engine/tests/shelf_test.py out/run.sh
           python3 engine/tests/update_test.py out/platelet-webkit
+          python3 engine/tests/push_note_test.py out/platelet-push
 
       - name: Security keys in software, and nonsense for what reads their answers
         run: engine/tests/run.sh 60

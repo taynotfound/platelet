@@ -359,7 +359,12 @@ static void on_action(GDBusConnection *c, const char *from, const char *path, co
     g_variant_get_child(v, 0, "u", &id);
     const char *back = g_hash_table_lookup(shown, GUINT_TO_POINTER(id));
     if (!back) return;
-    if (!strcmp(name, "ActionInvoked")) say("push-click %s", back);
+    if (!strcmp(name, "ActionInvoked") && g_variant_is_of_type(v, G_VARIANT_TYPE("(us)"))) {
+        const char *key;
+        g_variant_get_child(v, 1, "&s", &key);
+        bool button = !strcmp(key, "0") || !strcmp(key, "1");
+        say("push-click %s%s%s", back, button ? " " : "", button ? key : "");
+    }
     g_hash_table_remove(shown, GUINT_TO_POINTER(id));
 }
 
@@ -385,14 +390,14 @@ static char *unescape(const char *s) {
     return g_string_free(t, FALSE);
 }
 
-// `push-note HOST TITLE TEXT TAG PICTURE BACK`, parted by tabs.
+// `push-note HOST TITLE TEXT TAG PICTURE BUTTON BUTTON BACK`, parted by tabs. A button without a name is none.
 static void note(const char *rest) {
-    char **p = g_strsplit(rest, "\t", 6);
-    if (g_strv_length(p) == 6 && !bus && (bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL))) {
+    char **p = g_strsplit(rest, "\t", 8);
+    if (g_strv_length(p) == 8 && !bus && (bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL))) {
         g_dbus_connection_set_exit_on_close(bus, FALSE);
         g_dbus_connection_signal_subscribe(bus, NULL, "org.freedesktop.Notifications", NULL, "/org/freedesktop/Notifications", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_action, NULL, NULL);
     }
-    if (g_strv_length(p) == 6 && bus) {
+    if (g_strv_length(p) == 8 && bus) {
         char *title = unescape(p[1]), *body = unescape(p[2]), *safe = g_markup_escape_text(body, -1), *text = g_strdup_printf("%s%s%s", p[0], *safe ? "\n" : "", safe);
         char *tag = *p[3] ? g_strdup_printf("%s %s", p[0], p[3]) : NULL;
         GVariantBuilder hints, acts;
@@ -405,8 +410,14 @@ static void note(const char *rest) {
         g_variant_builder_init(&acts, G_VARIANT_TYPE("as"));
         g_variant_builder_add(&acts, "s", "default");
         g_variant_builder_add(&acts, "s", "Open");
+        for (int i = 0; i < 2; i++) if (*p[5 + i]) {
+            char *name = unescape(p[5 + i]);
+            g_variant_builder_add(&acts, "s", i ? "1" : "0");
+            g_variant_builder_add(&acts, "s", name);
+            g_free(name);
+        }
         Note *k = g_new(Note, 1);
-        *k = (Note){ g_strdup(p[5]), tag };
+        *k = (Note){ g_strdup(p[7]), tag };
         g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
             g_variant_new("(susssasa{sv}i)", "Platelet", tag ? GPOINTER_TO_UINT(g_hash_table_lookup(tags, tag)) : 0u, "", *title ? title : p[0], text, &acts, &hints, -1),
             G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_noted, k);

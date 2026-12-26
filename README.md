@@ -610,7 +610,7 @@ nothing about you.
 - With a proxy, pages that would use the light engine open in WebKit, and `blood://` sites do not load.
 - Touch screens have only been tried with simulated fingers, on Wayland and in the full engine. On X11 a touch counts as a mouse.
 - Screen readers cannot read pages in the full engine or the calls engine yet.
-- Push messages that are not text arrive broken. Buttons on notifications are missing.
+- Text fields in notifications, for answering right there, are missing.
 - No Windows or macOS version. The updater asks before it fetches anything, and only works in the AppImage.
 - A crash of a single page in the engine for calls leaves no report.
 

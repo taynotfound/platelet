@@ -5,7 +5,7 @@
 // site is subscribed, while this engine starts only when a message has come. That program and the push service
 // see messages that only the keys kept here can open (RFC 8291).
 'use strict';
-const crypto = require('crypto'), fs = require('fs'), path = require('path');
+const crypto = require('crypto'), fs = require('fs'), path = require('path'), { isUtf8 } = require('buffer');
 
 const CURVE = 'prime256v1', b64 = b => Buffer.from(b).toString('base64url'), bin = t => Buffer.from(String(t), 'base64url');
 
@@ -65,7 +65,8 @@ put(PushManager, 'permissionState', async function permissionState() { return 'g
 put(ServiceWorkerRegistration, 'showNotification', async function showNotification(title, o = {}) {
     let data = null;
     try { data = JSON.parse(JSON.stringify(o.data ?? null)); } catch { }
-    tell('note', { title: String(title), body: String(o.body ?? ''), tag: String(o.tag ?? ''), icon: o.icon ? new URL(o.icon, location).href : '', data });
+    tell('note', { title: String(title), body: String(o.body ?? ''), tag: String(o.tag ?? ''), icon: o.icon ? new URL(o.icon, location).href : '', data,
+        actions: [...(o.actions ?? [])].slice(0, 2).map(a => ({ action: String(a.action), title: String(a.title) })) });
 });
 put(Clients, 'openWindow', async function openWindow(url) {
     if (!clicked) throw new DOMException('Only after a click on a notification.', 'InvalidAccessError');
@@ -73,10 +74,19 @@ put(Clients, 'openWindow', async function openWindow(url) {
     return null;
 });
 put(WindowClient, 'focus', async function focus() { if (clicked) tell('front', this.url); return this; });
-globalThis[${JSON.stringify(name + 'click')}] = async note => {
-    const waits = [], e = new ExtendableEvent('notificationclick'), fixed = value => ({ value, enumerable: true });
-    Object.defineProperties(e, { action: fixed(''), reply: fixed(null), waitUntil: fixed(p => { waits.push(p); }),
-        notification: fixed(Object.create(Notification.prototype, { title: fixed(note.title), body: fixed(note.body), tag: fixed(note.tag), icon: fixed(note.icon), data: fixed(note.data), close: fixed(() => { }) })) });
+const fixed = value => ({ value, enumerable: true });
+Object.defineProperty(Notification, 'maxActions', { value: 2, configurable: true });
+// The protocol only carries text. Other messages go to the worker as an event of our own.
+globalThis[${JSON.stringify(name + 'bytes')}] = async text => {
+    const waits = [], e = new PushEvent('push', { data: Uint8Array.from(atob(text), c => c.charCodeAt(0)) });
+    Object.defineProperty(e, 'waitUntil', fixed(p => { waits.push(p); }));
+    dispatchEvent(e);
+    await Promise.allSettled(waits);
+};
+globalThis[${JSON.stringify(name + 'click')}] = async (note, action) => {
+    const waits = [], e = new ExtendableEvent('notificationclick');
+    Object.defineProperties(e, { action: fixed(action), reply: fixed(null), waitUntil: fixed(p => { waits.push(p); }),
+        notification: fixed(Object.create(Notification.prototype, { title: fixed(note.title), body: fixed(note.body), tag: fixed(note.tag), icon: fixed(note.icon), data: fixed(note.data), actions: fixed(note.actions), close: fixed(() => { }) })) });
     clicked = true;
     try { dispatchEvent(e); await Promise.allSettled(waits); } finally { clicked = false; }
 };
@@ -178,22 +188,28 @@ class Push {
         if (!s) { this.h.say(`push-drop ${channel}`); return; }
         if (!this.allowed(s.origin)) { this.drop(s); return; }
         if (body && encoding !== 'aes128gcm') throw new Error('unknown encoding ' + encoding);
-        const text = body ? open_message(Buffer.from(body, 'base64'), s).toString('utf8') : '';
+        const plain = body ? open_message(Buffer.from(body, 'base64'), s) : Buffer.alloc(0);
         const w = await this.worker(s.origin, s.scope, s);
         if (!w) { this.drop(s); return; } // The site took its worker away, or its data was cleared.
-        await w.send('ServiceWorker.deliverPushMessage', { origin: s.origin, registrationId: w.registration, data: text });
+        if (!isUtf8(plain)) {
+            await Promise.race([w.run(`globalThis[${JSON.stringify(w.name + 'bytes')}](${JSON.stringify(plain.toString('base64'))})`), new Promise(r => setTimeout(r, 15000))]);
+            return;
+        }
+        await w.send('ServiceWorker.deliverPushMessage', { origin: s.origin, registrationId: w.registration, data: plain.toString('utf8') });
         // The protocol does not say when the worker is done with it, only that it was told.
         await new Promise(r => setTimeout(r, 3000));
     }
 
+    // `text` is what `told` gave along, and the number of the button if one was pressed.
     async click(text) {
-        const { origin, scope, note } = JSON.parse(Buffer.from(text, 'base64').toString('utf8'));
+        const [back, button] = text.split(' ');
+        const { origin, scope, note } = JSON.parse(Buffer.from(back, 'base64').toString('utf8'));
         const s = this.subs.find(x => x.origin === origin && x.scope === scope);
         if (!s || !this.allowed(origin)) return;
         const w = await this.worker(origin, scope, s);
         if (!w) return;
         w.clicked = true;
-        await Promise.race([w.run(`globalThis[${JSON.stringify(w.name + 'click')}](${JSON.stringify(note)})`), new Promise(r => setTimeout(r, 15000))]);
+        await Promise.race([w.run(`globalThis[${JSON.stringify(w.name + 'click')}](${JSON.stringify(note)}, ${JSON.stringify(note.actions?.[button]?.action ?? '')})`), new Promise(r => setTimeout(r, 15000))]);
         w.clicked = false;
     }
 
@@ -250,10 +266,11 @@ class Push {
         if (++w.notes > 20) return;
         setTimeout(() => { w.notes--; }, 60000);
         const flat = (t, n) => String(t ?? '').slice(0, n).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/\t/g, ' ');
-        const note = { title: String(value.title).slice(0, 300), body: String(value.body).slice(0, 2000), tag: String(value.tag).slice(0, 200), icon: String(value.icon).slice(0, 2000), data: value.data };
+        const note = { title: String(value.title).slice(0, 300), body: String(value.body).slice(0, 2000), tag: String(value.tag).slice(0, 200), icon: String(value.icon).slice(0, 2000), data: value.data,
+            actions: (Array.isArray(value.actions) ? value.actions : []).slice(0, 2).map(a => ({ action: String(a?.action).slice(0, 200), title: String(a?.title).slice(0, 60) })) };
         const icon = await this.h.picture(note.icon).catch(() => '');
         const back = Buffer.from(JSON.stringify({ origin: w.origin, scope: w.scope, note })).toString('base64');
-        this.h.say(`push-note ${host(w.origin)}\t${flat(note.title, 300)}\t${flat(note.body, 1000)}\t${flat(note.tag, 200)}\t${icon}\t${back}`);
+        this.h.say(`push-note ${host(w.origin)}\t${flat(note.title, 300)}\t${flat(note.body, 1000)}\t${flat(note.tag, 200)}\t${icon}\t${[0, 1].map(i => flat(note.actions[i]?.title, 60)).join('\t')}\t${back}`);
     }
 }
 
