@@ -80,11 +80,17 @@ fn Link.close(mut l: Link) needs { std.sys.Fs } {
 /// Opens the socket the engine will connect to, and asks for the engine.
 /// `way` is the proxy it must use from its first connection on, if not the reader's own.
 fn Link.start(mut l: Link, dirs: std.sync.Channel<str>, way: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
-    let base = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
     l.starts += 1
     // Making the folder fails if anything has that name already, so nobody can plant one.
-    let dir = "$base/platelet-${std.sys.Process.pid()}-${l.tag}-${l.starts}"
-    std.sys.Fs.create_dir_mode(dir, 0o700) catch { _ => return false }
+    // The session's own folder can be named without being there, as in containers and after `su`.
+    let name = "platelet-${std.sys.Process.pid()}-${l.tag}-${l.starts}"
+    let dir = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/$name"
+    let made = true
+    std.sys.Fs.create_dir_mode(dir, 0o700) catch { _ => made = false }
+    if !made {
+        dir = "/tmp/$name"
+        std.sys.Fs.create_dir_mode(dir, 0o700) catch { _ => return false }
+    }
     let fd = std.sys.Unix.listen_with_mode("$dir/s", 1, 0o600) catch { _ => return false }
     l.waiting = std.os.into_raw(move fd)
     if l.graphics { std.sys.Fs.write("$dir/graphics", std.bytes.of_str("1")) catch { _ => {} } }

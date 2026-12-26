@@ -1,0 +1,39 @@
+# Opens pages with an AppImage that an earlier run of `ci` has packed, on a machine that has none of its build.
+name: packed
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Number of the run that packed it
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  open:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: appimage
+          path: packed
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+
+      # A screen without a graphics card. What a desktop has anyway comes along with GTK.
+      - run: |
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q --no-install-recommends xvfb x11-utils libfuse2t64 mesa-vulkan-drivers libgtk-3-0t64 \
+            libasound2t64 fonts-dejavu > /dev/null
+
+      - run: |
+          chmod +x packed/*.AppImage
+          xvfb-run -a -s "-screen 0 1280x900x24" python3 pack/check.py packed/Platelet-x86_64.AppImage

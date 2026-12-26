@@ -1858,6 +1858,7 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }
+    if never_ran { a.toast = "The full engine could not start. Pages open in the light engine only." }
     a.aside_gone()
     a.out = []
     a.passkeys_gone(false)
