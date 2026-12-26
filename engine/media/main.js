@@ -4,6 +4,7 @@
 const { app, BrowserWindow, clipboard, components, desktopCapturer, ipcMain, nativeImage, nativeTheme, net: electronNet, session, shell, webFrameMain } = require('electron');
 const crypto = require('crypto'), fs = require('fs'), net = require('net'), path = require('path');
 const { Push } = require('./push.js'), { Guard } = require('./guard.js');
+const { Where } = require('./where.js');
 
 const BUFFER = 4096 * 2304 * 4, MAX_W = 4096, MAX_H = 2304;
 // Numbers this engine gives out, kept apart from webkit.c's.
@@ -191,7 +192,7 @@ function known(kind, where) {
 }
 
 const guard = new Guard({ say, known, homes });
-const dressed = new Set();
+const dressed = new Set(), whereabouts = new Where();
 function dress(s) {
     if (dressed.has(s)) return;
     dressed.add(s);
@@ -211,8 +212,10 @@ function dress(s) {
         const kind = wishes(permission, details), where = host(details.requestingUrl || wc.getURL());
         if (!v || !kind) return done(false);
         const before = known(kind, where);
-        if (before !== undefined) return done(before);
-        ask(v, kind, where, '', '', yes => done(yes));
+        // The place has to be known before the page hears that it may ask for it.
+        const answer = yes => yes && kind === 'location' ? whereabouts.want(v.wc).then(() => done(true)) : done(yes);
+        if (before !== undefined) return answer(before);
+        ask(v, kind, where, '', '', answer);
     });
     s.setPermissionCheckHandler((wc, permission, origin, details) => {
         if (permission === 'clipboard-sanitized-write') copied();
@@ -294,7 +297,7 @@ function adopt(id, win, alone, jar) {
     wc.on('paint', (e, dirty, image) => { const s = screen_of(v); if (s) { s.fresh = image; send(s); } });
     wc.on('page-title-updated', (e, title) => say(`title ${id} ${title}`));
     const moved = url => { say(`url ${id} ${url}`); say(`history ${id} ${+wc.navigationHistory.canGoBack()} ${+wc.navigationHistory.canGoForward()}`); };
-    wc.on('did-navigate', (e, url) => { v.hushed = false; hush(); wc.setZoomFactor(zoom); moved(url); });
+    wc.on('did-navigate', (e, url) => { v.hushed = false; whereabouts.drop(wc); hush(); wc.setZoomFactor(zoom); moved(url); });
     wc.on('did-navigate-in-page', (e, url, main) => main && moved(url));
     wc.on('did-start-loading', () => { say(`start ${id}`); say(`progress ${id} 30`); });
     wc.on('dom-ready', () => { say(`progress ${id} 70`); darken(wc); });
@@ -326,7 +329,7 @@ function adopt(id, win, alone, jar) {
         return { action: 'allow', overrideBrowserWindowOptions: { show: false, frame: false, fullscreenable: false, width: scr.width, height: scr.height, webPreferences: prefs(wc.session) } };
     });
     wc.on('did-create-window', (made, d) => { const n = ++popups; made.setContentSize(scr.width, scr.height); adopt(n, made, alone, jar); say(`popup ${id} ${n} ${d.url || 'about:blank'}`); });
-    win.on('closed', () => { if (views.get(id) === v) { views.delete(id); drop_questions(v); gone(v); say(`ext-close ${id}`); } });
+    win.on('closed', () => { whereabouts.drop(wc); if (views.get(id) === v) { views.delete(id); drop_questions(v); gone(v); say(`ext-close ${id}`); } });
     // Chromium's own dialogs would be bare windows on the desktop.
     try {
         wc.debugger.attach('1.3');
@@ -522,6 +525,14 @@ async function deliver(v, e) {
     const code = /^(Shift|Control|Alt)$/.test(k) ? k + 'Left' : /^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : k === 'Space' || !vk ? k : name;
     return tell(v, kid, 'Input.dispatchKeyEvent', { type: e.type === 'keyDown' ? 'rawKeyDown' : 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers, autoRepeat: !!e.modifiers?.includes('isautorepeat') });
 }
+
+// Electron has no `prompt()`. The page's script waits here until the reader has answered, as with the other dialogs.
+ipcMain.on('prompt', (event, text, preset) => {
+    const v = of(event.sender), frame = event.senderFrame;
+    // A page of another site inside this one may not ask, as in every browser.
+    if (!v || v.hushed || !frame || frame.origin !== event.sender.mainFrame.origin) { event.returnValue = null; return; }
+    ask(v, 'prompt', host(frame.url), String(text), String(preset), (yes, answer) => { event.returnValue = yes ? answer : null; });
+});
 
 // Where the caret of the page is, from caret.js. Each frame counts from its own corner. One within the page's own
 // process is found by its place in its parent; the corner of one with a process of its own is known from the click.

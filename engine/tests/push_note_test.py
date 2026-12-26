@@ -17,7 +17,7 @@ def check(name, ok, *more):
 
 
 room = tempfile.mkdtemp(prefix="pn")
-daemon = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True)
+daemon = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"], env={k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}, stdout=subprocess.PIPE, text=True)
 address = daemon.stdout.readline().strip()
 desk = Gio.DBusConnection.new_for_address_sync(address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 calls, came = [], threading.Event()

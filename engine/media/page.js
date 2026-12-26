@@ -4,6 +4,16 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
+// The page's script stands still until the answer is there.
+contextBridge.executeInMainWorld({
+    func: (ask, late) => {
+        let { prompt } = { prompt(message = '', preset = '') { return ask(`${message}`, `${preset}`); } };
+        // In a frame Electron puts its own, which only refuses, in after this. The page may still put in another.
+        Object.defineProperty(window, 'prompt', { get: () => prompt, set: value => { if (late) late = false; else prompt = value; }, enumerable: true, configurable: true });
+    },
+    args: [(text, preset) => ipcRenderer.sendSync('prompt', String(text), String(preset)), !process.isMainFrame],
+});
+
 // Frames inside a page ask for no push.
 if (process.isMainFrame) contextBridge.executeInMainWorld({
     func: call => {
