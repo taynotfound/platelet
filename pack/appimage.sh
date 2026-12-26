@@ -83,6 +83,7 @@ packed=$dir/packed
 if [ -f "$engine/usr/share/doc/owners" ]; then
     find "$app" -name '*.so*' -printf '%f\n' | sort -u | awk 'NR == FNR { has[$1]; next } $1 in has { print $2 }' - "$engine/usr/share/doc/owners" | sort -u
 else ls "$engine/usr/share/doc"; fi | sed "s|^|$engine/usr/share/doc/|" > "$packed"
+[ "$fdk" = "$from" ] || for p in libfdk-aac2 gstreamer1.0-fdkaac; do echo "${FDKAAC_ROOT:-/usr}/share/doc/$p"; done >> "$packed"
 
 # Every program and library here comes with its licence.
 mkdir -p "$app/licences"
@@ -92,7 +93,7 @@ find "$app" -name '*.so*' -type f | while read -r f; do
     real=$(readlink -f "$sys/$(basename "$f")" 2>/dev/null) || continue
     for path in "$real" "/lib/$arch/$(basename "$real")"; do dpkg -S "$path" 2>/dev/null | head -1 | cut -d: -f1; done
 done | sort -u | while read -r p; do [ -f "/usr/share/doc/$p/copyright" ] && cp -L "/usr/share/doc/$p/copyright" "$app/licences/$p"; done || true
-for d in $(cat "$packed") "${FDKAAC_ROOT:-/usr}/share/doc/libfdk-aac2" "${FDKAAC_ROOT:-/usr}/share/doc/gstreamer1.0-fdkaac"; do [ -f "$d/copyright" ] && cp "$d/copyright" "$app/licences/$(basename "$d")"; done
+for d in $(cat "$packed"); do [ -f "$d/copyright" ] && cp "$d/copyright" "$app/licences/$(basename "$d")"; done
 cp -r "$src/../engine/third_party" "$app/licences/bundled-scripts"
 cp /usr/share/doc/xdg-dbus-proxy/copyright "$app/licences/xdg-dbus-proxy"
 cp "$src/licences/"* "$app/licences/"
@@ -102,7 +103,7 @@ for t in GPL-2 GPL-3 LGPL-2 LGPL-2.1 LGPL-3 MPL-1.1 MPL-2.0 Apache-2.0; do cp -L
 # Which source each library came from, for pack/sources.sh.
 for d in "$app/licences/"*; do grep -q "/$(basename "$d")\$" "$packed" || dpkg-query -W -f '${source:Package}=${source:Version}\n' "$(basename "$d")" 2>/dev/null || true; done > "$app/licences/SOURCES.all"
 # Packages that were only unpacked, WebKit among them, tell it in the first line of their change log.
-for d in $(cat "$packed") "${FDKAAC_ROOT:-/usr}/share/doc/"*; do
+for d in $(cat "$packed"); do
     [ -f "$d/changelog.Debian.gz" ] && zcat "$d/changelog.Debian.gz" 2>/dev/null | sed -n '1s/^\([^ ]*\) (\([^)]*\)).*/\1=\2/p'
 done >> "$app/licences/SOURCES.all"
 sort -u "$app/licences/SOURCES.all" > "$app/licences/SOURCES.txt"
