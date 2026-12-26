@@ -1948,6 +1948,7 @@ fn welcome(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
             _ => {
                 banner(mut v, s, width, "All set", "Everything can be changed later in the settings.", false)
                 heading(mut v, s, "h", "Coming from another browser?")
+                note(mut v, s, "along", "Bookmarks, history and tabs can come along, and your logins on the sites you pick.")
                 v.row("move", ui.Box { gap: 8.0 }) { mut v => tonal(mut v, s, "import", "Move in", 120.0, .Import); tonal(mut v, s, "default", "Open links in Platelet", 184.0, .Default) }
                 if !a.toast.is_empty() { note(mut v, s, "said", a.toast) }
                 heading(mut v, s, "h2", "Good to know")

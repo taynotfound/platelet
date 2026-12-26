@@ -226,7 +226,11 @@ fn signins(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
             for k in 0..some.len() { let i = some[k]; tick_row(mut v, s, k, some.len(), m.sites[i].host, if m.sites[i].count == "1" { "1 cookie" } else { "${m.sites[i].count} cookies" }, width, m.sites[i].on, true, .Move { act: .Site { ix: i } }) }
         }
         if some.len() == SHOWN { note(mut v, s, "sites-rest", "Search for the others.") }
-        if on > 0 { filled(mut v, s, "sites-take", if on == 1 { "Bring 1 site" } else { "Bring $on sites" }, 160.0, .Move { act: .TakeSites }) }
+        v.row("sites-do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if on > 0 { filled(mut v, s, "sites-take", if on == 1 { "Bring 1 site" } else { "Bring $on sites" }, 160.0, .Move { act: .TakeSites }) }
+            tonal(mut v, s, "sites-all", if m.sift.value.is_empty() { "Pick all" } else { "Pick all found" }, 136.0, .Move { act: .AllSites { on: true } })
+            if on > 0 { tonal(mut v, s, "sites-none", "Pick none", 112.0, .Move { act: .AllSites { on: false } }) }
+        }
     }
 }
 

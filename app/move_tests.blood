@@ -83,6 +83,17 @@ test "sign-ins come only for the sites that were ticked" {
     assert a.out[a.out.len() - 1] == "signins-take /h/x\tb.example"
 }
 
+test "picking all takes what the search leaves" {
+    let a = App {}
+    a.movein.sites = [Site { host: "a.example", count: "1" }, Site { host: "b.example", count: "1" }, Site { host: "c.test", count: "1" }]
+    a.movein.sift.set("example")
+    a.move_act(.AllSites { on: true })
+    assert a.movein.sites[0].on && a.movein.sites[1].on && !a.movein.sites[2].on
+    a.movein.sift.set("")
+    a.move_act(.AllSites { on: false })
+    assert !a.movein.sites[0].on
+}
+
 test "what other computers changed is done here, and only asleep tabs are taken away" {
     let a = App {}
     a.past.folder = "/d"

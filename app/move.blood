@@ -67,6 +67,8 @@ pub enum MoveAct {
     Sift { change: ui.FieldChange }
     Sites
     Site { ix: u64 }
+    /// All those the search leaves, or none of them.
+    AllSites { on: bool }
     TakeSites
     /// Writes "bookmarks", "history", "tabs" or "passwords" into the home folder.
     Give { what: str }
@@ -155,6 +157,12 @@ fn App.move_act(mut a: App, act: MoveAct) {
             a.tell("signins-look $at")
         }
         .Site { ix } => { if ix < a.movein.sites.len() { a.movein.sites[ix].on = !a.movein.sites[ix].on } }
+        .AllSites { on } => {
+            let words = platelet.keep.words(a.movein.sift.value)
+            for i in 0..a.movein.sites.len() {
+                if platelet.keep.fits(words, a.movein.sites[i].host, "") { a.movein.sites[i].on = on }
+            }
+        }
         .TakeSites => {
             if !a.can_move() { return }
             let line = "signins-take ${a.movein.sites_of}"
