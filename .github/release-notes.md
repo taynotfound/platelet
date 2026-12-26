@@ -5,32 +5,21 @@
 
 **New since 0.1.0-alpha.5:**
 
-- A click on a tab switches to it again
-- Films no longer freeze the page when they come into sight, and use much less of the processor where the graphics card can draw them
-- The pointer hides over a film that fills the screen, and pages can show a hand, a cross and other pointers
-- Pages glide under the mouse wheel in both engines
-- A golden key in a login field shows that Bitwarden has a login for the site. One click fills it in
-- With more than ten logins for a site, "Show more" opens a window with the rest and a search
-- Double clicks reach pages again
-- The arrow keys, Enter and Escape work in lists and menus of a page
-- What you type right after Ctrl+F goes into the find field
-- The setup asks whether Platelet should be the default browser and be pinned to the task bar. The settings have the same switches
-- Extensions that load their code as modules work, for example Control Panel for YouTube
-- Preparing the ad blocking rules no longer slows everything else down
-- A click on a notification opens the page it came from
-- Ctrl+N opens another window, Ctrl+Shift+R reloads, and Alt+D and F6 go to the address
-- Files on your computer open when you type where they are, and lists that open for a search take what you type
-- Films fill the screen on every site, not only on the large ones, and open by their own address
-- Printing into a file suggests your downloads folder and says where the file is
-- Narrow windows leave room for the address
-- Alt+P moves a film into the small window, as the list of commands says
-- Files dropped onto a page arrive every time
-- A new profile can be named right in the list of commands
+- **A new light engine.** Ordinary pages are now drawn by [Hemoglobin](https://github.com/G-man3207/Hemoglobin) by Gustaf Ekfeldt, with their scripts, logins and full design. On our test pages five tabs took 331 MB, against 554 MB in Chromium and 667 MB in Firefox, and the Speedometer score went from 2.1 to 4.4 ([how that was measured](https://github.com/taynotfound/platelet#benchmarks)). YouTube and heavy web apps such as Google Docs or Discord stay in WebKit
+- **One login in every engine.** Cookies and what a page has stored come along when you change the engine with the button beside the address
+- A menu beside the address: new tab, bookmarks, history, downloads, passwords, extensions, zoom, print, settings
+- Open files with Ctrl+O, from the file manager, or with `platelet page.html`
+- Zoom with Ctrl and the wheel. A button beside the address says when a page is not at 100 %, and a click puts it right
+- The domain stands out in the address, and the loading line sits in the tab
+- Platelet's own logo in the title bar on Wayland
+- Dark mode is off in heavy web apps, where it cost a lot of speed. The settings turn it on again
+- Ctrl+N opens a second window, and notifications can be clicked
+- Fixed: keys that went nowhere right after a tab was closed, films that turned the screen black, local files that ended up in the search
 
 From 0.1.0-alpha.2 or later, Platelet offers this version by itself. From 0.1.0-alpha.1, download it by hand once.
 
-Heavy web apps are still much slower than in Firefox or Chromium. [The figures](https://github.com/taynotfound/platelet#benchmarks) are from 0.1.0-alpha.2.
+**Known limits:** the light engine is young, and its background tabs do not go to sleep yet. If a page looks wrong, click "Light" beside the address to open it in WebKit, and please report it. Private tabs, containers, a proxy and your own DNS server always use WebKit. So do printing, link letters, split view and reading a page in the AI side panel.
 
-**What helps most:** protected video such as Netflix, calls with other people, security keys and phone passkeys, touch screens, your own Bitwarden login, and any site that looks wrong. [Report a problem](https://github.com/taynotfound/platelet/issues/new/choose).
+[Report a problem](https://github.com/taynotfound/platelet/issues/new/choose)
 
-`SHA256SUMS` has the checksums. `library-sources.tar` holds the sources of the libraries inside the AppImage, as their licences ask. You do not need it to use Platelet.
+`SHA256SUMS` has the checksums. `library-sources.tar` holds the sources of Hemoglobin and of the libraries inside the AppImage, as their licences ask. You do not need it to use Platelet.

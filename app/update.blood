@@ -1,7 +1,7 @@
 namespace platelet.update
 
 /// This Platelet. The tag of a release is this with a `v` in front, which `release.yml` checks.
-pub const VERSION: str = "0.1.0-alpha.5"
+pub const VERSION: str = "0.1.0-alpha.6"
 /// GitHub's list of releases, newest first. Asking it sends nothing about the reader but the request itself.
 pub const LIST: str = "https://api.github.com/repos/taynotfound/platelet/releases?per_page=10"
 const FROM: str = "https://github.com/taynotfound/platelet/releases/download/"
