@@ -4,18 +4,60 @@
 
 # Platelet
 
-**A lightweight web browser for Linux, written in [Blood](https://blood-lang.org/).**
+### The browser that only starts a web engine when a page needs one
 
-Most browsers start a full web engine for everything. Platelet draws plain text pages itself and only starts
-WebKit when a page needs scripts. Chromium is used for protected video, such as Netflix, and for calls.
+A lightweight browser for Linux, written in [Blood](https://blood-lang.org/). It draws articles, documentation and Hacker News
+itself, brings in WebKit for real web apps, and Chromium for calls and protected video.
 
-No account and no telemetry.
+**No account. No telemetry. Ad blocking, Bitwarden, SponsorBlock and dark mode built in.**
 
-[Memory](#memory) · [Features](#features) · [Benchmarks](#benchmarks) · [Building](#building) · [Known problems](#known-problems)
+[**Download the testing alpha**](https://github.com/taynotfound/platelet/releases) · [Features](#features) · [Benchmarks](#benchmarks) · [Known problems](#known-problems) · [Report a problem](https://github.com/taynotfound/platelet/issues/new/choose)
+
+</div>
+
+> [!WARNING]
+> **This is a public testing alpha.** Expect bugs, crashes and missing pieces, and keep your usual browser installed.
+> Platelet has had no security audit and its code has not been fully reviewed by a person yet, so please do not use it for
+> banking or anything you cannot afford to lose. **Found something broken? [Tell us](https://github.com/taynotfound/platelet/issues/new/choose).** That is what this alpha is for.
+
+<div align="center">
 
 <img src="docs/pictures/side-tabs.png" width="900" alt="Platelet with tabs at the side, showing the Wikipedia article about platelets">
 
 </div>
+
+## Why Platelet
+
+- **Light where it can be.** Reading a text page starts no web engine at all. Heavier engines stop once no tab needs them.
+- **The usual extensions are already in.** Ad and tracker blocking, Bitwarden with passkeys, SponsorBlock, dark mode for every site.
+- **Yours to shape.** Skins, tabs on top or at the side, containers, workspaces, a window manager mode, and a style editor that
+  changes how any site looks.
+- **Yours to keep.** Encrypted sync goes through your own folder or WebDAV server. There is no Platelet account.
+
+## Download
+
+You need Linux on x86-64 with glibc 2.39 or newer, such as Ubuntu 24.04, Fedora 40 or a current Arch.
+
+1. Get `Platelet-x86_64.AppImage` from the [releases](https://github.com/taynotfound/platelet/releases).
+2. Make it executable and start it:
+
+```sh
+chmod +x Platelet-x86_64.AppImage
+./Platelet-x86_64.AppImage
+```
+
+If it says that FUSE is missing, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04), or start it with `--appimage-extract-and-run`.
+There are no automatic updates yet: new versions are on the same page.
+
+### What to test
+
+Things we could not try ourselves, so your report helps most here:
+
+- Netflix, Disney+ and other protected video
+- Calls on Meet, Teams and the like, with other people
+- USB security keys, and passkeys on your phone
+- Your own Bitwarden login, and sync with a Nextcloud server
+- Any site that looks wrong or does not load
 
 ## Engines
 
@@ -373,7 +415,7 @@ No results yet.
 
 ## Building
 
-There is no release to download yet. You need Linux on x86-64, the [Blood compiler](https://blood-lang.org) 0.0.23, clang 19 or newer,
+To build it yourself instead of [downloading it](#download), you need Linux on x86-64, the [Blood compiler](https://blood-lang.org) 0.0.23, clang 19 or newer,
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29 and the headers of WebKitGTK 4.1.
 
 
@@ -440,7 +482,7 @@ See the [roadmap](ROADMAP.md) for what is planned.
 
 ## AI use
 
-The code is written by AI (Claude) and directed and reviewed by Tay März. Details are in [AI-DECLARATION.md](AI-DECLARATION.md).
+The code is written by AI (Claude) and directed by Tay März. For this testing alpha it has not been fully reviewed by a person yet. Details are in [AI-DECLARATION.md](AI-DECLARATION.md).
 
 ## Licence and credit
 
