@@ -17,6 +17,13 @@ test "script-built pages go to the full engine" {
     assert judge(Signals { status: 404, text: 9000 }) == Engine.Light
 }
 
+test "a button that needs a script goes to the full engine" {
+    assert of("<script src=a.mjs type=module></script><p>words</p><button class=start>Start</button>", 1500) == Engine.Full
+    assert of("<script src=a.js></script><p>long article</p><button>Menu</button>", 9000) == Engine.Light
+    assert of("<script src=a.js></script><form><button>Search</button></form><p>words</p>", 1500) == Engine.Light
+    assert of("<p>words</p><button>Start</button>", 1500) == Engine.Light
+}
+
 test "the user's own choice wins" {
     let sites: Vec<Site> = [Site { host: "github.com", engine: .Full, mine: false }, Site { host: "github.com", engine: .Light, mine: true }]
     assert before("https://github.com/", "github.com", sites) is .Some(.Light)

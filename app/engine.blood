@@ -25,6 +25,8 @@ pub struct Signals {
     pub asks: bool = false
     /// An element scripts fill in, such as `<div id="root">`.
     pub mount: bool = false
+    /// A button outside any form: without scripts it does nothing.
+    pub button: bool = false
     /// Bytes of readable text.
     pub text: u64 = 0
 }
@@ -108,7 +110,7 @@ pub fn judge(s: Signals) -> Engine {
     let active = s.scripts > 0 || s.inline > 0
     if !active { return .Light }
     if s.text < 400 { return .Full }
-    if (s.asks || s.mount) && s.text < 3000 { return .Full }
+    if (s.asks || s.mount || s.button) && s.text < 3000 { return .Full }
     if s.scripts >= 8 || s.inline > 60_000 || s.fields >= 4 { return .Full }
     .Light
 }
@@ -127,6 +129,7 @@ fn tag_at(b: str, at: u64, name: str) -> bool {
 /// Reads the signals out of page source `html`, whose readable text is `text` bytes long.
 pub fn scan(html: str, text: u64, status: u32) -> Signals {
     let s = Signals { status, text }
+    let form = false
     let i: u64 = 0
     while i < html.len() {
         if html.byte(i) != '<' { i += 1; continue }
@@ -148,6 +151,9 @@ pub fn scan(html: str, text: u64, status: u32) -> Signals {
             i = end
         } else if tag_at(html, at, "textarea") || tag_at(html, at, "select") { s.fields += 1 }
         else if tag_at(html, at, "video") || tag_at(html, at, "canvas") || tag_at(html, at, "audio") || tag_at(html, at, "iframe") { s.media = true }
+        else if tag_at(html, at, "form") { form = true }
+        else if tag_at(html, at, "/form") { form = false }
+        else if tag_at(html, at, "button") { if !form { s.button = true } }
         else if tag_at(html, at, "noscript") {
             let close = html.find_from("</noscript", at) ?? html.len()
             let inside: str = html[at..close].clone()
