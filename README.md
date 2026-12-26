@@ -177,6 +177,10 @@ ask how to send it.
 - Two-finger swipe to go back and forward, on Wayland
 - Autoscroll with the middle button (off by default)
 - Command list with Ctrl+Shift+P, and your own shortcuts
+- Input methods for Chinese, Japanese, Korean and others, through IBus or fcitx5
+- Drop files from your file manager onto a page
+- Sharp text at every screen scale, such as 125 %
+- Screen readers such as Orca read the window and pages of the light engine. F7 puts a text caret into those pages
 - A mode for Hyprland, Sway, i3 and similar: only the page and one status line, with Vim-like keys
 
 <table>
@@ -471,6 +475,8 @@ nothing about you.
 - Extensions do not work if they block requests, need a program outside the browser, or load their code as modules.
 - The calls engine has no extensions, spell checking, `window.prompt()` or location.
 - With a proxy, pages that would use the light engine open in WebKit, and `blood://` sites do not load.
+- Touch screens are not supported yet.
+- Screen readers cannot read pages in the full engine or the calls engine yet.
 - Push messages that are not text arrive broken. Buttons on notifications are missing.
 - No automatic updates yet, and no Windows or macOS version.
 

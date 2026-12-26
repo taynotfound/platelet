@@ -1,17 +1,17 @@
 # Roadmap
 
-## In progress
+## During the testing alpha
 
-- Screen reader support
-- Input methods for Chinese, Japanese and Korean
-- Dragging files into pages, touch, sharp pages on HiDPI screens
-- Newer WebKit, and replacing outdated engines automatically
-- Downloads that survive when an engine is stopped
+No new features, only fixes:
 
-## Before the first release
-
-- Benchmarks
+- What testers report. [Problems go here](https://github.com/taynotfound/platelet/issues/new/choose)
 - Tests with real hardware and accounts: security keys, passkeys by phone, Netflix, calls, Nextcloud, public push services
+- A complete review of the code by a person
+
+## Next
+
+- Touch screens
+- Screen readers in pages of the full engine
 - Updates through GitHub releases
 
 ## Later
