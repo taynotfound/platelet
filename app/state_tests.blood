@@ -339,3 +339,43 @@ test "pages that had to stay are not without end" {
     a.accept_event(.Napped { id: 2, asleep: true })
     assert naps(a) == "nap 1 must;nap 2 must;" && a.live_count() == 12
 }
+
+test "an engine that fetches is not sent away, and cut downloads can be tried again" {
+    let a = App { helper: .On, media: .On }
+    a.accept_event(.Fetch { seq: 1, what: "start", rest: "/d/a.zip" })
+    a.accept_event(.Fetch { seq: 1, what: "from", rest: "kept https://a.org/a.zip" })
+    a.accept_event(.Fetch { seq: 1_000_000_001, what: "start", rest: "/d/b.zip" })
+    a.out = []
+    a.media_out = []
+    send(mut a, .Idle)
+    assert a.out.is_empty() && a.media_out.is_empty()
+    a.engine_gone(false)
+    assert a.fetches[1].state is .Failed { .. } && a.fetches[0].state is .Going
+    a.media_gone()
+    // Nothing says where that one came from, so there is no trying again.
+    assert a.fetches[0].state is .Failed { .. } && a.fetches[0].from.is_empty()
+    send(mut a, .FetchAgain { ix: 1 })
+    assert a.fetches.len() == 1 && a.helper is .Starting && sent(a, "dl-again kept https://a.org/a.zip")
+    // The new engine counts from one again.
+    a.helper = .On
+    a.accept_event(.Fetch { seq: 1, what: "start", rest: "/d/a.zip" })
+    a.accept_event(.Fetch { seq: 1, what: "done", rest: "9" })
+    assert a.fetches[0].state is .Done && a.fetches[1].state is .Failed { .. }
+    a.out = []
+    send(mut a, .Idle)
+    assert sent(a, "quit")
+}
+
+test "closing asks while a download runs" {
+    let a = App { helper: .On }
+    a.accept_event(.Fetch { seq: 1, what: "start", rest: "/d/a.zip" })
+    send(mut a, .CloseActive)
+    assert a.parting == .Asked && !a.parted()
+    send(mut a, .PartWhen { how: .Later })
+    assert !a.parted()
+    a.accept_event(.Fetch { seq: 1, what: "done", rest: "9" })
+    assert a.parted()
+    let b = App {}
+    send(mut b, .CloseActive)
+    assert b.parted()
+}

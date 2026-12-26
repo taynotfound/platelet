@@ -12,6 +12,18 @@ FORM = b"""<title>form</title><form><input id=f><textarea id=t></textarea><input
 
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith('/file'):
+            # In ten parts, so that there is time to end the engine in between.
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Length', '100000')
+            self.end_headers()
+            try:
+                for i in range(10):
+                    self.wfile.write(b'x' * 10000)
+                    time.sleep(0.2)
+            except OSError: pass
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'text/html')
         self.end_headers()
@@ -72,22 +84,45 @@ def test_a_picked_file_keeps_a_page_awake(e):
     assert e.wait('napped 1') == 'napped 1 1'
 
 
+def test_calls_a_download_tells_where_it_came_from(e):
+    e.open(e.site + '/')
+    e.js(f'location.href = "{e.site}/file.bin"; 1')
+    assert e.wait('dl', 5) and e.wait('dl', 8)
+    start, come = [l for l in e.lines if l.startswith('dl')][:2]
+    assert ' start ' in start and start.endswith('file.bin'), start
+    assert come.endswith(f' from kept {e.site}/file.bin'), come
+    assert e.wait(come.split(' from')[0] + ' done', 8)
+
+
+def test_calls_a_download_comes_again_without_a_page(e):
+    e.say(f'dl-again alone {e.site}/file.bin')
+    e.wait('dl', 8)
+    n = [l for l in e.lines if l.startswith('dl')][0].split()[1]
+    assert e.wait(f'dl {n} done', 8) == f'dl {n} done 100000'
+    assert f'dl {n} from alone {e.site}/file.bin' in e.lines
+
+
 if __name__ == '__main__':
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     bad = 0
     for name, run in list(globals().items()):
         if not name.startswith('test_') or (len(sys.argv) > 1 and sys.argv[1] not in name): continue
-        home = tempfile.mkdtemp(prefix='keep')
-        e = Engine(home)
-        e.site = f'http://127.0.0.1:{server.server_port}'
-        try:
-            run(e)
-            print('ok  ', name)
-        except AssertionError as x:
-            bad += 1
-            print('FAIL', name, x, [l for l in e.lines if l.startswith(('nap', 'fail', 'dl', 'log'))][-5:])
-        finally:
-            e.close()
-            shutil.rmtree(home, ignore_errors=True)
+        # Tests with `calls` in their name are for both engines.
+        for calls in ([False, True] if 'calls' in name and os.environ.get('PLATELET_MEDIA') else [False]):
+            home = tempfile.mkdtemp(prefix='keep')
+            os.makedirs(home + '/dl')
+            os.makedirs(home + '/config')
+            open(home + '/config/user-dirs.dirs', 'w').write(f'XDG_DOWNLOAD_DIR="{home}/dl"\n')
+            e = Engine(home, calls, {'PLATELET_DOWNLOADS': home + '/dl'})
+            e.site = f'http://127.0.0.1:{server.server_port}'
+            try:
+                run(e)
+                print('ok  ', name, 'calls' if calls else '')
+            except AssertionError as x:
+                bad += 1
+                print('FAIL', name, x, [l for l in e.lines if l.startswith(('nap', 'fail', 'dl', 'log'))][-5:])
+            finally:
+                e.close()
+                shutil.rmtree(home, ignore_errors=True)
     sys.exit(bad > 0)

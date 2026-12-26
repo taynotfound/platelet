@@ -218,6 +218,8 @@ function dress(s) {
         item.setSavePath(to);
         fetching.set(n, item);
         say(`dl ${n} start ${to}`);
+        const from = item.getURLChain()[0] || '';
+        if (web(from)) say(`dl ${n} from ${s === session.defaultSession ? 'kept' : 'alone'} ${from}`);
         let told = 0;
         item.on('updated', () => { if (Date.now() - told > 300) { told = Date.now(); say(`dl ${n} got ${item.getReceivedBytes()} ${item.getTotalBytes()}`); } });
         item.once('done', (_, state) => { fetching.delete(n); say(state === 'completed' ? `dl ${n} done ${item.getReceivedBytes()}` : `dl ${n} fail ${state === 'cancelled' ? 'Stopped.' : 'The connection broke.'}`); });
@@ -591,6 +593,14 @@ function run(line) {
         }); return;
         case 'answer': take_answer(rest); return;
         case 'decided': { const [kind, where, how] = rest.split(' '); if (how === '-') decided.delete(`${kind} ${where}`); else decided.set(`${kind} ${where}`, how === '1'); return; }
+        case 'dl-again': {
+            const [who, url] = rest.split(' ');
+            if (!web(url || '')) return;
+            const s = who === 'alone' ? session.fromPartition('private') : session.defaultSession;
+            dress(s);
+            way.then(() => s.downloadURL(url)).catch(() => { });
+            return;
+        }
         case 'dl-stop': fetching.get(+rest)?.cancel(); return;
         case 'clear-data': guard.sweep('').then(() => say('cleared 1'), () => say('cleared 0')); return;
         // Nothing loads before the sites of the last run are forgotten.

@@ -9,6 +9,7 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     if a.find.open { find_bar(a, mut v, s, top) }
     if a.deck.open { deck(a, mut v, s); return }
     if a.editing && a.hints.len() > 0 { hint_list(a, mut v, s) }
+    if a.parting == .Asked { parting(a, mut v, s, top, left); return }
     if !a.outside.is_empty() { outside(a, mut v, s, top, left); return }
     if a.question() is .Some(ix) { question(a, a.questions[ix], mut v, s, top, left); return }
     if a.passkey_shown() { passkey_card(a, mut v, s, top, left); return }
@@ -168,6 +169,20 @@ fn outside(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
         v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             filled(mut v, s, "yes", "Open", 104.0, .Outside { yes: true })
             tonal(mut v, s, "no", "Cancel", 96.0, .Outside { yes: false })
+        }
+    }
+}
+
+fn parting(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, top: f32, left: f32) {
+    let n: u64 = 0
+    for f in a.fetches { if f.state is .Going { n += 1 } }
+    sheet(mut v, s, "parting", top, left) { mut v =>
+        words(mut v, "t", if n == 1 { "A download is still running" } else { "$n downloads are still running" }, 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+        note(mut v, s, "n", "Closing Platelet now cuts it off.")
+        v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            filled(mut v, s, "later", "Close when done", 148.0, .PartWhen { how: .Later })
+            tonal(mut v, s, "now", "Close now", 104.0, .PartWhen { how: .Now })
+            tonal(mut v, s, "no", "Stay", 80.0, .PartWhen { how: .No })
         }
     }
 }
@@ -494,9 +509,9 @@ fn downloads_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: 
         for i in 0..n {
             let f = a.fetches[i]
             let going = f.state is .Going
-            v.row_ix(f.seq, ui.Box { h: .Fixed(76.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radii: .Some(joined(s, i, n)) }) }) { mut v =>
+            v.row_ix(i, ui.Box { h: .Fixed(76.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radii: .Some(joined(s, i, n)) }) }) { mut v =>
                 badge(mut v, "b", .Down, 6, if going { s.primary_container } else { s.surface_container_highest }, if going { s.on_primary_container } else { s.on_surface_variant })
-                let room = width - 210.0
+                let room = width - 254.0
                 v.col("w", ui.Box { w: .Fixed(room), gap: 5.0 }) { mut v =>
                     words(mut v, "t", fit(mut v, platelet.keep.name_of(f.path), room, ui.Font.sized(15.0, ui.FACE_MEDIUM)), 15.0, ui.FACE_MEDIUM, s.on_surface)
                     let said = match f.state {
@@ -515,7 +530,7 @@ fn downloads_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: 
                 match f.state {
                     .Going => tonal(mut v, s, "stop", "Stop", 80.0, .StopFetch { seq: f.seq })
                     .Done => { icon_button(mut v, s, "folder", .Open, 40.0, true, s.surface_container, .OpenFile { path: platelet.url.folder(f.path) }); tonal(mut v, s, "open", "Open", 72.0, .OpenFile { path: f.path.clone() }) }
-                    .Failed { .. } => {}
+                    .Failed { .. } => { if !f.from.is_empty() { tonal(mut v, s, "again", "Try again", 104.0, .FetchAgain { ix: i }) } }
                 }
             }
         }

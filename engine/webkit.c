@@ -1171,7 +1171,12 @@ static gboolean on_destination(WebKitDownload *d, char *name, gpointer u) {
     const char *asked = g_object_get_data(G_OBJECT(d), "name");
     char *path = place_for(asked ? asked : name);
     webkit_download_set_destination(d, path);
-    say("dl %d start %s", GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "seq")), path);
+    int seq = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "seq"));
+    say("dl %d start %s", seq, path);
+    // What a form was sent for, or what a page made itself, does not come again by its address.
+    WebKitURIRequest *q = webkit_download_get_request(d);
+    const char *how = q ? webkit_uri_request_get_http_method(q) : NULL, *from = q ? webkit_uri_request_get_uri(q) : NULL;
+    if (from && on_web(from) && (!how || !strcmp(how, "GET"))) say("dl %d from %s %s", seq, g_object_get_data(G_OBJECT(d), "alone") ? "alone" : "kept", from);
     g_free(path);
     return TRUE;
 }
@@ -1197,9 +1202,10 @@ static void on_fetched(WebKitDownload *d, gpointer u) {
 }
 
 static void on_download(WebKitWebContext *c, WebKitDownload *d, gpointer u) {
-    (void)c; (void)u;
+    (void)u;
     static int last;
     int seq = ++last;
+    if (c == lone) g_object_set_data(G_OBJECT(d), "alone", d);
     g_object_set_data(G_OBJECT(d), "seq", GINT_TO_POINTER(seq));
     g_object_set_data_full(G_OBJECT(d), "told", g_new0(gint64, 1), g_free);
     for (int i = 0; i < 64; i++) if (!fetching[i]) { fetching[i] = g_object_ref(d); break; }
@@ -2277,6 +2283,14 @@ static void run(char *line) {
             guard_decided(part[0]);
         }
         g_strfreev(part);
+        return;
+    }
+    if (!strcmp(c, "dl-again")) {
+        const char *url = strchr(rest, ' ');
+        if (!url || !on_web(url + 1)) return;
+        guard_settle();
+        WebKitDownload *d = webkit_web_context_download_uri(*rest == 'a' ? private_context() : context, url + 1);
+        g_object_unref(d);
         return;
     }
     if (!strcmp(c, "dl-stop")) {

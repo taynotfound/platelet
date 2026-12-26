@@ -445,7 +445,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "sync" => { a.set_shared(rest); return }
         "list-add" => { a.add_list(rest); return }
         "list-drop" => { let ix = std.num.parse_u64(rest) ?? return; if ix < a.lists.len() { let _ = a.lists.remove(ix) ?? return; a.save(); a.update_lists() }; return }
-        "quit" => { cmds.quit(); return }
+        "quit" => { a.part(); return }
         _ => { a.toast = "Platelet has no command called $name."; return }
     }
     a.update(move msg, mut cmds)

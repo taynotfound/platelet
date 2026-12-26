@@ -301,6 +301,7 @@ pub struct App {
     pub window_is: bool = false
     pub find: Finder = Finder {}
     pub fetches: Vec<Fetch> = []
+    pub parting: Parting = Parting.No
     pub past: Past = Past {}
     pub tab_menu: Option<TabMenu> = Option.None
     pub spot: Option<Spot> = Option.None
@@ -497,6 +498,10 @@ pub enum Msg {
     ClearData
     ForgetData
     StopFetch { seq: u64 }
+    FetchAgain { ix: u64 }
+    /// The window is to close, and what the reader says about it while a download runs.
+    Part
+    PartWhen { how: Parting }
     OpenFile { path: str }
     ClearFetches
     Print
@@ -1444,8 +1449,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Home => a.visit(platelet.url.HOME)
         .FocusBar => { if a.slim() { let now = a.tabs[a.active].url.clone(); a.open_deck(.Open, if now == platelet.url.HOME { "" } else { now }, mut cmds); return }; a.editing = true; a.omni.select_all(); cmds.focus(omni_id()) }
         .NewTab => { a.new_tab(); if a.slim() { a.open_deck(.Open, "", mut cmds); return }; a.editing = true; cmds.focus(omni_id()) }
-        .CloseTab { ix } => { if !a.close_tab(ix) { cmds.quit() } }
-        .CloseActive => { let ix = a.active; if !a.close_tab(ix) { cmds.quit() } }
+        .CloseTab { ix } => { if !a.close_tab(ix) { a.part() } }
+        .CloseActive => { let ix = a.active; if !a.close_tab(ix) { a.part() } }
         .Pick { ix } => a.pick(ix)
         .NextTab => { a.pick(a.next_here(1)) }
         .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
@@ -1681,8 +1686,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.helper is .On { a.push_light_sites() }
         }
         .Idle => {
-            if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() { a.out.push("quit") }
-            if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy { a.media_out.push("quit") }
+            if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() && !a.fetching(false) { a.out.push("quit") }
+            if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy && !a.fetching(true) { a.media_out.push("quit") }
         }
         .ToastGone => a.toast = ""
         rest => a.more(move rest, mut cmds)
@@ -1802,6 +1807,7 @@ pub fn App.accept_failure(mut a: App, why: str) {
 pub fn App.engine_gone(mut a: App, never_ran: bool) {
     let shown = a.status is .Web && !a.tabs[a.active].media
     a.pip = 0
+    a.cut_fetches(false)
     for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }

@@ -165,6 +165,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
         theme: if a.dark { .Dark } else { .Light }
     })
     sh.on_change { info => platelet.state.Msg.Resized { info } }
+    if a.fetching(false) || a.fetching(true) { sh.on_close(.Part) }
     // Replies arrive on a channel, so look for them often while any are due, and never otherwise.
     if a.pending > 0 || a.chores_due > a.chores.len() { sh.every("net", std.time.millis(30), .Tick) }
     if a.todo.len() > 0 { sh.every("todo", std.time.millis(1), .Tick) }
@@ -181,7 +182,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
     if a.push.wake >= 0 { sh.fd(a.push.wake, .PushWire) }
     if a.auto.on && !a.auto.ending { sh.every("auto", std.time.millis(16), .AutoTick) }
     if a.wants_full() != a.window_is { sh.every("full", std.time.millis(10), .FullTick) }
-    if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live || a.media is .On && a.media_count() == 0 { sh.every("idle", std.time.seconds(20), .Idle) }
+    if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live && !a.fetching(false) || a.media is .On && a.media_count() == 0 && !a.fetching(true) { sh.every("idle", std.time.seconds(20), .Idle) }
     if a.helper is .Starting || a.media is .Starting || a.push.state is .Starting { sh.every("start", std.time.millis(250), .Tick) }
     if a.vault.state is .Open { sh.every("lock", std.time.seconds(900), .VaultLock) }
     if !a.toast.is_empty() { sh.every("toast", std.time.seconds(4), .ToastGone) }
@@ -653,6 +654,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     if a.past.follow && !little { a.import(true) }
     while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, w)
+        if a.parted() { break }
         let bar = a.bar_h()
         if bar != bar_was { bar_was = bar; a.push_size(); r.invalidate(ui.app.MAIN) }
         if std.mem.replace(mut a.knock, false) { answer_door(mut a); r.invalidate(ui.app.MAIN) }
