@@ -165,6 +165,11 @@ The sandbox uses Landlock and seccomp and needs Linux 6.12 or newer to be comple
 Platelet has had no security audit. Blood calls itself early pre-alpha, and its cryptography and TLS are unaudited. The
 WebKitGTK inside an AppImage is only as current as that AppImage.
 
+Crash reports are off by default. Switch them on under `platelet://about`. A report then stays on your computer and holds the
+versions, your system, desktop and graphics card, and the places in the code where it crashed. It holds no addresses, titles,
+page contents or typed text. After a crash you can read it, and "Send" opens GitHub's form with that text filled in: GitHub
+receives it then, and it is public once you submit the form.
+
 There is no private way to report security problems yet. Please open an issue that only says you found one, without details, and
 ask how to send it.
 
@@ -604,7 +609,8 @@ nothing about you.
 - Touch screens have only been tried with simulated fingers, on Wayland and in the full engine. On X11 a touch counts as a mouse.
 - Screen readers cannot read pages in the full engine or the calls engine yet.
 - Push messages that are not text arrive broken. Buttons on notifications are missing.
-- No automatic updates yet, and no Windows or macOS version.
+- No Windows or macOS version. The updater asks before it fetches anything, and only works in the AppImage.
+- A crash of a single page in the engine for calls leaves no report.
 
 These are finished but have only been tested with simulated devices or test servers: USB security keys, passkeys by phone,
 sync with Nextcloud, public push services. Netflix, calls on Meet or Teams and VPN extensions that need an account have not been

@@ -49,7 +49,7 @@ jobs:
       - name: Browser
         run: |
           mkdir -p out
-          blood build platelet.main -o out/platelet
+          blood build platelet.main --symbols -o out/platelet
 
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -167,6 +167,8 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: appimage
-          path: out/Platelet-x86_64.AppImage
+          path: |
+            out/Platelet-x86_64.AppImage
+            out/symbols.tar.xz
           retention-days: 1
           if-no-files-found: error

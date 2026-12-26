@@ -470,6 +470,9 @@ pub struct App {
     pub app_file: str = ""
     /// Whether to ask GitHub once a day, when it was last asked, and what came of it.
     pub look_updates: bool = true
+    pub reports: Reports = Reports {}
+    /// The desktop's name and the way windows are shown, for reports.
+    pub desktop: str = ""
     pub update_asked: u64 = 0
     /// The reader asked, and is told also when there is nothing new.
     update_told: bool = false
@@ -527,6 +530,7 @@ pub enum Msg {
     GetMedia
     SkipMedia
     Update { what: UpdateStep }
+    Report { what: ReportStep }
     Outside { yes: bool }
     LeaveFull
     FullWindow
@@ -1085,6 +1089,7 @@ fn App.settings_text(a: App) -> str {
     text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Desktop => 3, .Platelet => 0 }} ${a.tint.found.path}\n")
     text.push("vault-server ${a.vault.server.value}\nvault-email ${a.vault.email.value}\n")
     text.push("tube-shorts ${bit(a.extras.tube_shorts)}\ntube-promos ${bit(a.extras.tube_promos)}\ntube-ends ${bit(a.extras.tube_ends)}\ntube-autoplay ${bit(a.extras.tube_autoplay)}\n")
+    text.push("reports ${bit(a.reports.on)}\n")
     text.push("updates ${bit(a.look_updates)} ${a.update_asked}\n")
     text.push("setup ${bit(!a.first)}\nkeep-tabs ${bit(a.past.tabs)}\nkeep-history ${bit(a.past.history)}\nfollow ${bit(a.past.follow)} ${a.past.since}\nhttps-first ${bit(a.guard.first)}\nguard ${a.guard.level}\nbad-sites ${bit(a.guard.bad)} ${a.guard.bad_at}\nsleep ${bit(a.sleep)}\nlittle ${bit(a.little_links)}\nagents ${bit(a.agents)}\nlook ${a.style.write()}\nsearch ${a.search.main}\ntiles ${a.tiles.len()}\n")
     text.push("spell ${bit(a.spell_on)}\nsweep ${bit(a.sweep_on)}\n")
@@ -1154,6 +1159,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "follow" => { let p = value.split(" "); a.past.follow = p[0] == "1"; if p.len() > 1 { a.past.since = std.num.parse_u64(p[1]) ?? 0 } }
             "sleep" => a.sleep = on
             "little" => a.little_links = on
+            "reports" => a.reports.on = value == "1"
             "updates" => { let p = value.split(" "); a.look_updates = p[0] == "1"; if p.len() > 1 { a.update_asked = std.num.parse_u64(p[1]) ?? 0 } }
             "agents" => a.agents = on
             "wm" => a.wm = on
@@ -1331,6 +1337,7 @@ fn App.load(mut a: App, restore: i64) {
             "sync" => { a.sync.pass = ""; a.sync.phrase = ""; a.status = .Own { page: page.clone() }; a.tabs[t].title = "Sync" }
             "move" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Move in"; if !a.movein.looked { a.look_around() } }
             "permissions" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "What sites may do" }
+            "report" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Crash report" }
             "about" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "About Platelet" }
             _ => { a.status = .Failed { why: "Platelet has no page called $page." }; a.tabs[t].title = page.clone() }
         }
@@ -1972,6 +1979,7 @@ pub fn App.accept_failure(mut a: App, why: str) {
 /// The engine process ended, by request or not.
 pub fn App.engine_gone(mut a: App, never_ran: bool) {
     let shown = a.status is .Web && !a.tabs[a.active].media
+    if !never_ran { a.fell() }
     a.pip = 0
     a.cut_fetches(false)
     for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
@@ -2076,6 +2084,8 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .PushGone => {}
         .MediaReady => { a.offer = .None; a.media = .Off; a.media_version = platelet.chores.MEDIA_VERSION.clone(); a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
         .MediaNext { ok } => { a.media_new = if ok { .Next } else { .Old }; if ok { a.toast = "A newer engine for calls is here. It is used when Platelet starts again." } }
+        .FaultSeen { text } => a.fault_seen(text)
+        .FactsRead { text } => { a.copy = .Some(move text); a.toast = "Diagnostics copied." }
         .UpdateSeen { found, heard } => a.update_seen(move found, heard)
         .Updated { release, why } => {
             if why.is_empty() { a.news = .Ready { version: release.version.clone() }; a.toast = "Platelet ${release.version} is in place. It runs from the next start on." }
@@ -2135,6 +2145,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Slow { id } => { if id == shown { a.toast = "This page draws slowly. Reload it, and the graphics card helps." } }
         .Failed { id, why } => {
             let t = a.tab_of(id) ?? return
+            a.fell()
             a.tell("close $id")
             a.tabs[t].live = false
             a.tabs[t].loud = false

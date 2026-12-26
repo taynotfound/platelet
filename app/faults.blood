@@ -1,0 +1,59 @@
+/// Crash reports in the window: the switch, the card after a crash, and the page that shows the whole text.
+namespace platelet.state
+
+pub enum ReportStep { Look, Show, Send, Copy, Drop, Later, Switch, Facts }
+
+pub struct Reports {
+    pub on: bool = false
+    pub card: bool = false
+    /// The last report as it would be sent.
+    pub text: str = ""
+    /// A part has just stopped, and its report may still be on its way to the disk.
+    pub due: bool = false
+}
+
+fn App.fault_folder(a: App) -> str { if a.past.folder.is_empty() { "" } else { "${a.past.folder}/crashes" } }
+fn App.fault_facts(a: App) -> platelet.fault.Facts { platelet.fault.Facts { desktop: a.desktop.clone(), webkit: a.webkit.clone(), calls: a.media_version.clone() } }
+
+/// Something stopped by itself. The report is looked for a moment later.
+fn App.fell(mut a: App) { if a.reports.on && !a.little { a.reports.due = true } }
+
+pub fn App.look_faults(mut a: App) {
+    a.reports.due = false
+    let folder = a.fault_folder()
+    if !a.reports.on || a.little || folder.is_empty() { return }
+    a.chore(.LookFaults { folder, facts: a.fault_facts() })
+}
+
+fn App.fault_seen(mut a: App, text: str) {
+    if text.is_empty() || !a.reports.on { return }
+    a.reports.text = text.clone()
+    a.reports.card = true
+}
+
+fn App.report_step(mut a: App, what: ReportStep) {
+    match what {
+        .Look => a.look_faults()
+        .Show => { a.reports.card = false; a.new_tab(); a.visit("platelet://report") }
+        // Opened only by this press, as the address already carries the text to GitHub.
+        .Send => { if !a.reports.text.is_empty() { let to = platelet.fault.form(a.reports.text); a.new_tab(); a.visit(to) } }
+        .Copy => { if !a.reports.text.is_empty() { a.copy = .Some(a.reports.text.clone()); a.toast = "Report copied." } }
+        .Drop => {
+            a.reports.text = ""
+            a.reports.card = false
+            let folder = a.fault_folder()
+            if !folder.is_empty() { a.chore(.DropFault { path: "$folder/last" }) }
+            a.toast = "Report deleted."
+        }
+        .Later => a.reports.card = false
+        .Switch => {
+            let folder = a.fault_folder()
+            if folder.is_empty() { return }
+            a.reports.on = !a.reports.on
+            if !a.reports.on { a.reports.text = ""; a.reports.card = false; a.reports.due = false }
+            a.save()
+            a.chore(.KeepFaults { folder, on: a.reports.on })
+        }
+        .Facts => a.chore(.Facts { facts: a.fault_facts() })
+    }
+}

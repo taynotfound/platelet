@@ -721,6 +721,7 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
 
 #ifdef UI_LINUX_SHELL_UNITY
 #include "wayland_linux.c"
+void blood_linux_fault_start(void);
 #include "x11_linux.c"
 #include "ibus_linux.c"
 #include "drop_linux.c"
@@ -1962,6 +1963,7 @@ uint64_t blood_ui_now_ns(void) {
 }
 
 uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t title_len, uint64_t kind) {
+    blood_linux_fault_start();
     return blood_linux_open_kind(w, h, title, title_len, kind);
 }
 uint64_t blood_ui_close(uint64_t host) { return blood_linux_close(host); }

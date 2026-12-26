@@ -11,6 +11,6 @@ about: A page, a key or a feature that misbehaves
 
 **The version, from the name of the release**
 
-**Your distribution, desktop or window manager, and graphics card**
+**Your distribution, desktop or window manager, and graphics card** ("Copy diagnostics" under `platelet://about` has all of it)
 
 Please leave out passwords, private addresses and anything from your own history.

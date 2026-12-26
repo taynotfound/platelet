@@ -89,7 +89,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd out
-          sha256sum Platelet-x86_64.AppImage library-sources.tar > SHA256SUMS
+          sha256sum Platelet-x86_64.AppImage library-sources.tar symbols.tar.xz > SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Platelet ${TAG#v}" --notes-file ../.github/release-notes.md \
-            Platelet-x86_64.AppImage library-sources.tar SHA256SUMS
+            Platelet-x86_64.AppImage library-sources.tar symbols.tar.xz SHA256SUMS

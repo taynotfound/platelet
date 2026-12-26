@@ -16,6 +16,7 @@
 // opens no network connection (the engine's network process does that for it), and reaches no other
 // program: of all sockets only the sound server answers.
 #define _GNU_SOURCE
+#include "../pkg/ui/linux/fault.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -39,6 +40,7 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef __x86_64__
@@ -292,6 +294,20 @@ static int filter_bus(void) {
     return -1;
 }
 
+// Writes down that the page or the other engine crashed, if somebody asked for such reports. See fault.c.
+static void report(int sig, int from, bool engine) {
+    if (sig != SIGSEGV && sig != SIGBUS && sig != SIGILL && sig != SIGFPE && sig != SIGABRT && sig != SIGTRAP && sig != SIGSYS) return;
+    char folder[3000], path[3100], text[4000];
+    if (!fault_folder(folder, sizeof folder)) return;
+    ssize_t n = from >= 0 ? read(from, text, sizeof text) : 0;
+    if (n <= 0) n = snprintf(text, sizeof text, "part %s\nsignal %d\n", engine ? "calls engine" : "page", sig);
+    snprintf(path, sizeof path, "%s/crash-%022lld-%010d", folder, (long long)time(NULL), (int)getpid());
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    ssize_t done = write(fd, text, (size_t)n); (void)done;
+    close(fd);
+}
+
 static pid_t page;
 static void pass_on(int sig) { if (page > 0) kill(page, sig); }
 
@@ -342,6 +358,13 @@ int main(int argc, char **argv) {
         close_range(3, ~0U, 0);
         bus = filter_bus();
     }
+    // The page may open no files, so it says through this where it crashed.
+    int fault[2] = { -1, -1 };
+    char number[16];
+    if (!engine && pipe2(fault, O_CLOEXEC | O_NONBLOCK) == 0) {
+        snprintf(number, sizeof number, "%d", fault[1]);
+        setenv("PLATELET_FAULT_FD", number, 1);
+    } else unsetenv("PLATELET_FAULT_FD");
     int link[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, link) != 0) return 126;
     pid_t parent = getpid();
@@ -354,6 +377,7 @@ int main(int argc, char **argv) {
         int asks = close_network(engine);
         if (asks < 0 || !pass(link[1], asks) || !close_calls()) { fprintf(stderr, "cage: %s\n", strerror(errno)); _exit(126); }
         close(asks);
+        if (fault[1] >= 0) fcntl(fault[1], F_SETFD, 0);
         execv(program, args);
         fprintf(stderr, "cage: %s: %s\n", program, strerror(errno));
         _exit(127);
@@ -365,7 +389,7 @@ int main(int argc, char **argv) {
     int asks = take(link[0]);
     close_range(3, ~0U, CLOSE_RANGE_CLOEXEC);
     DIR *open_ones = opendir("/proc/self/fd");
-    for (struct dirent *e; open_ones && (e = readdir(open_ones));) { int fd = atoi(e->d_name); if (fd > 2 && fd != asks && fd != bus && fd != dirfd(open_ones)) close(fd); }
+    for (struct dirent *e; open_ones && (e = readdir(open_ones));) { int fd = atoi(e->d_name); if (fd > 2 && fd != asks && fd != bus && fd != fault[0] && fd != dirfd(open_ones)) close(fd); }
     if (open_ones) closedir(open_ones);
     int status = 0;
     while (asks >= 0) {
@@ -378,6 +402,7 @@ int main(int argc, char **argv) {
     }
     while (waitpid(page, &status, 0) < 0 && errno == EINTR) { }
     if (bus >= 0) unlink(getenv("DBUS_SESSION_BUS_ADDRESS") + strlen("unix:path="));
+    if (WIFSIGNALED(status)) report(WTERMSIG(status), fault[0], engine);
     if (WIFSIGNALED(status)) { signal(WTERMSIG(status), SIG_DFL); prctl(PR_SET_DUMPABLE, 0); raise(WTERMSIG(status)); }
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }

@@ -73,6 +73,11 @@ pub enum Chore {
     NewMedia { to: str }
     /// Asks GitHub whether there is a newer Platelet.
     LookUpdate
+    /// Crash reports: whether they are kept, new ones, the last one gone, and what the computer is.
+    KeepFaults { folder: str, on: bool }
+    LookFaults { folder: str, facts: platelet.fault.Facts }
+    DropFault { path: str }
+    Facts { facts: platelet.fault.Facts }
     /// Puts that one in the place of the AppImage `file`.
     GetUpdate { release: platelet.update.Release, file: str }
     /// Hands a link or a file to the program the desktop has for it.
@@ -109,6 +114,8 @@ pub enum Done {
     /// The newer one is there, or did not come.
     MediaNext { ok: bool }
     /// What GitHub said. `heard` is false if nothing came back.
+    FaultSeen { text: str }
+    FactsRead { text: str }
     UpdateSeen { found: Option<platelet.update.Release>, heard: bool }
     /// Empty `why`: the new one is in place.
     Updated { release: platelet.update.Release, why: str }
@@ -950,6 +957,10 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
     match c {
         .Lists { to, own, file } => lists(to, own, file, way)
         .LookUpdate => look_update(way)
+        .KeepFaults { folder, on } => { platelet.fault.keep(folder, on, platelet.update.VERSION); .FaultSeen { text: "" } }
+        .LookFaults { folder, facts } => .FaultSeen { text: platelet.fault.collect(folder, platelet.update.VERSION, facts) }
+        .DropFault { path } => { std.sys.Fs.remove(path) catch { _ => {} }; .FaultSeen { text: "" } }
+        .Facts { facts } => .FactsRead { text: platelet.fault.facts(platelet.update.VERSION, facts) }
         .GetUpdate { release, file } => get_update(helper, release, file, way)
         .BadHosts { from, to } => bad_hosts(from, to, way)
         .DropFolder { path } => { let ok = true; std.sys.Fs.remove_tree(path) catch { _ => ok = !(std.sys.Fs.exists(path) catch { _ => false }) }; if ok { Done.Nothing } else { .Said { text: "Not everything could be cleared." } } }

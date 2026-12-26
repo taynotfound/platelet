@@ -1,0 +1,137 @@
+/// Crash reports and facts about the computer, for problems that testers report. They are written only for a reader
+/// who switched them on, stay on the computer, and hold no addresses, titles, paths or memory.
+namespace platelet.fault
+
+/// Where a problem is reported. The text goes along in the address, so GitHub has it once this is opened.
+const ISSUES: str = "https://github.com/taynotfound/platelet/issues/new"
+/// GitHub refuses addresses much longer than 8000 bytes.
+const LONGEST: u64 = 6500
+const PARTS: [str; 7] = ["window", "full engine", "page", "calls engine", "passwords", "push messages", "security keys"]
+
+pub struct Facts { pub desktop: str = "", pub webkit: str = "", pub calls: str = "" }
+
+fn plain(s: str, more: str) -> bool {
+    if s.is_empty() || s.len() > 80 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if !more.contains(s[i..i + 1]) { return false }
+    }
+    true
+}
+
+pub fn signal_name(n: str) -> str {
+    match n { "4" => "SIGILL", "5" => "SIGTRAP", "6" => "SIGABRT", "7" => "SIGBUS", "8" => "SIGFPE", "11" => "SIGSEGV", "31" => "SIGSYS", _ => "signal $n" }
+}
+
+/// Whether it is LIBRARY+0xOFFSET with the library's id behind it or not, or "?".
+fn place(s: str) -> bool {
+    let k: u64 = 0
+    for w in s.split(" ") {
+        if k == 0 && w != "?" && !(w.contains("+0x") && plain(w, "+._-")) { return false }
+        if k == 1 && !plain(w, "") { return false }
+        k += 1
+    }
+    k <= 2
+}
+
+/// What a crashed part wrote down, line by line. A page writes its own, so whatever is not of the known shape is
+/// left out. "" when nothing is left.
+pub fn clean(raw: str) -> str {
+    let part = ""
+    let signal = ""
+    let places = ""
+    let count: u64 = 0
+    for one in raw.split("\n") {
+        let line = one.clone()
+        if line.starts_with("part ") { for p in PARTS { if line[5..line.len()] == p { part = p.clone() } } }
+        else if line.starts_with("signal ") { let n = line[7..line.len()]; if n.len() <= 2 && plain(n, "") { signal = signal_name(n) } }
+        else if line.starts_with("at ") && count < 32 && line.is_ascii() {
+            if !place(line[3..line.len()]) { continue }
+            places.push(line)
+            places.push("\n")
+            count += 1
+        }
+    }
+    if part.is_empty() || signal.is_empty() { return "" }
+    "Crashed: $part ($signal)\n$places"
+}
+
+/// The value of `key` in a file of KEY=value lines.
+fn line_of(text: str, key: str) -> str {
+    let found = ""
+    for l in text.split("\n") { if found.is_empty() && l.starts_with("$key=") { found.push(l[key.len() + 1..l.len()]) } }
+    let bare = found.replace("\"", "")
+    bare.trim().clone()
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(path) catch { _ => "" }).trim().clone() }
+
+/// The versions and the kind of system. Nothing that names the computer or its reader.
+pub fn facts(version: str, f: Facts) -> str needs { std.sys.Fs } {
+    let out = "Platelet: $version\n"
+    if !f.webkit.is_empty() { out.push("WebKitGTK: ${f.webkit}\n") }
+    if !f.calls.is_empty() { out.push("Calls engine: ${f.calls}\n") }
+    let system = line_of(read("/etc/os-release"), "PRETTY_NAME")
+    if !system.is_empty() { out.push("System: $system\n") }
+    let kernel = read("/proc/sys/kernel/osrelease")
+    if !kernel.is_empty() { out.push("Kernel: $kernel\n") }
+    if !f.desktop.is_empty() { out.push("Desktop: ${f.desktop}\n") }
+    let cards = ""
+    for i in 0..8 {
+        let what = read("/sys/class/drm/card$i/device/uevent")
+        let driver = line_of(what, "DRIVER")
+        if driver.is_empty() { continue }
+        if !cards.is_empty() { cards.push(", ") }
+        cards.push("$driver ${line_of(what, "PCI_ID")}")
+    }
+    if !cards.is_empty() { out.push("Graphics: $cards\n") }
+    let nvidia = read("/sys/module/nvidia/version")
+    if !nvidia.is_empty() { out.push("NVIDIA driver: $nvidia\n") }
+    out
+}
+
+/// Makes the folder that switches the reports on, or removes it with all that is in it.
+pub fn keep(folder: str, on: bool, version: str) needs { std.sys.Fs } {
+    if !on { std.sys.Fs.remove_tree(folder) catch { _ => {} }; return }
+    std.sys.Fs.make_dir_all(folder) catch { _ => return }
+    platelet.chores.write_private("$folder/version", version)
+}
+
+/// New reports made into one text, which is kept as `last`. The three newest count. "" when there is none.
+pub fn collect(folder: str, version: str, f: Facts) -> str needs { std.sys.Fs } {
+    let names: Vec<str> = [e.name.clone() for e in (std.sys.Fs.list(folder) catch { _ => [] }) if e.name.starts_with("crash-")]
+    // A crash of the last run belongs to the version that ran then.
+    let ran = read("$folder/version")
+    if std.sys.Fs.exists(folder) catch { _ => false } { platelet.chores.write_private("$folder/version", version) }
+    if names.is_empty() { return "" }
+    names.sort()
+    let found = ""
+    for i in 0..names.len() {
+        let at = "$folder/${names[names.len() - 1 - i]}"
+        if i < 3 {
+            let one = clean(platelet.doc.decode(std.sys.Fs.read_regular_bounded(at, 8192) catch { _ => std.bytes.Bytes.new() }))
+            if !one.is_empty() { found.push("\n"); found.push(one) }
+        }
+        std.sys.Fs.remove(at) catch { _ => {} }
+    }
+    if found.is_empty() { return "" }
+    let text = "${facts(if plain(ran, ".-") { ran } else { version }, f)}$found"
+    platelet.chores.write_private("$folder/last", text)
+    text
+}
+
+/// GitHub's form for a new problem with the text filled in.
+pub fn form(text: str) -> str {
+    let title = "Crash"
+    for l in text.split("\n") { if l.starts_with("Crashed: ") { title = "Crash: ${l[9..l.len()]}"; break } }
+    let head = "$ISSUES?title=${platelet.url.encode(title)}&body="
+    let start = platelet.url.encode("**What I did before it crashed**\n\n\n**Report**\n\n```\n")
+    let body = ""
+    for l in text.split("\n") {
+        let more = platelet.url.encode("$l\n")
+        if head.len() + start.len() + body.len() + more.len() > LONGEST { break }
+        body.push(more)
+    }
+    "$head$start$body${platelet.url.encode("```\n")}"
+}

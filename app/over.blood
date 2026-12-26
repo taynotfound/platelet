@@ -41,6 +41,7 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     if a.guard.card { site_sheet(a, mut v, s, top, left); return }
     if a.steer.card && a.steered() { steer_card(a, mut v, s, top, left); return }
     if a.news is .Out { .. } || a.news is .Failed { .. } { update_card(a, mut v, s, top, left) }
+    if a.reports.card { crash_card(mut v, s, top, left) }
     if a.offer is .Open || a.offer is .Busy || a.offer is .Failed { .. } { media_card(a, mut v, s, top, left) }
     if a.sorting { group_sheet(a, mut v, s, top, left); return }
     if a.jarring { jar_sheet(a, mut v, s, top, left); return }
@@ -216,6 +217,17 @@ fn update_card(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pla
         v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             filled(mut v, s, "yes", if a.news is .Failed { .. } { "Try again" } else { "Update" }, 112.0, .Update { what: .Get })
             tonal(mut v, s, "no", "Not now", 96.0, .Update { what: .Later })
+        }
+    }
+}
+
+fn crash_card(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, top: f32, left: f32) {
+    sheet(mut v, s, "crash", top, left) { mut v =>
+        words(mut v, "t", "A part of Platelet crashed", 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+        note(mut v, s, "1", "A report is on this computer. Nothing was sent.")
+        v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            filled(mut v, s, "yes", "Look at report", 136.0, .Report { what: .Show })
+            tonal(mut v, s, "no", "Not now", 96.0, .Report { what: .Later })
         }
     }
 }

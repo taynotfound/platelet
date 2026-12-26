@@ -192,6 +192,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
     if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live && !a.fetching(false) || a.media is .On && a.media_count() == 0 && !a.fetching(true) { sh.every("idle", std.time.seconds(20), .Idle) }
     if a.helper is .Starting || a.media is .Starting || a.push.state is .Starting { sh.every("start", std.time.millis(250), .Tick) }
     if a.vault.state is .Open { sh.every("lock", std.time.seconds(900), .VaultLock) }
+    if a.reports.due { sh.every("fault", std.time.seconds(2), .Report { what: .Look }) }
     if !a.toast.is_empty() { sh.every("toast", std.time.seconds(4), .ToastGone) }
 }
 
@@ -687,6 +688,10 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     a.spread_way()
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
     if !little { a.want_media() }
+    let shown = if std.sys.Env.var("WAYLAND_DISPLAY") is .Some(_) { "Wayland" } else { "X11" }
+    a.desktop = "${std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "unknown"}, $shown"
+    // What the last run left, and the report that was not dealt with yet.
+    if !little && a.reports.on { a.reports.text = platelet.chores.read_whole("$folder/crashes/last"); a.look_faults() }
     if a.drop_media { a.chore(.DropFolder { path: "${a.media_folder}.old" }) }
     if !little { a.expire_allowed(); a.want_bad_list() }
     if !little { a.trade() }

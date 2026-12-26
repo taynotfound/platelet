@@ -116,6 +116,12 @@ rm "$app/licences/SOURCES.all"
 cp "$src/../LICENSE" "$src/../THIRD_PARTY_NOTICES" "$app/licences/"
 cp "$src/../pkg/LICENSE-blood" "$app/licences/blood"
 
+# The browser was built with --symbols. The names of our own functions, by which pack/where.py reads crash reports. They leave with the next step.
+names=${out%/*}/symbols
+rm -rf "$names"; mkdir -p "$names"
+for f in "$app/platelet" "$app"/engine/platelet-* "$libs/webkit2gtk-4.1/films.so"; do [ -f "$f" ] && nm -n --defined-only "$f" > "$names/$(basename "$f").txt" 2>/dev/null || true; done
+tar -C "${out%/*}" -cJf "${out%/*}/symbols.tar.xz" symbols; rm -rf "$names"
+
 find "$app" -type f \( -name '*.so*' -o -name 'WebKit*' -o -name 'platelet*' \) ! -name '*.svg' ! -name '*.desktop' -exec strip --strip-unneeded {} + 2>/dev/null || true
 du -sh "$app" | cut -f1
 ARCH=x86_64 "$tool" --appimage-extract-and-run --no-appstream --runtime-file "$runtime" "$app" "$out" 2>&1 | tail -3

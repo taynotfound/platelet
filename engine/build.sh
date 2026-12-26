@@ -17,16 +17,18 @@ else
     # shellcheck disable=SC2046
     set -- $(pkg-config --cflags --libs webkit2gtk-4.1 libcrypto libgcrypt sqlite3) -lm
 fi
+fault=$here/../pkg/ui/linux
 for name in webkit vault push key; do
     more=
     [ $name = webkit ] && more="$here/ext.c $here/fetch.c $here/move.c $here/signins.c $here/borrow.c $here/names.c $here/keys.c $here/keyway.c $here/policy.c $here/pip.c $here/steer.c $here/guard.c $here/ime.c $here/lists.c -lm"
     [ $name = webkit ] || more="$here/names.c $here/lists.c"
     [ $name = vault ] && more="$here/names.c $here/lists.c $here/borrow.c $here/sync.c"
     [ $name = key ] && more="$here/ctap.c $here/usb.c $here/phone.c $here/hybrid.c $here/qr.c $here/names.c $here/lists.c $here/${KEY_DEVICES:-devices.c}"
-    "$cc" -std=gnu17 -O2 -Wall -Wextra "$here/$name.c" $more -o "$out/platelet-$name" "$@" &
+    case $name in webkit) part="full engine";; vault) part="passwords";; push) part="push messages";; *) part="security keys";; esac
+    "$cc" -std=gnu17 -O2 -Wall -Wextra -Wl,--build-id "-DFAULT_PART=\"$part\"" "$here/$name.c" "$fault/fault.c" $more -o "$out/platelet-$name" "$@" &
 done
-"$cc" -std=gnu17 -O2 -Wall -Wextra "$here/cage.c" -o "$out/platelet-cage" &
-"$cc" -std=gnu17 -O2 -Wall -Wextra -shared -fPIC "$here/films.c" -o "$out/films.so" &
+"$cc" -std=gnu17 -O2 -Wall -Wextra -Wl,--build-id -DFAULT_FOLDER_ONLY "$here/cage.c" "$fault/fault.c" -o "$out/platelet-cage" &
+"$cc" -std=gnu17 -O2 -Wall -Wextra -shared -fPIC -Wl,--build-id -DFAULT_PIPE '-DFAULT_PART="page"' "$here/films.c" "$fault/fault.c" -o "$out/films.so" &
 "$cc" -std=gnu17 -O2 -Wall -Wextra -shared -fPIC "$here/page.c" -o "$out/page.so" "$@" &
 wait
 # In a bundled tree the cage stands where WebKit looks for its page process, and starts the real one.

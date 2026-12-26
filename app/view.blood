@@ -1599,6 +1599,21 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                 v.spacer("air", .Fixed(1.0), .Fixed(6.0))
                 v.col("form", ui.Box { pad: ui.Insets.xy(12.0, 16.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(28.0) }) }) { mut v => vault(a, mut v, s) }
             }
+            "report" => {
+                banner(mut v, s, width, "Crash report", "Read it first. Sending it is up to you.", false)
+                if a.reports.text.is_empty() { note(mut v, s, "none", "There is no report.") } else {
+                    v.col("text", ui.Box { gap: 4.0, pad: ui.Insets.all(20.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(28.0) }) }) { mut v =>
+                        let k: u64 = 0
+                        for l in a.reports.text.split("\n") { if !l.is_empty() { note(mut v, s, "l$k", l) }; k += 1 }
+                    }
+                    note(mut v, s, "how", "Send opens GitHub's form with this text filled in, so GitHub receives it then. It becomes public once you submit the form there. You need a GitHub account.")
+                    v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        filled(mut v, s, "send", "Send", 96.0, .Report { what: .Send })
+                        tonal(mut v, s, "copy", "Copy", 88.0, .Report { what: .Copy })
+                        tonal(mut v, s, "drop", "Delete", 96.0, .Report { what: .Drop })
+                    }
+                }
+            }
             _ => {
                 banner(mut v, s, width, "Platelet", "Version ${platelet.update.VERSION}, written in Blood.", false)
                 if !a.app_file.is_empty() {
@@ -1607,6 +1622,13 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                         if a.news is .Ready { version } { note(mut v, s, "n", "$version is in place and runs from the next start on.") }
                         else if a.news is .Busy { release } { note(mut v, s, "n", "Fetching ${release.version}. You can go on browsing.") }
                         else { tonal(mut v, s, "look", "Look now", 112.0, .Update { what: .Look }) }
+                    }
+                }
+                if !a.past.folder.is_empty() {
+                    setting(mut v, s, "reports", "Keep crash reports", "On this computer only. You read them first and decide whether to send one", a.reports.on, Row { icon: .Some(.Info), petals: 6, room: width - 180.0 }, .Report { what: .Switch })
+                    v.row("facts", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+                        tonal(mut v, s, "copy", "Copy diagnostics", 152.0, .Report { what: .Facts })
+                        if !a.reports.text.is_empty() { tonal(mut v, s, "last", "Last report", 120.0, .Report { what: .Show }) }
                     }
                 }
                 heading(mut v, s, "h1", "Three engines")

@@ -1,0 +1,27 @@
+namespace platelet.fault
+
+test "a report keeps what it is for and nothing else" {
+    let t = clean("part page\nsignal 11\nat libwebkit2gtk-4.1.so.0+0x1a2b 00ff\nat ?\nat https://secret.example/a+0x1\nat x+0x1 b c\nhello /home/me\n")
+    assert t == "Crashed: page (SIGSEGV)\nat libwebkit2gtk-4.1.so.0+0x1a2b 00ff\nat ?\n"
+}
+
+test "what is not a report is dropped" {
+    assert clean("").is_empty()
+    assert clean("part my bank\nsignal 11\n").is_empty()
+    assert clean("part page\nsignal 11; rm\n").is_empty()
+    assert clean("part page\nsignal 6\nat é+0x1\n") == "Crashed: page (SIGABRT)\n"
+}
+
+test "the form has the crash as its title and stays short enough" {
+    let long = "Platelet: 1\n\nCrashed: page (SIGBUS)\n"
+    for _i in 0..200 { long.push("at libwebkit2gtk-4.1.so.0+0x1a2b3c 0123456789abcdef0123456789abcdef01234567\n") }
+    let f = form(long)
+    assert f.starts_with("https://github.com/taynotfound/platelet/issues/new?title=Crash%3A+page+%28SIGBUS%29&body=")
+    assert f.len() < 7000
+    assert f.ends_with(platelet.url.encode("```\n"))
+}
+
+test "values are read from lines" {
+    assert line_of("NAME=\"A\"\nPRETTY_NAME=\"Ubuntu 24.04\"\n", "PRETTY_NAME") == "Ubuntu 24.04"
+    assert line_of("X=1", "Y").is_empty()
+}

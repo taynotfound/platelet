@@ -1,0 +1,45 @@
+namespace platelet.state
+
+fn kept() -> App { let a = App {}; a.past.folder = "/d/platelet"; a.reports.on = true; a }
+fn looks(a: App) -> u64 { let n: u64 = 0; for c in a.chores { if c is .LookFaults { .. } { n += 1 } }; n }
+
+test "reports are off until switched on, and off removes them" {
+    let a = App {}
+    a.past.folder = "/d/platelet"
+    assert !a.reports.on
+    assert a.settings_text().contains("reports 0\n")
+    a.fell()
+    assert !a.reports.due
+    a.look_faults()
+    assert looks(a) == 0
+    a.report_step(.Switch)
+    assert a.reports.on && a.settings_text().contains("reports 1\n")
+    a.fault_seen("Crashed: page (SIGSEGV)\n")
+    assert a.reports.card
+    a.report_step(.Switch)
+    assert !a.reports.on && !a.reports.card && a.reports.text.is_empty()
+}
+
+test "a crash is looked for once, and shown but not sent" {
+    let a = kept()
+    a.fell()
+    assert a.reports.due
+    a.report_step(.Look)
+    assert !a.reports.due && looks(a) == 1
+    a.fault_seen("")
+    assert !a.reports.card
+    a.fault_seen("Crashed: page (SIGSEGV)\n")
+    assert a.reports.card
+    a.report_step(.Show)
+    assert !a.reports.card
+    assert a.tabs[a.active].url == "platelet://report"
+}
+
+test "sending opens the form with the text, and only on request" {
+    let a = kept()
+    a.report_step(.Send)
+    assert a.tabs.len() == 1
+    a.fault_seen("Crashed: page (SIGSEGV)\n")
+    a.report_step(.Send)
+    assert a.tabs[a.active].url.starts_with("https://github.com/taynotfound/platelet/issues/new?title=Crash")
+}
