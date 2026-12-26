@@ -68,3 +68,31 @@ test "an engine without the card ends first, unless a call is on" {
     assert(!b.media_out.contains("quit"))
     assert(!b.toast.is_empty())
 }
+
+test "a page that wants a call is offered the other engine once, and stays there after a yes" {
+    let a = at("https://doctor.example/visit")
+    a.accept_event(platelet.web.parse("calls 1 other.example"))
+    assert(a.questions.len() == 0)
+    a.accept_event(platelet.web.parse("calls 1 doctor.example"))
+    a.accept_event(platelet.web.parse("calls 1 doctor.example"))
+    assert(a.questions.len() == 1)
+    assert(a.questions[0].kind == "calls")
+    let c = ui.Cmds.new<platelet.state.Msg>()
+    a.update(.ToMedia, mut c)
+    assert(a.questions.len() == 0)
+    assert(a.tabs[0].media)
+    let b = platelet.state.App {}
+    b.media = .Off
+    b.sites = a.sites
+    b.visit("https://doctor.example/next")
+    assert(b.tabs[0].media)
+}
+
+test "a no to calls says nothing about WebGPU" {
+    let a = at("https://doctor.example/visit")
+    a.allowed.push(platelet.state.Allowed { host: "doctor.example", kind: "calls", on: false })
+    a.accept_event(platelet.web.parse("calls 1 doctor.example"))
+    assert(a.questions.len() == 0)
+    a.accept_event(platelet.web.parse("webgpu 1 doctor.example"))
+    assert(a.questions.len() == 1)
+}

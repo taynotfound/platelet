@@ -78,6 +78,7 @@ fn wants(kind: str) -> str {
         "passwords" => "offer to save passwords"
         "sound" => "make sound"
         "webgpu" => "use WebGPU"
+        "calls" => "make a call"
         "traits" => "see a blurred picture of this computer"
         _ => "do something unusual"
     }
@@ -112,10 +113,11 @@ fn question(a: platelet.state.App, q: platelet.state.Question, mut v: ui.View<pl
         }
         if kind == "prompt" || sign { typed(mut v, s, "reply", if sign { "Name" } else { "Your answer" }, 400.0, a.reply, .Reply, .Answer { yes: true }) }
         if sign { secret_box(a, mut v, s) }
-        if kind == "webgpu" {
-            note(mut v, s, "g", if a.media is .Missing { "It says it cannot do without. That takes the engine for calls, 124 MB to fetch." } else { "It says it cannot do without. The engine for calls can, by letting this site use the graphics card." })
+        if kind == "webgpu" || kind == "calls" {
+            if kind == "calls" { note(mut v, s, "g", if a.media is .Missing { "The full engine has no calls. That takes the engine for calls, 124 MB to fetch. Your sign-in moves along." } else { "The full engine has no calls. The engine for calls does, and your sign-in moves along. This site then always opens there." }) }
+            else { note(mut v, s, "g", if a.media is .Missing { "It says it cannot do without. That takes the engine for calls, 124 MB to fetch." } else { "It says it cannot do without. The engine for calls can, by letting this site use the graphics card." }) }
             v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                filled(mut v, s, "yes", "Open it there", 136.0, .ToGraphics)
+                filled(mut v, s, "yes", "Open it there", 136.0, if kind == "calls" { .ToMedia } else { .ToGraphics })
                 tonal(mut v, s, "no", "Not now", 88.0, .Answer { yes: false })
                 tonal(mut v, s, "never", "Never", 68.0, .AnswerAlways { yes: false })
             }

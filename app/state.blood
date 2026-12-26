@@ -1989,7 +1989,8 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .OwnSearch { id, text } => { if id == shown { a.take_search(text) } }
         .Zapped { id, ok } => { if id == shown { a.toast = if ok { "Gone, on every visit. The command \"unzap\" brings it back." } else { "That could not be hidden." } } }
         .Front { id } => a.step_over(id)
-        .WantsGpu { id, host } => a.gpu_wanted(id, host)
+        .WantsGpu { id, host } => a.other_wanted(id, host, "webgpu")
+        .WantsCalls { id, host } => a.other_wanted(id, host, "calls")
         .Push { line } => a.pushed(line)
         .Pdf { path } => a.toast = if path.is_empty() { "The page could not be saved." } else { "Saved as $path" }
         .Signins { text } => a.signins_found(text)
