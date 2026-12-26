@@ -40,7 +40,6 @@ Package {
                 "optional=harfbuzz",
                 "optional=fontconfig",
                 "optional=freetype",
-                "optional=dbus-1",
             ]
             ld_flags: ["-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib"]
         }

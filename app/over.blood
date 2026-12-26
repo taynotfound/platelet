@@ -148,7 +148,10 @@ fn secret_box(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
     let empty = a.secret.is_empty()
     v.row("password", ui.Box { h: .Fixed(56.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container_highest), radius: s.r(16.0) }) }) { mut v =>
         words(mut v, "t", if empty { "Password".clone() } else { "•".repeat(std.num.min<u64>(a.secret.len(), 24)) }, 15.0, ui.FACE_REGULAR, if empty { s.on_surface_variant } else { s.on_surface })
+        v.decorative()
     }
+    // Its name only: neither what is typed nor how long it is reaches a screen reader.
+    v.describe_as(.Password, "Password", 0u8)
     v.on_input { move e => match e.kind {
         .Down { .. } => ui.Reply<platelet.state.Msg>.Take
         .Text { text } => .Send(.SecretKey { text: text.clone() })
@@ -282,9 +285,11 @@ fn menu_at(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 let Entry { label, msg } = move e
                 v.row_ix(i, ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) }) }) { mut v => words(mut v, "t", label, 14.0, ui.FACE_REGULAR, s.on_surface) }
                 v.on_click(move msg)
+                v.describe_as(.MenuItem, "", 0u8)
                 i += 1
             }
         }
+        v.describe_as(.Menu, "", 0u8)
     }
 }
 
@@ -376,6 +381,7 @@ fn deck(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
                     note(mut v, s, "u", fit(mut v, it.note, w * 0.3, ui.Font.sized(13.0, ui.FACE_REGULAR)))
                 }
                 v.on_click(.Do { text: it.act.clone() })
+                v.describe_as(.MenuItem, "${it.label}. ${it.note}", if i == a.deck.at { ui.SELECTED } else { 0u8 })
             }
         }
     }
@@ -400,6 +406,7 @@ fn hint_list(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                     note(mut v, s, "u", fit(mut v, platelet.keep.bare(h.url), w * 0.38, ui.Font.sized(13.0, ui.FACE_REGULAR)))
                 }
                 if h.tab > 0 { v.on_click(.PickId { id: h.tab }) } else { v.on_click(.Open { url: h.url.clone() }) }
+                v.describe_as(.MenuItem, "", if here { ui.SELECTED } else { 0u8 })
             }
         }
     }
@@ -475,6 +482,7 @@ fn site_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
     let hot = open is .Some(_)
     v.row_ix(i, ui.Box { h: .Fixed(60.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, if hot { 0.08 } else { 0.0 })) }) }) { mut v =>
         if move open is .Some(msg) { v.on_click(move msg) }
+        if hot { v.describe_as(.Link, "$title. $below", 0u8) }
         picture(a, mut v, s, host)
         v.col("w", ui.Box { w: .Fixed(width - 120.0), gap: 2.0 }) { mut v =>
             words(mut v, "t", fit(mut v, title, width - 130.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)), 15.0, ui.FACE_MEDIUM, s.on_surface)

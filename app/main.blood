@@ -670,8 +670,22 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     // The first drawing sets up the graphics card, which can take a second or two. The first page is asked for before
     // that, and an engine it needs is started.
     turn(mut a, mut r, mut l, mut l2, mut l3, w)
+    let told = platelet.speak.Told { caret: (0, 0, 0) }
     while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, w)
+        let reader = ui.host_capabilities().has(ui.CAP_A11Y)
+        if reader || told.reader {
+            let host: u64 = 0
+            let _ = r.with_window(ui.app.MAIN) { mut sh => host = sh.host_handle() }
+            platelet.speak.page(mut a, mut told, host, reader)
+        }
+        if reader {
+            let now = platelet.speak.now(a)
+            if now != a.spoken {
+                if !now.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = sh.a11y_announce(now, true) } } }
+                a.spoken = now
+            }
+        }
         let bar = a.bar_h()
         if bar != bar_was { bar_was = bar; a.push_size(); r.invalidate(ui.app.MAIN) }
         if std.mem.replace(mut a.knock, false) { answer_door(mut a); r.invalidate(ui.app.MAIN) }

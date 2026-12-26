@@ -1,0 +1,24 @@
+namespace platelet.speak
+
+test "a picked suggestion is said, and nothing without one" {
+    let a = platelet.state.App {}
+    assert(platelet.speak.now(a) == "")
+    a.hints.push(platelet.keep.Hint { url: "https://example.org/", title: "Example", marked: false })
+    assert(platelet.speak.now(a) == "")
+    a.hint_at = 1
+    assert(platelet.speak.now(a).starts_with("Example"))
+}
+
+test "a page is handed over by paragraph, with links and pictures in their places" {
+    let p = platelet.doc.parse("<h2>Néw</h2><p>See <a href='https://a.b/x'>this one</a> now</p><img src='a.png' alt='Cat'><ul><li>Pear</li></ul>")
+    let l = platelet.layout.build(p, [platelet.layout.PictureSize { w: 10.0, h: 10.0 }], 90.0) { s, size, face => s.len().to_f32() * 8.0 }
+    let s = platelet.speak.sheet(p, l, 1, "Title", ui.Rect.new(0.0, 100.0, 300.0, 500.0), 0.0)
+    let text = std.text.from_utf8(s.bytes) ?? ""
+    let names: Vec<str> = [text[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()].clone() for n in s.nodes]
+    let roles: Vec<u8> = [n.role for n in s.nodes]
+    assert(roles == [20u8, 5, 19, 12, 13, 4])
+    assert(names[0] == "Title" && names[1] == "Néw" && names[2] == "See this one now" && names[3] == "this one" && names[4] == "Cat" && names[5] == "Pear")
+    // The heading's level, and where the link stands in its paragraph.
+    assert(s.nodes[1].pad == 2)
+    assert(s.nodes[3].parent == s.nodes[2].id && s.nodes[3].set_size == 12)
+}
