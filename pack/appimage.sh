@@ -75,7 +75,10 @@ gather() {
 gather "$app/lib" "$app/platelet" "$app/lib/libwgpu_native.so"
 gather "$libs" "$app/engine/platelet-webkit" "$app/engine/platelet-vault" "$app/engine/platelet-key" "$libs"/*.so* "$libs/webkit2gtk-4.1/"WebKit* "$libs/gstreamer-1.0"*/*.so "$libs/gio/modules/"*.so "$libs/enchant-2/"*.so "$root/libexec/gst-plugin-scanner"
 
+# Only the plugin that decodes films on the graphics card uses libgstva, and run.sh leaves it out where the system
+# has no fitting libva. Everything else has to do without.
 missing=$(for f in "$app/platelet" "$app/engine/platelet-webkit" "$app/engine/platelet-vault" "$app/engine/platelet-key" "$libs"/*.so* "$libs/webkit2gtk-4.1/"WebKit* "$libs/gstreamer-1.0/"*.so; do
+    case $(basename "$f") in libgstva-1.0.so*) continue;; esac
     LD_LIBRARY_PATH="$libs:$app/lib" ldd "$f" | grep 'not found' || true
 done | sort -u)
 [ -z "$missing" ] || { echo "libraries missing from the package:$missing" >&2; exit 1; }
