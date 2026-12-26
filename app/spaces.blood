@@ -63,6 +63,7 @@ fn App.old_tabs(mut a: App, word: str, mut cmds: ui.Cmds<Msg>) {
     if !word.is_empty() { a.toast = "Tabs can close after a day, a week or a month, or off."; return }
     if a.past.old.is_empty() { a.toast = if a.tab_age == 0 { "Tabs do not close by age. The settings have a choice for it." } else { "No tab was closed by age yet." }; return }
     a.open_deck(.Links, "", mut cmds)
+    a.deck.asks = "Which tab?"
     let i = a.past.old.len()
     while i > 0 {
         i -= 1

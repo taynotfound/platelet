@@ -42,6 +42,20 @@ test "letters, commands and the palette" {
     assert a.toast.contains("nonsense")
 }
 
+test "a new profile is named in the palette" {
+    let a = App {}
+    let c = ui.Cmds.new<Msg>()
+    a.profiles.push("home")
+    a.update(.Do { text: "profile" }, mut c)
+    assert a.deck.open && a.deck.asks.contains("profile") && a.deck.items.len() == 1
+    a.deck.field.set("work")
+    a.fill_deck()
+    assert a.deck.items.len() == 1 && a.deck.items[0].act == "profile work"
+    a.deck.field.set("home")
+    a.fill_deck()
+    assert a.deck.items.len() == 1 && a.deck.items[0].note == "Profile"
+}
+
 test "every letter leads to a command" {
     for i in 0..LETTERS.len() / 2 {
         let act: str = LETTERS[i * 2 + 1].clone()

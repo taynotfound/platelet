@@ -440,7 +440,7 @@ fn deck(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
         v.col("card", ui.Box { w: .Fixed(w), pad: ui.Insets.all(8.0), style: v.style(out) }) { mut v =>
             v.row("box", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(bg), border: .Some(ui.Color.clear()), color: .Some(s.on_surface), caret_ink: .Some(s.primary), font: ui.Font.sized(17.0, ui.FACE_REGULAR) })
-                let ask = match a.deck.kind { .All => "What should Platelet do?", .Open => "Search with ${a.search.current().name}, or type an address", .Tabs => "Which tab?", .Links => "Which link?", .Split => "Which tab goes beside this one?" }
+                let ask = match a.deck.kind { .All => "What should Platelet do?", .Open => "Search with ${a.search.current().name}, or type an address", .Tabs => "Which tab?", .Links => a.deck.asks, .Split => "Which tab goes beside this one?" }
                 v.text_field("deck", ask, a.deck.field, ui.FieldSpec { h: .Fixed(36.0), style: st }) { move change => platelet.state.Msg.Type { slot: .Deck, change: move change } }
                 v.on_key(.Enter, ui.Mods {}, .DeckGo)
                 v.on_key(.Escape, ui.Mods {}, .DeckAway)
@@ -453,7 +453,7 @@ fn deck(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
             let most = std.num.max<u64>(((a.h * 0.7 - 70.0) / 40.0).to_u64(), 3)
             let show = std.num.min<u64>(std.num.min<u64>(a.deck.items.len(), 10), most)
             let from = if a.deck.at >= show { a.deck.at + 1 - show } else { 0 }
-            if a.deck.items.is_empty() && a.deck.kind != .Open { v.row("none", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => note(mut v, s, "n", "Nothing fits.") } }
+            if a.deck.items.is_empty() && a.deck.kind != .Open { v.row("none", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => note(mut v, s, "n", if a.deck.fresh { "Type a name, such as work." } else { "Nothing fits." }) } }
             for i in from..from + show {
                 let it = a.deck.items[i]
                 let back = if i == a.deck.at { s.secondary_container } else { bg }
