@@ -10,7 +10,7 @@ No new features, only fixes:
 
 ## Next
 
-- Touch screens
+- Touch screens, tried on real ones
 - Screen readers in pages of the full engine
 - Dark pages without the loss of speed on pages that change all the time
 

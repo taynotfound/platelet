@@ -60,6 +60,7 @@ Things we could not try ourselves, so your report helps most here:
 - Netflix, Disney+ and other protected video
 - Calls on Meet, Teams and the like, with other people
 - USB security keys, and passkeys on your phone
+- Touch screens: tapping, a long press for the menu, scrolling, and pinching
 - Your own Bitwarden login, and sync with a Nextcloud server
 - Any site that looks wrong or does not load
 
@@ -600,7 +601,7 @@ nothing about you.
 - Extensions do not work if they block requests, need a program outside the browser, or load their code as modules.
 - The calls engine has no extensions, spell checking, `window.prompt()` or location.
 - With a proxy, pages that would use the light engine open in WebKit, and `blood://` sites do not load.
-- Touch screens are not supported yet.
+- Touch screens have only been tried with simulated fingers, on Wayland and in the full engine. On X11 a touch counts as a mouse.
 - Screen readers cannot read pages in the full engine or the calls engine yet.
 - Push messages that are not text arrive broken. Buttons on notifications are missing.
 - No automatic updates yet, and no Windows or macOS version.
