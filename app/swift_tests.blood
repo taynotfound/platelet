@@ -142,3 +142,12 @@ test "Ctrl and the wheel change the size one notch at a time" {
     a.accept_event(.ZoomWheel { id: id + 7, by: 1000 })
     assert a.zoom == 1.0
 }
+
+test "what the engine says closes no menu and ends no typing" {
+    let a = with_swift()
+    let c = ui.Cmds.new<Msg>()
+    a.update(.MainMenu, mut c)
+    a.editing = true
+    a.update(.SwiftWire, mut c)
+    assert a.main_menu && a.editing && a.swift.ready
+}

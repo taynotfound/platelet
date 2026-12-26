@@ -1633,7 +1633,7 @@ fn passing_by(what: AsideDo) -> bool {
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => platelet.web.in_passing(verb), .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
     // Timers and engines speak up at any moment. That closes no menu and ends no typing.
-    let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .GlideTick || msg is .FindSeek || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
+    let clockwork = msg is .Tick || msg is .Wire || msg is .SwiftWire || msg is .MediaWire || msg is .PushWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .GlideTick || msg is .FindSeek || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
     // Clocks belong to no window, and the one used last hears them.
     if clockwork { a.attend(a.key) } else if !passing { a.key = a.win }
     if !passing && !clockwork { a.editing = false; a.tabs_moved = true }
