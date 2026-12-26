@@ -2,7 +2,7 @@
 
 ## During the testing alpha
 
-No new features, only fixes:
+Speed and memory come first, then the gaps listed under [known problems](README.md#known-problems):
 
 - What testers report. [Problems go here](https://github.com/taynotfound/platelet/issues/new/choose)
 - Tests with real hardware and accounts: security keys, passkeys by phone, Netflix, calls, Nextcloud, public push services
@@ -12,6 +12,10 @@ No new features, only fixes:
 
 - Touch screens, tried on real ones
 - Screen readers in pages of the full engine
+- Buttons on notifications, and push messages that are not text
+- Extensions that load their code as modules
+- Extensions, spell checking, location and `window.prompt()` in the calls engine
+- Several windows, tried on several real screens
 - Dark pages without the loss of speed on pages that change all the time
 
 ## Later
