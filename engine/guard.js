@@ -74,11 +74,6 @@
         swap(Canvas.prototype, 'toDataURL', was => ({ f() { return apply(was, safe(this), arguments); } }).f);
         swap(Canvas.prototype, 'toBlob', was => ({ f(done) { return apply(was, safe(this), arguments); } }).f);
         for (const kind of [globalThis.WebGLRenderingContext, globalThis.WebGL2RenderingContext]) if (kind) {
-            // The name of the graphics card. WebKit gives the same one everywhere by itself.
-            if (/Chrome/.test(navigator.userAgent)) swap(kind.prototype, 'getParameter', was => ({ f(what) {
-                const got = apply(was, this, arguments);
-                return what === 37445 && got ? 'Google Inc. (Intel)' : what === 37446 && got ? 'ANGLE (Intel, Mesa Intel(R) UHD Graphics, OpenGL ES 3.2)' : got;
-            } }).f);
             swap(kind.prototype, 'readPixels', was => ({ f(x, y, w, h, form, type, to) {
                 const got = apply(was, this, arguments);
                 if (form === 6408 && type === 5121 && to instanceof Uint8Array && level > 1) stir(to, w);
