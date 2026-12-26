@@ -263,7 +263,7 @@ pub fn bundle(files: Vec<Kept>) -> str {
 
 /// Settings that open a door, or that only mean something on the computer they were made on. A site
 /// could leave a false file among the downloads, so these are never taken from one.
-const STAY: [str; 21] = ["sync-kinds", "sync-user", "dns", "push", "webgpu", "backdrop", "agents", "act", "proxy", "steer", "sync", "allow", "addon", "doubt", "vault-server", "vault-email", "rules", "setup", "tint-found", "list", "tiles-from"]
+const STAY: [str; 22] = ["card", "sync-kinds", "sync-user", "dns", "push", "webgpu", "backdrop", "agents", "act", "proxy", "steer", "sync", "allow", "addon", "doubt", "vault-server", "vault-email", "rules", "setup", "tint-found", "list", "tiles-from"]
 
 /// Whether a setting stays on the computer it was made on.
 pub fn stays(word: str) -> bool { for w in STAY { if w == word { return true } }; false }

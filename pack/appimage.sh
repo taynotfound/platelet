@@ -46,6 +46,9 @@ for p in alsa aom app audioconvert audiofx audioparsers audioresample autodetect
     if [ -e "$media/gstreamer-1.0/libgst$p.so" ]; then cp "$media/gstreamer-1.0/libgst$p.so" "$libs/gstreamer-1.0/"
     else echo "no media plugin called $p here" >&2; fi
 done
+# Decoding on the graphics card, which the reader has to switch on. libva stays the system's, as it has to be as new
+# as the drivers it loads. Where it is missing, the processor decodes.
+if [ -e "$from/gstreamer-1.0-card/libgstva.so" ]; then cp -r "$from/gstreamer-1.0-card" "$libs/"; fi
 # From the packages gstreamer1.0-fdkaac and libfdk-aac2: installed, or unpacked into FDKAAC_ROOT.
 fdk=${FDKAAC_ROOT:-/usr}/lib/$arch
 [ -e "$from/gstreamer-1.0/libgstfdkaac.so" ] && fdk=$from
@@ -58,7 +61,7 @@ cp /usr/share/glib-2.0/schemas/org.gtk.Settings.*.xml "$root/share/glib-2.0/sche
 glib-compile-schemas "$root/share/glib-2.0/schemas"
 
 # Belongs to the system it runs on: the C library, graphics drivers, and what those load themselves.
-skip='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libanl|libstdc\+\+|libgcc_s|libGL|libGLX|libGLdispatch|libOpenGL|libEGL|libGLESv2|libgbm|libdrm|libvulkan|libX11|libX11-xcb|libxcb|libxcb-dri3|libxcb-dri2|libwayland-client|libwayland-egl|libwayland-server|libwayland-cursor|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libasound|libcom_err)\.so'
+skip='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libanl|libstdc\+\+|libgcc_s|libGL|libGLX|libGLdispatch|libOpenGL|libEGL|libGLESv2|libgbm|libdrm|libva|libva-drm|libvulkan|libX11|libX11-xcb|libxcb|libxcb-dri3|libxcb-dri2|libwayland-client|libwayland-egl|libwayland-server|libwayland-cursor|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libasound|libcom_err)\.so'
 gather() {
     into=$1; shift
     for f in "$@"; do LD_LIBRARY_PATH="$libs:$app/lib:$from" ldd "$f"; done | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u | while read -r lib; do
@@ -68,7 +71,7 @@ gather() {
     done
 }
 gather "$app/lib" "$app/platelet" "$app/lib/libwgpu_native.so"
-gather "$libs" "$app/engine/platelet-webkit" "$app/engine/platelet-vault" "$app/engine/platelet-key" "$libs"/*.so* "$libs/webkit2gtk-4.1/"WebKit* "$libs/gstreamer-1.0/"*.so "$libs/gio/modules/"*.so "$libs/enchant-2/"*.so "$root/libexec/gst-plugin-scanner"
+gather "$libs" "$app/engine/platelet-webkit" "$app/engine/platelet-vault" "$app/engine/platelet-key" "$libs"/*.so* "$libs/webkit2gtk-4.1/"WebKit* "$libs/gstreamer-1.0"*/*.so "$libs/gio/modules/"*.so "$libs/enchant-2/"*.so "$root/libexec/gst-plugin-scanner"
 
 missing=$(for f in "$app/platelet" "$app/engine/platelet-webkit" "$app/engine/platelet-vault" "$app/engine/platelet-key" "$libs"/*.so* "$libs/webkit2gtk-4.1/"WebKit* "$libs/gstreamer-1.0/"*.so; do
     LD_LIBRARY_PATH="$libs:$app/lib" ldd "$f" | grep 'not found' || true

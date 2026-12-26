@@ -96,3 +96,11 @@ test "a no to calls says nothing about WebGPU" {
     a.accept_event(platelet.web.parse("webgpu 1 doctor.example"))
     assert(a.questions.len() == 1)
 }
+
+test "films stay off the graphics card until the reader says so, on this computer only" {
+    let a = platelet.state.App {}
+    assert(!a.extras.card)
+    a.restore_settings("card 1\n")
+    assert(a.extras.card)
+    assert(platelet.keep.stays("card"))
+}

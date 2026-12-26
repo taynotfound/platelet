@@ -1180,7 +1180,7 @@ fn this_site(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
 }
 
 fn extra_row(s: platelet.theme.Scheme, i: u64, icon: Icon, petals: u64, wide: bool) -> Row {
-    Row { icon: if wide { .Some(icon) } else { .None }, petals, radii: .Some(joined(s, i, 6)), room: if wide { 380.0 } else { 220.0 } }
+    Row { icon: if wide { .Some(icon) } else { .None }, petals, radii: .Some(joined(s, i, 7)), room: if wide { 380.0 } else { 220.0 } }
 }
 
 fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, wide: bool) {
@@ -1203,6 +1203,7 @@ fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
             }
         }
         setting(mut v, s, "news", "Hacker News reader", "Story cards, and threads that fold", x.news, extra_row(s, 5, .Chat, 4, wide), .News)
+        setting(mut v, s, "card", "Video on the graphics card", "Less work, but videos reach its driver", x.card, extra_row(s, 6, .Play, 6, wide), .CardVideo)
         if x.block && !x.updating {
             v.row("lists", ui.Box { pad: ui.Insets.xy(0.0, 8.0) }) { mut v => tonal(mut v, s, "update", "Update filter lists", 168.0, .UpdateLists) }
         }

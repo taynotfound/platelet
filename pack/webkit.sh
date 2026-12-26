@@ -17,7 +17,7 @@ rm -rf "$work/all" "$work/owners"; mkdir -p "$work/all"
 for deb in "$work"/apt/cache/archives/*.deb; do
     # The C and C++ libraries and the graphics drivers belong to the system it runs on.
     case ${deb##*/} in
-        libc6_*|libstdc++6_*|libgcc-s1_*|gcc-*|libc-*|mesa-*|libgl1*|libgl[ev]*|libglx*|libopengl*|libegl*|libgbm*|libdrm*|libvulkan*|libllvm*|libx11*|libxcb*|libwayland*) continue ;;
+        libc6_*|libstdc++6_*|libgcc-s1_*|gcc-*|libc-*|mesa-*|libgl1*|libgl[ev]*|libglx*|libopengl*|libegl*|libgbm*|libdrm*|libva2_*|libva-*|libvulkan*|libllvm*|libx11*|libxcb*|libwayland*) continue ;;
     esac
     dpkg-deb -x "$deb" "$work/all"
     # Which package each library is from, for the licences: only a part of all this is packed.
@@ -28,6 +28,9 @@ mkdir -p "$tree/lib/$arch" "$tree/share/doc" "$tree/libexec"
 cp -a "$work/all/usr/lib/$arch/." "$tree/lib/$arch/"
 # PulseAudio's inner library lies in a folder that only the system's loader knows.
 cp -a "$work/all/usr/lib/$arch/pulseaudio/"libpulsecommon-*.so "$tree/lib/$arch/"
+# Lies apart, see engine/run.sh.
+mkdir -p "$tree/lib/$arch/gstreamer-1.0-card"
+mv "$tree/lib/$arch/gstreamer-1.0/libgstva.so" "$tree/lib/$arch/gstreamer-1.0-card/"
 cp -a "$work/all/usr/share/doc/." "$tree/share/doc/"
 cp "$work/owners" "$tree/share/doc/owners"
 cp "$tree/lib/$arch/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$tree/libexec/"

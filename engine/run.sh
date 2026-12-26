@@ -21,6 +21,15 @@ if [ -n "${WEBKIT_ROOT:-}" ]; then
         export GIO_MODULE_DIR="$LD_LIBRARY_PATH/gio/modules"
         export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$WEBKIT_ROOT/share"
     fi
+    # Films on the graphics card, if the reader wants it: its driver then reads what a site sends, so it is off
+    # by itself, and the plugin lies apart where it is not even looked at.
+    card=$LD_LIBRARY_PATH/gstreamer-1.0-card
+    # The plugin needs a libva that is not older than 2.21, and would end the page's process with another.
+    if [ -d "$card" ] && grep -qx 'card 1' "${XDG_CONFIG_HOME:-$HOME/.config}/platelet${PLATELET_PROFILE:+-$PLATELET_PROFILE}/settings" 2>/dev/null &&
+        grep -qs vaMapBuffer2 /usr/lib/x86_64-linux-gnu/libva.so.2 /usr/lib64/libva.so.2 /usr/lib/libva.so.2; then
+        export GST_PLUGIN_SYSTEM_PATH_1_0="$GST_PLUGIN_SYSTEM_PATH_1_0:$card"
+        export GST_PLUGIN_FEATURE_RANK=vah264dec:MAX,vavp8dec:MAX,vavp9dec:MAX,vaav1dec:MAX
+    fi
     cd "$WEBKIT_ROOT" || exit 1
 fi
 PLATELET_PROXY=$(sed -n 's/^proxy //p' "${XDG_CONFIG_HOME:-$HOME/.config}/platelet${PLATELET_PROFILE:+-$PLATELET_PROFILE}/settings" 2>/dev/null)
