@@ -87,7 +87,8 @@ fn seen(go: f32) -> f32 { std.num.max<f32>(std.num.min<f32>(go, 1.0), 0.0) }
 /// How a card or menu pops out of the point `x`, `y` of itself, both from 0 to 1. It fades away.
 fn pops(mut v: ui.View<platelet.state.Msg>, st: ui.Style, x: f32, y: f32) -> ui.Style {
     let go = v.spring_from("pop", 0.0, 1.0, POPPING)
-    ui.Style { fade_exit: true, scale: 0.72 + 0.28 * go, opacity: seen(go * 1.6), anchor_x: seen(x), anchor_y: seen(y), ..st }
+    // Never quite invisible, as a field in there could not take the keyboard then.
+    ui.Style { fade_exit: true, scale: 0.72 + 0.28 * go, opacity: std.num.max<f32>(seen(go * 1.6), 0.02), anchor_x: seen(x), anchor_y: seen(y), ..st }
 }
 
 /// A card at the top left of the page.

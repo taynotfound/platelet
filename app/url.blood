@@ -44,6 +44,9 @@ pub fn address(raw: str) -> Option<str> {
         return .Some("$OWN${s[from..s.len()]}")
     }
     if s.starts_with("http://") || s.starts_with("https://") { return .Some(s) }
+    // A file of this computer, as other programs name it or as a path. It must never end up at a search engine.
+    if std.text.ascii_lower_str(s).starts_with("file:") { return .Some(s) }
+    if s.starts_with("/") { return .Some("file://${s.replace("%", "%25").replace(" ", "%20").replace("#", "%23").replace("?", "%3F")}") }
     if s.starts_with(BLOOD) { return .Some(if s[BLOOD.len()..s.len()].contains("/") { s } else { "$s/" }) }
     let host_end = s.find("/") ?? s.len()
     let host = s[0..host_end].clone()
