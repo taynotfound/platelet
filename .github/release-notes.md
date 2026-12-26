@@ -3,12 +3,19 @@
 
 **To start it:** download `Platelet-x86_64.AppImage`, run `chmod +x Platelet-x86_64.AppImage`, and open it. It needs Linux on x86-64 with glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, current Arch).
 
-**New since 0.1.0-alpha.2:**
+**New since 0.1.0-alpha.3:**
 
-- Touch screens, on Wayland: tap, long press for the menu, scrolling that runs on, and pinching to zoom. So far this has only been tried with simulated fingers, so please tell us how it does on a real screen
-- Pages with many embedded frames load with less work: a new frame took about 70 ms in our test and now takes about 30 ms. An ad that is part of an embedded page may stay visible because of this; ads from blocked addresses still do not load. If you have used Platelet before, this comes with the next refresh of the filter lists, within a week
+- A page that crashes is loaded again by itself once, and the tab keeps its address. Before, "Try again" could load nothing
+- Crash reports and diagnostics, off by default and kept on your computer. "Keep crash reports" is on the About page. If a page or Platelet crashes for you, a report helps us a lot
+- Several windows show the same tabs, for example one on each screen
+- Moving in from another browser can bring your logins along, for the sites you pick
+- Animations for cards, menus, tabs and switches. The settings can turn them off
+- The side buttons of a mouse go back and forward
+- Pages out of sight stop drawing: a busy background tab went from 27 % of a processor core to 1 % in our test. Sound goes on
+- Notifications can have buttons
+- In the engine for calls: spell checking with the dictionaries of your system, location if you allow it, and `prompt()`. Letters such as "ü" no longer end up in the wrong place on busy pages
 
-From 0.1.0-alpha.2, Platelet offers this version by itself. From 0.1.0-alpha.1, download it by hand once.
+From 0.1.0-alpha.2 or later, Platelet offers this version by itself. From 0.1.0-alpha.1, download it by hand once.
 
 Heavy web apps are still much slower than in Firefox or Chromium. [The figures](https://github.com/taynotfound/platelet#benchmarks) are from 0.1.0-alpha.2.
 
