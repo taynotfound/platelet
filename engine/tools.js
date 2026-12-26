@@ -149,7 +149,10 @@
         const [x, y] = b.split(' ').map(Number), field = document.createElement('input');
         field.type = 'file';
         field.multiple = true;
+        // Nothing else holds it, and it could be gone before the files come.
+        T.field = field;
         field.onchange = async () => {
+            T.field = null;
             const dt = new DataTransfer();
             for (const f of field.files) dt.items.add(f);
             const at = () => {

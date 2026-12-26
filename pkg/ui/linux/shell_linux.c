@@ -661,6 +661,11 @@ static inline uint32_t linux_key_event_mods(uint32_t mods, bool is_repeat) {
     return is_repeat ? (mods | MOD_REPEAT) : mods;
 }
 
+// Alt with a letter or a digit is a chord here, and types nothing. AltGr is another modifier and does type.
+static inline bool alt_chord(xkb_keysym_t sym, uint32_t mods) {
+    return (mods & MOD_ALT) != 0 && ((sym >= XKB_KEY_a && sym <= XKB_KEY_z) || (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) || (sym >= XKB_KEY_0 && sym <= XKB_KEY_9));
+}
+
 // Sends a pressed key and notes what it was sent as.
 static void push_key(LinuxShell *s, HostEvent ev) {
     s->down_as[s->key_now] = ev.kind == EV_KEY ? ev.a : ev.b;
@@ -703,8 +708,8 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
         (void)toggle_fullscreen(s);
     } else if (named != 0) {
         push_key(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = named, .t_ns = ts });
-    } else if ((mods & (MOD_PRIMARY | MOD_SUPER)) != 0) {
-        // Ctrl or Super chords name the key as pressed, lowercase, so Ctrl+K is 'k' with or without Shift.
+    } else if ((mods & (MOD_PRIMARY | MOD_SUPER)) != 0 || alt_chord(sym, mods)) {
+        // Ctrl, Super or Alt chords name the key as pressed, lowercase, so Ctrl+K is 'k' with or without Shift.
         uint32_t ch = xkb_keysym_to_utf32(sym);
         if (ch >= 'A' && ch <= 'Z') ch += 32u;
         if (ch >= 32u && ch < 0xF700u) push_key(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)ch, .t_ns = ts });

@@ -23,6 +23,9 @@
 - Films fill the screen on every site, not only on the large ones, and open by their own address
 - Printing into a file suggests your downloads folder and says where the file is
 - Narrow windows leave room for the address
+- Alt+P moves a film into the small window, as the list of commands says
+- Files dropped onto a page arrive every time
+- A new profile can be named right in the list of commands
 
 From 0.1.0-alpha.2 or later, Platelet offers this version by itself. From 0.1.0-alpha.1, download it by hand once.
 
