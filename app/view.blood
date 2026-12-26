@@ -2083,6 +2083,12 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
             if beside && a.aside.left { aside(a, mut v, s) }
             if !covered { v.col("body", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.surface), clip_children: true }) }) { mut v =>
                 match a.status {
+                    .Away => {
+                        v.col("away", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+                            note(mut v, s, "n", "This tab is open in another window.")
+                            filled(mut v, s, "here", "Show it here", 128.0, .ShowHere)
+                        }
+                    }
                     .Home => {
                         if a.backdrop_id.is_none() || a.backdrop_w < 1.0 { home(a, mut v, s) } else {
                             v.stack("behind", ui.Box { h: .Fill }) { mut v =>

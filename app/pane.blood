@@ -1,0 +1,275 @@
+/// Several windows over one list of tabs. The state of the window at work lies in `App` itself, where all the rest of
+/// the program finds it. That of the others waits in `App.panes`, and changes places before they draw or hear anything.
+namespace platelet.state
+
+@derive(Copy, Eq)
+pub struct Win { pub n: u8 = 0 }
+
+/// How many windows there may be at once.
+pub const MOST_WINDOWS: u64 = 4
+
+pub struct Pane {
+    pub win: Win = Win {}
+    /// The tab it shows, by its id, as places in the list change under it.
+    pub tab: u64 = 0
+    pub page: platelet.doc.Page = platelet.doc.Page {}
+    pub status: Status = Status.Home
+    pub seq: u64 = 0
+    pub pending: u64 = 0
+    pub omni: ui.TextField = ui.TextField {}
+    pub editing: bool = false
+    pub layout: platelet.layout.Layout = platelet.layout.Layout {}
+    pub list: ui.VList = ui.VList.from(1, 0, [], [], 1.0, 0.0)
+    pub sizes: Vec<platelet.layout.PictureSize> = []
+    pub images: Vec<ui.ImageId> = []
+    pub stale: bool = false
+    pub restore: i64 = 0
+    pub w: f32 = 1100.0
+    pub h: f32 = 760.0
+    pub scale: f32 = 1.0
+    pub screen: f32 = 1.0
+    pub jobs: Vec<platelet.net.Job> = []
+    pub dead: Vec<ui.ImageId> = []
+    pub framed: bool = false
+    pub menu: Option<platelet.web.Menu> = Option.None
+    pub hover: u32 = 0
+    pub cursor: u32 = 0
+    pub link: str = ""
+    typing: Option<Typing> = .None
+    page_keys: bool = false
+    page_x: f32 = 0.0
+    page_y: f32 = 0.0
+    pub panel: bool = false
+    pub form: Form = Form {}
+    pub fresh_step: bool = false
+    pub was_full: bool = false
+    pub page_full: bool = false
+    pub window_full: bool = false
+    pub window_is: bool = false
+    pub find: Finder = Finder {}
+    pub tab_menu: Option<TabMenu> = Option.None
+    pub spot: Option<Spot> = Option.None
+    pub faces: Vec<Face> = []
+    pub hints: Vec<platelet.keep.Hint> = []
+    pub hint_at: u64 = 0
+    pub sift: ui.TextField = ui.TextField {}
+    pub group: u64 = 0
+    pub sorting: bool = false
+    pub mover: u64 = 0
+    pub trail: Trail = Trail {}
+    pub swipe: Swipe = Swipe {}
+    pub auto: Auto = Auto {}
+    pub insert: bool = false
+    pub chord: str = ""
+    pub deck: Deck = Deck {}
+    pub picked: Span = Span {}
+    pub pick: Option<Pick> = .None
+    pub picking: bool = false
+    pub caret: platelet.caret.Caret = platelet.caret.Caret {}
+    pub pick_ns: u64 = 0
+    pub hinting: str = ""
+    pub hint_wait: str = ""
+    pub zapping: bool = false
+    pub zapped: bool = false
+    pub left_id: u64 = 0
+    pub right_id: u64 = 0
+    pub reading: bool = false
+    pub size_told: u64 = 100
+    pub backdrop_path: str = ""
+    pub backdrop_id: ui.ImageId = ui.ImageId.none()
+    pub backdrop_w: f32 = 0.0
+    pub backdrop_h: f32 = 0.0
+    pub to_page: bool = false
+}
+
+/// Changes places between the state at work and the one waiting at `i`.
+fn App.trade_places(mut a: App, i: u64) {
+    let shown = if a.lost { 0u64 } else { a.tabs[a.active].id }
+    let p = a.panes.remove(i) catch { _ => return }
+    let win = a.win
+    a.win = p.win
+    p.win = win
+    let tab = p.tab
+    p.tab = shown
+    std.mem.swap(mut a.page, mut p.page)
+    std.mem.swap(mut a.status, mut p.status)
+    std.mem.swap(mut a.seq, mut p.seq)
+    std.mem.swap(mut a.pending, mut p.pending)
+    std.mem.swap(mut a.omni, mut p.omni)
+    std.mem.swap(mut a.editing, mut p.editing)
+    std.mem.swap(mut a.layout, mut p.layout)
+    std.mem.swap(mut a.list, mut p.list)
+    std.mem.swap(mut a.sizes, mut p.sizes)
+    std.mem.swap(mut a.images, mut p.images)
+    std.mem.swap(mut a.stale, mut p.stale)
+    std.mem.swap(mut a.restore, mut p.restore)
+    std.mem.swap(mut a.w, mut p.w)
+    std.mem.swap(mut a.h, mut p.h)
+    std.mem.swap(mut a.scale, mut p.scale)
+    std.mem.swap(mut a.screen, mut p.screen)
+    std.mem.swap(mut a.jobs, mut p.jobs)
+    std.mem.swap(mut a.dead, mut p.dead)
+    std.mem.swap(mut a.framed, mut p.framed)
+    std.mem.swap(mut a.menu, mut p.menu)
+    std.mem.swap(mut a.hover, mut p.hover)
+    std.mem.swap(mut a.cursor, mut p.cursor)
+    std.mem.swap(mut a.link, mut p.link)
+    std.mem.swap(mut a.typing, mut p.typing)
+    std.mem.swap(mut a.page_keys, mut p.page_keys)
+    std.mem.swap(mut a.page_x, mut p.page_x)
+    std.mem.swap(mut a.page_y, mut p.page_y)
+    std.mem.swap(mut a.panel, mut p.panel)
+    std.mem.swap(mut a.form, mut p.form)
+    std.mem.swap(mut a.fresh_step, mut p.fresh_step)
+    std.mem.swap(mut a.was_full, mut p.was_full)
+    std.mem.swap(mut a.page_full, mut p.page_full)
+    std.mem.swap(mut a.window_full, mut p.window_full)
+    std.mem.swap(mut a.window_is, mut p.window_is)
+    std.mem.swap(mut a.find, mut p.find)
+    std.mem.swap(mut a.tab_menu, mut p.tab_menu)
+    std.mem.swap(mut a.spot, mut p.spot)
+    std.mem.swap(mut a.faces, mut p.faces)
+    std.mem.swap(mut a.hints, mut p.hints)
+    std.mem.swap(mut a.hint_at, mut p.hint_at)
+    std.mem.swap(mut a.sift, mut p.sift)
+    std.mem.swap(mut a.group, mut p.group)
+    std.mem.swap(mut a.sorting, mut p.sorting)
+    std.mem.swap(mut a.mover, mut p.mover)
+    std.mem.swap(mut a.trail, mut p.trail)
+    std.mem.swap(mut a.swipe, mut p.swipe)
+    std.mem.swap(mut a.auto, mut p.auto)
+    std.mem.swap(mut a.insert, mut p.insert)
+    std.mem.swap(mut a.chord, mut p.chord)
+    std.mem.swap(mut a.deck, mut p.deck)
+    std.mem.swap(mut a.picked, mut p.picked)
+    std.mem.swap(mut a.pick, mut p.pick)
+    std.mem.swap(mut a.picking, mut p.picking)
+    std.mem.swap(mut a.caret, mut p.caret)
+    std.mem.swap(mut a.pick_ns, mut p.pick_ns)
+    std.mem.swap(mut a.hinting, mut p.hinting)
+    std.mem.swap(mut a.hint_wait, mut p.hint_wait)
+    std.mem.swap(mut a.zapping, mut p.zapping)
+    std.mem.swap(mut a.zapped, mut p.zapped)
+    std.mem.swap(mut a.left_id, mut p.left_id)
+    std.mem.swap(mut a.right_id, mut p.right_id)
+    std.mem.swap(mut a.reading, mut p.reading)
+    std.mem.swap(mut a.size_told, mut p.size_told)
+    std.mem.swap(mut a.backdrop_path, mut p.backdrop_path)
+    std.mem.swap(mut a.backdrop_id, mut p.backdrop_id)
+    std.mem.swap(mut a.backdrop_w, mut p.backdrop_w)
+    std.mem.swap(mut a.backdrop_h, mut p.backdrop_h)
+    std.mem.swap(mut a.to_page, mut p.to_page)
+    if a.helper is .On || a.helper is .Starting { a.out.push("screen ${a.win.n}") }
+    if a.media is .On || a.media is .Starting { a.media_out.push("screen ${a.win.n}") }
+    a.panes.insert(i, move p) catch { _ => {} }
+    // Gone from the list means that another window closed it. `mend` sees to that.
+    a.lost = a.tab_at(tab) is .None
+    a.active = a.tab_at(tab) ?? std.num.min<u64>(a.active, a.tabs.len() - 1)
+}
+
+/// Puts window `w` to work, before it draws or hears anything.
+pub fn App.attend(mut a: App, w: Win) {
+    if a.win == w { return }
+    for i in 0..a.panes.len() { if a.panes[i].win == w { a.trade_places(i); return } }
+}
+
+/// An engine is gone, and with it what the other windows showed. Each says so until its page is asked for again.
+fn App.others_blank(mut a: App, media: bool) {
+    for i in 0..a.panes.len() {
+        if !(a.panes[i].status is .Web) { continue }
+        if a.tab_at(a.panes[i].tab) is .Some(t) { if a.tabs[t].media == media { a.panes[i].status = .Away } }
+    }
+}
+
+/// Whether some window shows the tab at `i`, so that it must not go to sleep.
+fn App.in_front(a: App, i: u64) -> bool { i == a.active || a.shown_in(a.tabs[i].id) is .Some(_) }
+
+/// The window that shows tab `id`, if one does.
+pub fn App.shown_in(a: App, id: u64) -> Option<Win> {
+    if a.tabs[a.active].id == id && !(a.status is .Away) { return .Some(a.win) }
+    for p in a.panes { if p.tab == id && !(p.status is .Away) { return .Some(p.win) } }
+    .None
+}
+
+pub struct FacePixels { pub host: str, pub rgba: Vec<u8> }
+
+/// Requests are numbered over all windows, so that an answer finds the one that asked.
+fn App.new_seq(mut a: App) { a.seqs += 1; a.seq = a.seqs }
+
+pub fn App.attend_seq(mut a: App, seq: u64) -> bool {
+    if a.seq == seq { return true }
+    for i in 0..a.panes.len() { if a.panes[i].seq == seq { a.trade_places(i); return true } }
+    false
+}
+
+pub fn App.waits_for_pages(a: App) -> bool {
+    if a.pending > 0 { return true }
+    for p in a.panes { if p.pending > 0 { return true } }
+    false
+}
+
+pub fn App.windows(a: App) -> Vec<Win> {
+    let all: Vec<Win> = [a.win]
+    for p in a.panes { all.push(p.win) }
+    all
+}
+
+/// Brings windows back in order whose tab is gone, or was taken to the front by the one last used.
+pub fn App.mend(mut a: App) {
+    if a.panes.is_empty() { a.key = a.win; a.lost = false; return }
+    a.attend(a.key)
+    a.key = a.win
+    for w in a.windows() {
+        a.attend(w)
+        if a.lost { a.lost = false; a.settle_on_free() }
+        else if w != a.key {
+            let id = a.tabs[a.active].id
+            let twice = false
+            for p in a.panes { if p.tab == id && !(p.status is .Away) && !(a.status is .Away) { twice = true } }
+            if twice { a.scroll_kept(); a.drop_page(); a.status = .Away }
+        }
+    }
+    a.attend(a.key)
+}
+
+fn App.scroll_kept(mut a: App) { if a.status is .Ready { a.tabs[a.active].scroll = a.list.offset() } }
+
+/// Shows the nearest tab that no other window has, or says that it is elsewhere.
+fn App.settle_on_free(mut a: App) {
+    let n = a.tabs.len()
+    for k in 0..n {
+        let i = (a.active + n - k) % n
+        let taken = a.tabs[i].group != a.group
+        for p in a.panes { if p.tab == a.tabs[i].id { taken = true } }
+        if !taken { a.active = i; a.reopen(); return }
+    }
+    a.drop_page()
+    a.status = .Away
+}
+
+/// One more window. It starts with a new tab, which all windows list.
+fn App.new_window(mut a: App) {
+    if a.little || a.panes.len() + 1 >= MOST_WINDOWS { a.toast = if a.little { "This is a small window. Open it as a whole one first." } else { "No more than $MOST_WINDOWS windows." }; return }
+    let n: u8 = 0
+    for w in a.windows() { if w.n >= n { n = w.n + 1 } }
+    a.new_seq()
+    let seq = a.seqs + 1
+    a.seqs = seq
+    a.panes.push(Pane { win: Win { n }, tab: a.tabs[a.active].id, group: a.group, seq })
+    a.trade_places(a.panes.len() - 1)
+    a.key = a.win
+    a.new_tab()
+}
+
+/// Closes the window at work. Its tabs stay, as they are everybody's.
+fn App.window_gone(mut a: App) {
+    if a.panes.is_empty() { return }
+    a.scroll_kept()
+    a.trade_places(0)
+    let _ = a.panes.remove(0) catch { _ => return }
+    a.key = a.win
+    a.lost = false
+}
+
+/// The tab in front comes over from the window that shows it.
+fn App.show_here(mut a: App) { if a.status is .Away { a.status = .Home; a.key = a.win; a.reopen() } }

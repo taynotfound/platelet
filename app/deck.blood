@@ -3,11 +3,12 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 306] = [
+pub const COMMANDS: [str; 309] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
     "tab-new", "New tab", "ctrl+t"
+    "window-new", "New window with the same tabs", "ctrl+n"
     "tab-close", "Close tab", "ctrl+w"
     "tab-undo", "Bring back closed tab", "ctrl+shift+t"
     "tab-next", "Next tab", "ctrl+tab"
@@ -336,6 +337,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "open-behind" => { a.open_from(id, rest, false); return }
         "open-tab" => { a.open_first(a.search.lead(rest), true); return }
         "tab-new" => .NewTab
+        "window-new" => .NewWindow
         "tab-close" => .CloseActive
         "tab-undo" => .Undo
         "tab-next" => .NextTab

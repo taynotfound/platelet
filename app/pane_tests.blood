@@ -1,0 +1,94 @@
+namespace platelet.state
+
+fn two() -> App {
+    let a = App {}
+    a.tabs = [Tab { id: 1, url: "platelet://settings" }, Tab { id: 2, url: "platelet://about" }, Tab { id: 3, url: "platelet://look" }]
+    a.next_id = 4
+    a.load(0)
+    a.new_window()
+    a
+}
+
+test "a second window has the same tabs and its own one in front" {
+    let a = two()
+    assert a.windows().len() == 2 && a.tabs.len() == 4
+    assert a.win == Win { n: 1 } && a.tabs[a.active].id == 4
+    a.attend(Win { n: 0 })
+    assert a.tabs[a.active].id == 1 && a.status is .Own { .. }
+    a.attend(Win { n: 1 })
+    assert a.tabs[a.active].id == 4
+}
+
+test "what is typed in one window stays there" {
+    let a = two()
+    a.omni.set("one")
+    a.attend(Win { n: 0 })
+    a.omni.set("zero")
+    a.attend(Win { n: 1 })
+    assert a.omni.value == "one"
+}
+
+test "a tab picked here leaves the other window" {
+    let a = two()
+    a.pick(0)
+    a.mend()
+    assert a.win == Win { n: 1 } && a.tabs[a.active].id == 1 && a.status is .Own { .. }
+    a.attend(Win { n: 0 })
+    assert a.status is .Away
+    a.show_here()
+    a.mend()
+    assert a.win == Win { n: 0 } && a.status is .Own { .. }
+    a.attend(Win { n: 1 })
+    assert a.status is .Away
+}
+
+test "a tab closed elsewhere gives way to a free one" {
+    let a = two()
+    let _ = a.close_tab(0)
+    // Drawing goes through the windows before anything is mended.
+    a.attend(Win { n: 0 })
+    a.attend(Win { n: 1 })
+    a.mend()
+    assert a.win == Win { n: 1 } && a.tabs[a.active].id == 4
+    a.attend(Win { n: 0 })
+    assert a.tabs[a.active].id != 4 && a.tabs[a.active].id != 1 && a.status is .Own { .. }
+}
+
+test "a closed window leaves its tabs" {
+    let a = two()
+    a.window_gone()
+    assert a.windows().len() == 1 && a.win == Win { n: 0 } && a.key == a.win
+    assert a.tabs.len() == 4 && a.tabs[a.active].id == 1
+    a.window_gone()
+    assert a.windows().len() == 1
+}
+
+test "an answer reaches the window that asked" {
+    let a = two()
+    let here = a.seq
+    a.attend(Win { n: 0 })
+    let there = a.seq
+    assert here != there
+    assert a.attend_seq(here) && a.win == Win { n: 1 }
+    assert !a.attend_seq(9999)
+}
+
+test "there is an end to windows" {
+    let a = two()
+    a.new_window()
+    a.new_window()
+    a.new_window()
+    assert a.windows().len() == MOST_WINDOWS
+}
+
+test "an engine that ends blanks only the windows it drew" {
+    let a = two()
+    a.attend(Win { n: 0 })
+    a.tabs[a.active].media = true
+    a.status = .Web
+    a.attend(Win { n: 1 })
+    a.others_blank(false)
+    assert a.panes[0].status is .Web
+    a.others_blank(true)
+    assert a.panes[0].status is .Away
+}

@@ -130,6 +130,7 @@ fn App.tell_media(mut a: App, line: str) {
     if a.media is .Off {
         a.media = .Starting
         a.media_out = []
+        if a.win.n > 0 { a.media_out.push("screen ${a.win.n}") }
         a.push_size()
         a.media_out.push("proxy ${a.calls_way()}")
         a.media_out.push("dns ${a.dns}")
@@ -218,6 +219,7 @@ pub fn App.parted(a: App) -> bool { a.parting == .Now || a.parting == .Later && 
 /// The engine for calls ended, by request or not.
 pub fn App.media_gone(mut a: App) {
     a.fell()
+    a.others_blank(true)
     let shown = a.status is .Web && a.tabs[a.active].media
     for i in 0..a.tabs.len() { if a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
     if !(a.media is .Missing) { a.media = .Off }
@@ -381,7 +383,7 @@ pub fn App.doze(mut a: App) {
     a.give_up()
     if !a.sleep { return }
     for i in 0..a.tabs.len() {
-        if !a.tabs[i].live || (i == a.active && !a.reading) || a.tabs[i].loud || a.tabs[i].id == a.pip || a.tabs[i].media || a.tabs[i].pinned || a.tabs[i].alone || a.listens(i) || a.pair_of(a.tabs[a.active].id) == .Some(i) { continue }
+        if !a.tabs[i].live || (a.in_front(i) && !(i == a.active && a.reading)) || a.tabs[i].loud || a.tabs[i].id == a.pip || a.tabs[i].media || a.tabs[i].pinned || a.tabs[i].alone || a.listens(i) || a.pair_of(a.tabs[a.active].id) == .Some(i) { continue }
         if a.tabs[i].seen == 0 { a.tabs[i].seen = a.now }
         if a.now < a.tabs[i].seen + if a.tabs[i].percent < 100 { SLOW_NAP } else { NAP } { continue }
         let asks = false
@@ -597,6 +599,9 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToGraphics => a.use_graphics()
         .Update { what } => a.update_step(what)
         .Report { what } => a.report_step(what)
+        .NewWindow => a.new_window()
+        .WindowGone => a.window_gone()
+        .ShowHere => a.show_here()
         .GetMedia => { if a.media_folder.is_empty() || a.offer is .Busy { return }; a.offer = .Busy; a.chore(.GetMedia { to: a.media_folder.clone() }) }
         .SkipMedia => { if !(a.offer is .Busy) { a.offer = .Refused } }
         .Outside { yes } => { let url = std.mem.replace(mut a.outside, ""); if yes && platelet.keep.elsewhere(url) { a.chore(.Outside { what: move url }) } }

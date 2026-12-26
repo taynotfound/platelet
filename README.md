@@ -177,6 +177,7 @@ ask how to send it.
 
 ### Tabs and windows
 
+- Several windows with the same tabs, for example one on each screen (`Ctrl+N`, up to four). Each has its own tab in front, and closing a window keeps its tabs
 - Tabs on top or on either side, tab groups, pinned and private tabs, search through open tabs
 - Install any site as an app with its own window and menu entry (command `app`)
 - Close tabs automatically if you have not looked at them for a day, a week or a month (off by default)

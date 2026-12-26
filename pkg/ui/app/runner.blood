@@ -2692,6 +2692,8 @@ pub fn Runner.next<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
     shell: |S, mut ui.app.Shell<WinId, Msg>| -> (),
     draw: |WinId, S, mut ui.View<Msg>| -> (),
     update: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+    // Told which window comes next, before it is drawn or a message of its is handed over.
+    attend: |mut S, WinId| -> (),
 ) -> bool from {} needs { ui.WindowHost } {
     if r.should_exit() { return false }
     let clean = false
@@ -2715,6 +2717,8 @@ pub fn Runner.next<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
                 pump = r.finish_shell_change(probe_slot, probe_info)
             }
         }
+        let next: Option<u64> = match pump { .Draw { slot } => .Some(slot), .On { slot, .. } => slot, _ => .None }
+        if next is .Some(ix) { attend(mut state, r.slot_id(ix)) }
         match move pump {
             .Done => {
                 if r.is_post_route() { break }

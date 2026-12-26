@@ -78,16 +78,26 @@ static int front, last_web;
 static int menu_x, menu_y;
 
 static View views[MAX_VIEWS];
-static View *active;
-// The page beside the active one when two are shown at once, and whether it is the left one.
-static View *beside;
-static bool beside_left;
+// What one window of the browser shows: the page in front, the one beside it when two are shown at once and whether
+// that is the left one, its size, and which of its two pictures is next. `screen N` says whose the next lines are.
+enum { SCREENS = 4 };
+typedef struct {
+    View *active, *beside;
+    bool beside_left, waiting, dirty, paint_queued;
+    int width, height, buffer;
+} Screen;
+static Screen screens[SCREENS] = { { .width = 800, .height = 600 }, { .width = 800, .height = 600 }, { .width = 800, .height = 600 }, { .width = 800, .height = 600 } };
+static Screen *scr = screens;
+// The one that shows `v`, or the one spoken to.
+static Screen *screen_of(const View *v) {
+    for (int i = 0; i < SCREENS; i++) if (v && (screens[i].active == v || screens[i].beside == v)) return &screens[i];
+    return scr;
+}
+// Pictures 2 and 3 are the side panel's.
+static int picture(void) { int n = (int)(scr - screens); return (n ? 2 + 2 * n : 0) + scr->buffer; }
 static View *held_by; // the page the mouse was pressed in, until it is let go
 enum { GAP = 4 };
 static uint8_t *pixels;
-static int width = 800, height = 600;
-static int buffer;
-static bool waiting, dirty, paint_queued;
 static guint32 buttons;
 static double zoom = 1;
 // On a screen of more dots each view is this many times smaller than its part of the frame and WebKit draws
@@ -254,14 +264,15 @@ static int aside_buffer;
 
 // The part of the frame a page has.
 static void area(const View *v, int *x, int *w) {
+    const Screen *scr = screen_of(v);
     *x = 0;
-    *w = width;
+    *w = scr->width;
     if (v == aside) { *w = aside_w; return; }
-    if (!beside || !active || (v != active && v != beside)) return;
-    int left = MAX((width - GAP) / 2, 1);
-    bool first = v == beside ? beside_left : !beside_left;
+    if (!scr->beside || !scr->active || (v != scr->active && v != scr->beside)) return;
+    int left = MAX((scr->width - GAP) / 2, 1);
+    bool first = v == scr->beside ? scr->beside_left : !scr->beside_left;
     *x = first ? 0 : left + GAP;
-    *w = first ? left : MAX(width - GAP - left, 1);
+    *w = first ? left : MAX(scr->width - GAP - left, 1);
 }
 
 static int left_of(const View *v) { int x, w; area(v, &x, &w); return x; }
@@ -280,34 +291,41 @@ static void draw_page(cairo_t *cr, View *v) {
     area(v, &x, &w);
     if (!from || pip_holds(v->window)) return;
     cairo_save(cr);
-    cairo_rectangle(cr, x, 0, w, height);
+    cairo_rectangle(cr, x, 0, w, scr->height);
     cairo_clip(cr);
     draw_view(cr, v, from, x);
     cairo_restore(cr);
 }
 
-static gboolean paint(gpointer unused) {
-    (void)unused;
-    paint_queued = false;
-    if (!active || waiting || !dirty) return G_SOURCE_REMOVE;
-    cairo_surface_t *from = gdk_offscreen_window_get_surface(gtk_widget_get_window(active->window));
+static gboolean paint_now(void) {
+    scr->paint_queued = false;
+    if (!scr->active || scr->waiting || !scr->dirty) return G_SOURCE_REMOVE;
+    cairo_surface_t *from = gdk_offscreen_window_get_surface(gtk_widget_get_window(scr->active->window));
     if (!from) return G_SOURCE_REMOVE;
-    dirty = false;
-    int w = MIN(width, MAX_W), h = MIN(height, MAX_H);
-    uint8_t *to = pixels + (size_t)buffer * BUFFER_BYTES;
+    scr->dirty = false;
+    int w = MIN(scr->width, MAX_W), h = MIN(scr->height, MAX_H);
+    uint8_t *to = pixels + (size_t)picture() * BUFFER_BYTES;
     cairo_surface_t *surface = cairo_image_surface_create_for_data(to, CAIRO_FORMAT_ARGB32, w, h, w * 4);
     cairo_t *cr = cairo_create(surface);
-    if (beside) cairo_set_source_rgb(cr, 0.5, 0.5, 0.5); else cairo_set_source_rgb(cr, 1, 1, 1);
+    if (scr->beside) cairo_set_source_rgb(cr, 0.5, 0.5, 0.5); else cairo_set_source_rgb(cr, 1, 1, 1);
     cairo_paint(cr);
-    draw_page(cr, active);
-    if (beside) draw_page(cr, beside);
+    draw_page(cr, scr->active);
+    if (scr->beside) draw_page(cr, scr->beside);
     cairo_destroy(cr);
     cairo_surface_finish(surface);
     cairo_surface_destroy(surface);
-    waiting = true;
-    say("frame %d %d %d %d", active->id, buffer, w, h);
-    buffer ^= 1;
+    scr->waiting = true;
+    say("frame %d %d %d %d", scr->active->id, picture(), w, h);
+    scr->buffer ^= 1;
     return G_SOURCE_REMOVE;
+}
+
+static gboolean paint(gpointer which) {
+    Screen *had = scr;
+    scr = which;
+    gboolean more = paint_now();
+    scr = had;
+    return more;
 }
 
 static gboolean paint_aside(gpointer unused) {
@@ -364,10 +382,10 @@ static void set_aside(View *v, const char *arg) {
 }
 
 static void want_paint(void) {
-    dirty = true;
-    if (!paint_queued && !waiting) {
-        paint_queued = true;
-        g_idle_add_full(GDK_PRIORITY_REDRAW + 10, paint, NULL, NULL);
+    scr->dirty = true;
+    if (!scr->paint_queued && !scr->waiting) {
+        scr->paint_queued = true;
+        g_idle_add_full(GDK_PRIORITY_REDRAW + 10, paint, scr, NULL);
     }
 }
 
@@ -462,7 +480,12 @@ static gboolean on_damage(GtkWidget *w, GdkEventExpose *e, gpointer u) {
     (void)e; (void)u;
     for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id && views[i].window == w) { drew(&views[i]); break; }
     if (pip_holds(w)) return FALSE; // the small window paints it
-    if ((active && active->window == w) || (beside && beside->window == w)) want_paint();
+    Screen *had = scr;
+    for (int i = 0; i < SCREENS; i++) {
+        scr = &screens[i];
+        if ((scr->active && scr->active->window == w) || (scr->beside && scr->beside->window == w)) want_paint();
+    }
+    scr = had;
     if (aside && aside->window == w) want_aside();
     return FALSE;
 }
@@ -1594,7 +1617,7 @@ static gboolean on_passkey(WebKitUserContentManager *m, JSCValue *said, WebKitSc
     View *v = view_of(u);
     if (!v || v->own) return FALSE;
     char *text = jsc_value_to_string(said);
-    keys_ask(v->web, v->id, v == active || v == beside, text ? text : "", reply);
+    keys_ask(v->web, v->id, v == scr->active || v == scr->beside, text ? text : "", reply);
     g_free(text);
     return TRUE;
 }
@@ -1854,7 +1877,7 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
     dress(v);
     webkit_web_view_set_zoom_level(v->web, level(zoom));
     v->window = g_object_new(hidden_get_type(), "type", GTK_WINDOW_TOPLEVEL, "decorated", FALSE, NULL);
-    gtk_window_set_default_size(GTK_WINDOW(v->window), points(width), points(height));
+    gtk_window_set_default_size(GTK_WINDOW(v->window), points(scr->width), points(scr->height));
     gtk_container_add(GTK_CONTAINER(v->window), GTK_WIDGET(v->web));
     if (dense > 1) g_object_notify(G_OBJECT(v->web), "scale-factor");
     g_signal_connect(v->window, "damage-event", G_CALLBACK(on_damage), NULL);
@@ -1913,8 +1936,10 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
 }
 
 static void close_view(View *v) {
-    if (active == v) active = NULL;
-    if (beside == v) beside = NULL;
+    for (int i = 0; i < SCREENS; i++) {
+        if (screens[i].active == v) screens[i].active = NULL;
+        if (screens[i].beside == v) screens[i].beside = NULL;
+    }
     if (aside == v) aside = NULL;
     if (held_by == v) held_by = NULL;
     g_clear_object(&v->menu);
@@ -2056,13 +2081,13 @@ static void let_all_go(void) {
 }
 
 static void resize(int w, int h) {
-    width = CLAMP(w, 1, MAX_W);
-    height = CLAMP(h, 1, MAX_H);
-    for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id && &views[i] != aside && !pip_holds(views[i].window)) {
+    scr->width = CLAMP(w, 1, MAX_W);
+    scr->height = CLAMP(h, 1, MAX_H);
+    for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id && &views[i] != aside && screen_of(&views[i]) == scr && !pip_holds(views[i].window)) {
         // An offscreen window takes its size from the default one, not from resize requests.
         int x, w;
         area(&views[i], &x, &w);
-        gtk_window_set_default_size(GTK_WINDOW(views[i].window), points(w), points(height));
+        gtk_window_set_default_size(GTK_WINDOW(views[i].window), points(w), points(scr->height));
         gtk_widget_queue_resize(views[i].window);
     }
     want_paint();
@@ -2072,7 +2097,7 @@ static bool fits(View *v) {
     int w, h, x, want;
     gtk_window_get_default_size(GTK_WINDOW(v->window), &w, &h);
     area(v, &x, &want);
-    return w == points(want) && h == points(height);
+    return w == points(want) && h == points(screen_of(v)->height);
 }
 
 static void pip_said(const char *line) { say("%s", line); }
@@ -2081,7 +2106,10 @@ static void pip_moved(int id) {
     View *v = find(id);
     if (!v) return;
     webkit_web_view_set_zoom_level(v->web, level(zoom));
-    resize(width, height);
+    Screen *had = scr;
+    scr = screen_of(v);
+    resize(scr->width, scr->height);
+    scr = had;
     gtk_widget_queue_draw(GTK_WIDGET(v->web));
 }
 
@@ -2264,7 +2292,7 @@ static void keep_nap(View *v) {
 // Notes where a page is while it runs, so that it comes back there if this engine stops.
 static void note_place(View *v) { if (v && v->web && !v->own && !v->alone && v != aside && v->id) keep_nap(v); }
 static void forget_place(View *v) { char *file = nap_file(v->id); unlink(file); g_free(file); if (lone_naps) g_hash_table_remove(lone_naps, GINT_TO_POINTER(v->id)); }
-static gboolean note_places(gpointer u) { (void)u; note_place(active); note_place(beside); return G_SOURCE_CONTINUE; }
+static gboolean note_places(gpointer u) { (void)u; for (int i = 0; i < SCREENS; i++) { note_place(screens[i].active); note_place(screens[i].beside); } return G_SOURCE_CONTINUE; }
 
 // Wakes page `v` where it was. False when it never slept, or was elsewhere than `url`.
 static bool wake(View *v, const char *url) {
@@ -2299,7 +2327,7 @@ static void on_nap(GObject *o, GAsyncResult *r, gpointer u) {
     JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
     View *v = find(GPOINTER_TO_INT(u));
     int wrote = value ? jsc_value_to_int32(value) : 0;
-    bool go = v && v != active && value && !uploads(v) && (wrote == 1 ? v->must : !(v->typed && wrote));
+    bool go = v && v != scr->active && value && !uploads(v) && (wrote == 1 ? v->must : !(v->typed && wrote));
     if (go) { keep_nap(v); close_view(v); }
     say("napped %d %d", GPOINTER_TO_INT(u), go);
     g_clear_object(&value);
@@ -2397,18 +2425,18 @@ static void next_key(void) {
 // Which of two pages side by side the mouse is over. A page keeps the mouse while a button is down.
 static View *under(View *v, int x) {
     if (held_by) return held_by;
-    if (!beside || !active || v == aside) return v;
+    if (!scr->beside || !scr->active || v == aside) return v;
     int from, w;
-    area(beside, &from, &w);
-    return x >= from && x < from + w ? beside : active;
+    area(scr->beside, &from, &w);
+    return x >= from && x < from + w ? scr->beside : scr->active;
 }
 
 static void step_forward(View *v) {
-    if (v != beside || !active) return;
-    beside = active;
-    beside_left = !beside_left;
-    focus(active, false);
-    active = v;
+    if (v != scr->beside || !scr->active) return;
+    scr->beside = scr->active;
+    scr->beside_left = !scr->beside_left;
+    focus(scr->active, false);
+    scr->active = v;
     focus(v, true);
     say("front %d", v->id);
 }
@@ -2460,7 +2488,7 @@ static void move_cookies(const char *rest) {
 static int list_tabs(ExtTab *out, int max) {
     int n = 0;
     // An extension's own page in front is mostly its popup, and "the active tab" the one it was opened over.
-    int shown = tab_list ? front : active ? active->id : 0;
+    int shown = tab_list ? front : scr->active ? scr->active->id : 0;
     View *top = find(shown);
     if (top && top->own && last_web) shown = last_web;
     for (guint i = 0; tab_list && i < tab_list->len && n < max; i++) {
@@ -2642,7 +2670,26 @@ static void run(char *line) {
     char *rest = strchr(line, ' ');
     if (rest) *rest++ = 0; else rest = line + strlen(line);
     const char *c = line;
-    if (!strcmp(c, "ack")) { waiting = false; if (dirty) want_paint(); return; }
+    if (!strcmp(c, "ack")) {
+        Screen *had = scr;
+        scr = &screens[CLAMP(atoi(rest), 0, SCREENS - 1)];
+        scr->waiting = false;
+        if (scr->dirty) want_paint();
+        scr = had;
+        return;
+    }
+    if (!strcmp(c, "screen")) {
+        Screen *next = &screens[CLAMP(atoi(rest), 0, SCREENS - 1)];
+        if (next == scr) return;
+        // The keys and buttons that are down belong to the window that is left.
+        let_all_go();
+        if (scr->active) { hold_mods(scr->active, 0); focus(scr->active, false); }
+        buttons = 0;
+        held_by = NULL;
+        scr = next;
+        if (scr->active) focus(scr->active, true);
+        return;
+    }
     if (!strcmp(c, "aside-ack")) { aside_waiting = false; if (aside_dirty) want_aside(); return; }
     if (!strcmp(c, "size")) { int w, h; if (sscanf(rest, "%d %d", &w, &h) == 2) resize(w, h); return; }
     // How many dots the screen has to a point. The sizes that follow are in dots.
@@ -2651,13 +2698,13 @@ static void run(char *line) {
         if (n == dense) return;
         dense = n;
         for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id) g_object_notify(G_OBJECT(views[i].web), "scale-factor");
-        resize(width, height);
+        resize(scr->width, scr->height);
         return;
     }
     if (!strcmp(c, "zoom")) {
         zoom = CLAMP(g_ascii_strtod(rest, NULL), 0.25, 8);
-        if (active) webkit_web_view_set_zoom_level(active->web, level(zoom));
-        if (beside) webkit_web_view_set_zoom_level(beside->web, level(zoom));
+        if (scr->active) webkit_web_view_set_zoom_level(scr->active->web, level(zoom));
+        if (scr->beside) webkit_web_view_set_zoom_level(scr->beside->web, level(zoom));
         return;
     }
     if (!strcmp(c, "block")) { block_on = *rest == '1'; dress_all(); return; }
@@ -2866,19 +2913,24 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "show")) {
-        if (active && active != v) { focus(active, false); note_place(active); }
+        if (scr->active && scr->active != v) { focus(scr->active, false); note_place(scr->active); }
         let_all_go();
-        if (active && active != v) { hold_mods(active, 0); focus(active, false); }
+        if (scr->active && scr->active != v) { hold_mods(scr->active, 0); focus(scr->active, false); }
+        // A page is in one window only.
+        for (int i = 0; v && i < SCREENS; i++) if (&screens[i] != scr) {
+            if (screens[i].active == v) { screens[i].active = screens[i].beside; screens[i].beside = NULL; }
+            if (screens[i].beside == v) screens[i].beside = NULL;
+        }
         int other = 0, left = 0;
         sscanf(arg, "%d %d", &other, &left);
-        View *had = beside;
-        active = v;
-        beside = v && other != id ? find(other) : NULL;
-        beside_left = left;
+        View *had = scr->beside;
+        scr->active = v;
+        scr->beside = v && other != id ? find(other) : NULL;
+        scr->beside_left = left;
         // A page that had half the room gets all of it back, and the other way round.
-        if (beside || had || (v && !fits(v))) resize(width, height);
+        if (scr->beside || had || (v && !fits(v))) resize(scr->width, scr->height);
         if (v) webkit_web_view_set_zoom_level(v->web, level(zoom));
-        if (beside) { webkit_web_view_set_zoom_level(beside->web, level(zoom)); gtk_widget_queue_draw(GTK_WIDGET(beside->web)); }
+        if (scr->beside) { webkit_web_view_set_zoom_level(scr->beside->web, level(zoom)); gtk_widget_queue_draw(GTK_WIDGET(scr->beside->web)); }
         if (!tab_list && !(v && v->own)) last_web = v ? v->id : 0;
         buttons = 0;
         if (v) {
@@ -3082,8 +3134,8 @@ int main(int argc, char **argv) {
     int link = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (link < 0 || connect(link, (struct sockaddr *)&to, sizeof to) != 0) { perror("platelet-webkit: connect"); return 1; }
     int fd = open(frames, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0 || ftruncate(fd, 4 * BUFFER_BYTES) != 0) { perror("platelet-webkit: frame file"); return 1; }
-    pixels = mmap(NULL, 4 * BUFFER_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (fd < 0 || ftruncate(fd, (2 + 2 * SCREENS) * BUFFER_BYTES) != 0) { perror("platelet-webkit: frame file"); return 1; }
+    pixels = mmap(NULL, (2 + 2 * SCREENS) * BUFFER_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (pixels == MAP_FAILED) { perror("platelet-webkit: mmap"); return 1; }
     gtk_init(NULL, NULL);

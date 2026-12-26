@@ -126,23 +126,28 @@ const unescape = s => s.replace(/\\(.)/g, (_, c) => c === 'n' ? '\n' : c === 't'
 const host = url => { try { return new URL(url).hostname; } catch { return ''; } };
 
 const frames = fs.openSync(path.join(dir, 'frames'), 'w+', 0o600);
-fs.ftruncateSync(frames, BUFFER * 2);
+fs.ftruncateSync(frames, BUFFER * 10);
 
 const views = new Map(); // by number
-let active = null, width = 1000, height = 700, zoom = 1, buffer = 0, waiting = false, fresh = null;
+// What each window of the browser shows. `screen N` says whose the next lines are. Pictures 2 and 3 stay unused, as
+// in the other engine they are the side panel's.
+const screens = [0, 1, 2, 3].map(n => ({ first: n ? 2 + 2 * n : 0, active: null, width: 1000, height: 700, buffer: 0, waiting: false, fresh: null }));
+let scr = screens[0], zoom = 1;
+const screen_of = v => screens.find(s => s.active === v);
+const gone = v => { const s = screen_of(v); if (s) s.active = null; };
 let popups = BASE + Math.floor(Date.now() / 1000) % 1000000 * 1000, seq = BASE, blocked = new Set(), blocking = true;
-const passkeys = require('./passkeys')({ say, dir, view: wc => of(wc), front: v => v === active, number: () => ++seq });
+const passkeys = require('./passkeys')({ say, dir, view: wc => of(wc), front: v => v === scr.active, number: () => ++seq });
 const questions = new Map(), decided = new Map(), fetching = new Map();
 
-function send() {
-    if (waiting || !fresh || !active) return;
-    const image = fresh, size = image.getSize(1);
-    fresh = null;
+function send(s) {
+    if (s.waiting || !s.fresh || !s.active) return;
+    const image = s.fresh, size = image.getSize(1), n = s.first + s.buffer;
+    s.fresh = null;
     if (!size.width || size.width > MAX_W || size.height > MAX_H) return;
-    fs.writeSync(frames, image.toBitmap({ scaleFactor: 1 }), 0, size.width * size.height * 4, buffer * BUFFER);
-    waiting = true;
-    say(`frame ${active.id} ${buffer} ${size.width} ${size.height}`);
-    buffer ^= 1;
+    fs.writeSync(frames, image.toBitmap({ scaleFactor: 1 }), 0, size.width * size.height * 4, n * BUFFER);
+    s.waiting = true;
+    say(`frame ${s.active.id} ${n} ${size.width} ${size.height}`);
+    s.buffer ^= 1;
 }
 
 /* ---- questions ---- */
@@ -218,7 +223,7 @@ function dress(s) {
     });
     // On Wayland, asking for the sources makes the desktop show its own picker.
     s.setDisplayMediaRequestHandler((request, done) => {
-        const v = [...views.values()].find(x => x.wc.mainFrame === request.frame?.top) || active;
+        const v = [...views.values()].find(x => x.wc.mainFrame === request.frame?.top) || scr.active;
         const where = host(request.securityOrigin || request.frame?.url);
         const go = async yes => {
             let from = [];
@@ -274,7 +279,7 @@ const prefs = s => ({ offscreen: true, session: s, nodeIntegrationInSubFrames: t
 function open(id, alone, jar) {
     const s = alone ? session.fromPartition('private') : home(jar);
     dress(s);
-    return adopt(id, new BrowserWindow({ show: false, frame: false, fullscreenable: false, width, height, webPreferences: prefs(s) }), alone, jar);
+    return adopt(id, new BrowserWindow({ show: false, frame: false, fullscreenable: false, width: scr.width, height: scr.height, webPreferences: prefs(s) }), alone, jar);
 }
 
 function adopt(id, win, alone, jar) {
@@ -286,7 +291,7 @@ function adopt(id, win, alone, jar) {
     hush();
     wc.setWebRTCIPHandlingPolicy(guard.calls(proxy));
     guard.adopt(v);
-    wc.on('paint', (e, dirty, image) => { if (active === v) { fresh = image; send(); } });
+    wc.on('paint', (e, dirty, image) => { const s = screen_of(v); if (s) { s.fresh = image; send(s); } });
     wc.on('page-title-updated', (e, title) => say(`title ${id} ${title}`));
     const moved = url => { say(`url ${id} ${url}`); say(`history ${id} ${+wc.navigationHistory.canGoBack()} ${+wc.navigationHistory.canGoForward()}`); };
     wc.on('did-navigate', (e, url) => { v.hushed = false; hush(); wc.setZoomFactor(zoom); moved(url); });
@@ -298,7 +303,7 @@ function adopt(id, win, alone, jar) {
     wc.on('render-process-gone', (e, d) => { drop_questions(v); if (d.reason !== 'clean-exit') say(`fail ${id} The page crashed.`); });
     wc.on('update-target-url', (e, url) => { v.link = url; hover(v); });
     wc.on('cursor-changed', (e, type) => { v.cursor = type === 'hand' ? 1 : type === 'text' ? 2 : 0; hover(v); });
-    wc.on('enter-html-full-screen', () => { win.setContentSize(width, height); say(`full ${id} 1`); });
+    wc.on('enter-html-full-screen', () => { const s = screen_of(v) || scr; win.setContentSize(s.width, s.height); say(`full ${id} 1`); });
     wc.on('leave-html-full-screen', () => say(`full ${id} 0`));
     wc.on('audio-state-changed', e => say(`sound ${id} ${+e.audible}`));
     wc.on('found-in-page', (e, r) => { if (r.finalUpdate) say(`found ${id} ${r.matches}`); });
@@ -318,10 +323,10 @@ function adopt(id, win, alone, jar) {
         if (disposition === 'background-tab') { if (web(url)) say(`open-behind ${id} ${url}`); return { action: 'deny' }; }
         if (to_jar(v, url)) return { action: 'deny' };
         // It stays tied to the page that opened it: sign-in windows report back that way.
-        return { action: 'allow', overrideBrowserWindowOptions: { show: false, frame: false, fullscreenable: false, width, height, webPreferences: prefs(wc.session) } };
+        return { action: 'allow', overrideBrowserWindowOptions: { show: false, frame: false, fullscreenable: false, width: scr.width, height: scr.height, webPreferences: prefs(wc.session) } };
     });
-    wc.on('did-create-window', (made, d) => { const n = ++popups; made.setContentSize(width, height); adopt(n, made, alone, jar); say(`popup ${id} ${n} ${d.url || 'about:blank'}`); });
-    win.on('closed', () => { if (views.get(id) === v) { views.delete(id); drop_questions(v); if (active === v) active = null; say(`ext-close ${id}`); } });
+    wc.on('did-create-window', (made, d) => { const n = ++popups; made.setContentSize(scr.width, scr.height); adopt(n, made, alone, jar); say(`popup ${id} ${n} ${d.url || 'about:blank'}`); });
+    win.on('closed', () => { if (views.get(id) === v) { views.delete(id); drop_questions(v); gone(v); say(`ext-close ${id}`); } });
     // Chromium's own dialogs would be bare windows on the desktop.
     try {
         wc.debugger.attach('1.3');
@@ -336,11 +341,11 @@ function adopt(id, win, alone, jar) {
         passkeys.dress(v);
         watch_kids(v, null);
     } catch { }
-    if (active !== v) wc.stopPainting();
+    if (!screen_of(v)) wc.stopPainting();
     return v;
 }
 
-function hover(v) { if (v === active) say(`hover ${v.id} ${v.link ? 1 : v.cursor || 0} ${v.link || ''}`); }
+function hover(v) { if (screen_of(v)) say(`hover ${v.id} ${v.link ? 1 : v.cursor || 0} ${v.link || ''}`); }
 
 async function icon(v, urls) {
     for (const url of urls.slice(0, 4)) try {
@@ -623,11 +628,13 @@ if (u && user) put(u, user);
 if (p && pass) put(p, pass);`;
 
 function show(v) {
-    if (active === v) return;
-    if (active && !active.wc.isDestroyed()) { let_all_go(active); active.wc.stopPainting(); }
-    active = v;
-    fresh = null;
-    if (v) { v.win.setContentSize(width, height); v.wc.startPainting(); v.wc.invalidate(); }
+    if (scr.active === v) return;
+    if (scr.active && !scr.active.wc.isDestroyed()) { let_all_go(scr.active); scr.active.wc.stopPainting(); }
+    // A page is in one window only.
+    if (v) gone(v);
+    scr.active = v;
+    scr.fresh = null;
+    if (v) { v.win.setContentSize(scr.width, scr.height); v.wc.startPainting(); v.wc.invalidate(); }
 }
 
 /* ---- web push, see push.js ---- */
@@ -668,8 +675,9 @@ function run(line) {
     if (leaving || guard.line(verb, rest)) return;
     if (verb.startsWith('push') && push.line(verb, rest)) return;
     switch (verb) {
-        case 'ack': waiting = false; send(); return;
-        case 'size': { const [w, h] = rest.split(' ').map(Number); width = Math.min(Math.max(w || 1, 50), MAX_W); height = Math.min(Math.max(h || 1, 50), MAX_H); if (active) active.win.setContentSize(width, height); return; }
+        case 'ack': { const s = screens[+rest] || screens[0]; s.waiting = false; send(s); return; }
+        case 'screen': { const s = screens[+rest]; if (!s || s === scr) return; if (scr.active && !scr.active.wc.isDestroyed()) let_all_go(scr.active); scr = s; if (s.active) s.active.wc.focus(); return; }
+        case 'size': { const [w, h] = rest.split(' ').map(Number); scr.width = Math.min(Math.max(w || 1, 50), MAX_W); scr.height = Math.min(Math.max(h || 1, 50), MAX_H); if (scr.active) scr.active.win.setContentSize(scr.width, scr.height); return; }
         case 'zoom': zoom = Math.min(Math.max(parseFloat(rest) || 1, 0.25), 5); for (const v of views.values()) v.wc.setZoomFactor(zoom); return;
         case 'dark': dark = rest === '1'; nativeTheme.themeSource = dark ? 'dark' : 'system'; return;
         case 'passkeys': passkeys.allow(+rest || 0); return;
@@ -707,7 +715,7 @@ function run(line) {
         case 'drop-jar': {
             const n = +rest;
             if (!(n > 0)) return;
-            for (const v of [...views.values()]) if (v.jar === n) { views.delete(v.id); drop_questions(v); if (active === v) active = null; v.win.destroy(); }
+            for (const v of [...views.values()]) if (v.jar === n) { views.delete(v.id); drop_questions(v); gone(v); v.win.destroy(); }
             const s = home(n);
             // Chromium holds the folder open while it runs, so it is emptied rather than deleted.
             s.clearData().then(() => s.clearCache()).then(() => s.cookies.flushStore()).catch(() => { });
@@ -734,7 +742,7 @@ function run(line) {
     if (place) {
         if (!id) return;
         const jar = +(place[2] || 0);
-        if (v && !v.alone && v.jar !== jar) { views.delete(id); drop_questions(v); if (active === v) active = null; v.win.destroy(); v = null; }
+        if (v && !v.alone && v.jar !== jar) { views.delete(id); drop_questions(v); gone(v); v.win.destroy(); v = null; }
         v ||= open(id, place[1] === '-private', jar);
         v.guard.fresh = true;
         way.then(() => v.wc.isDestroyed() || v.wc.loadURL(arg)).catch(() => { });
@@ -744,7 +752,7 @@ function run(line) {
     const n = arg.split(' ').map(Number), wc = v.wc;
     if (verb === 'down' || verb === 'key' || verb === 'text') guard.touched(v);
     switch (verb) {
-        case 'close': views.delete(id); drop_questions(v); if (active === v) active = null; v.win.destroy(); return;
+        case 'close': views.delete(id); drop_questions(v); gone(v); v.win.destroy(); return;
         case 'back': wc.navigationHistory.goBack(); return;
         case 'forward': wc.navigationHistory.goForward(); return;
         case 'reload': wc.reload(); return;

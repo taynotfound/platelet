@@ -32,6 +32,8 @@ pub enum Status {
     /// A site written in Blood, held by the tab.
     Site
     Failed { why: str }
+    /// Another window shows this tab.
+    Away
 }
 
 @derive(Copy, Eq)
@@ -218,6 +220,17 @@ pub struct Shown { pub id: ui.ImageId, pub size: platelet.layout.PictureSize }
 
 pub struct App {
     pub tabs: Vec<Tab> = [Tab { id: 1 }]
+    /// The window at work, and the state of the others. See pane.blood.
+    pub win: Win = Win {}
+    pub panes: Vec<Pane> = []
+    lost: bool = false
+    /// The window that was last used. Whatever is not about one of them in particular happens in this one.
+    pub key: Win = Win {}
+    pub seqs: u64 = 0
+    /// Site pictures as pixels, for windows that open later.
+    pub face_pixels: Vec<FacePixels> = []
+    /// The pointer's shape the window was last told.
+    pub cursor: u32 = 0
     pub active: u64 = 0
     pub next_id: u64 = 2
     /// The active tab's page; the only one in memory.
@@ -531,6 +544,10 @@ pub enum Msg {
     SkipMedia
     Update { what: UpdateStep }
     Report { what: ReportStep }
+    /// One more window over the same tabs, one of them closed, and a tab fetched from another.
+    NewWindow
+    WindowGone
+    ShowHere
     Outside { yes: bool }
     LeaveFull
     FullWindow
@@ -754,7 +771,7 @@ fn App.drop_page(mut a: App) {
     a.list = ui.VList.from(1, 0, [], [], 1.0, 0.0)
     a.jobs = []
     a.pending = 0
-    a.seq += 1
+    a.new_seq()
     a.menu = .None
     a.framed = false
     a.hover = 0
@@ -808,6 +825,7 @@ fn App.tell(mut a: App, line: str) {
 /// Brings a new engine process up to date.
 fn App.greet(mut a: App) {
     a.out = []
+    if a.win.n > 0 { a.out.push("screen ${a.win.n}") }
     a.tabs_moved = true
     a.tabs_told = ""
     a.addons.asks = []
@@ -918,7 +936,7 @@ fn App.thin(mut a: App) {
         let pair = a.pair_of(a.tabs[a.active].id)
         for i in 0..a.tabs.len() {
             let t = a.tabs[i]
-            if !t.live || t.media || t.loud || i == a.active || t.id == a.pip || pair == .Some(i) || a.now < t.asked || a.now < if must { t.stays_must } else { t.stays } || !must && (t.pinned || a.listens(i)) { continue }
+            if !t.live || t.media || t.loud || a.in_front(i) || t.id == a.pip || pair == .Some(i) || a.now < t.asked || a.now < if must { t.stays_must } else { t.stays } || !must && (t.pinned || a.listens(i)) { continue }
             let asks = false
             for q in a.questions { if q.tab == t.id { asks = true } }
             if !asks && (old == a.tabs.len() || t.used < a.tabs[old].used) { old = i }
@@ -953,6 +971,8 @@ fn App.go_full(mut a: App) {
     }
     // Only one of the two draws at a time.
     if a.tabs[t].media { if a.helper is .On { a.out.push("show 0") } } else if a.media is .On { a.media_out.push("show 0") }
+    // An engine that started after this window opened has not heard its size.
+    if a.panes.len() > 0 { a.push_size() }
     let line = a.show_line()
     a.tell(line)
     a.use_zoom()
@@ -1454,6 +1474,7 @@ pub fn App.visit(mut a: App, asked: str) {
 fn App.leave_tab(mut a: App) { a.tabs[a.active].scroll = a.list.offset() }
 
 fn App.pick(mut a: App, ix: u64) {
+    if ix < a.tabs.len() && ix == a.active && a.status is .Away { a.show_here(); return }
     if ix >= a.tabs.len() || ix == a.active { return }
     a.leave_tab()
     a.active = ix
@@ -1532,6 +1553,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => platelet.web.in_passing(verb), .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
     // Timers and engines speak up at any moment. That closes no menu and ends no typing.
     let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
+    // Clocks belong to no window, and the one used last hears them.
+    if clockwork { a.attend(a.key) } else if !passing { a.key = a.win }
     if !passing && !clockwork { a.editing = false; a.tabs_moved = true }
     if !clockwork { a.tab_menu = .None }
     // Whoever goes somewhere wants to type there next. The bar lets go at once, or a password meant for
@@ -1590,7 +1613,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.find.open { a.close_find(); return }
             if a.sorting { a.sorting = false; a.mover = 0; return }
             if a.status is .Web { a.tell("stop ${a.tabs[a.active].id}"); a.tabs[a.active].percent = 100; return }
-            a.seq += 1
+            a.new_seq()
             a.pending = 0
             a.jobs = []
             if a.status is .Loading { a.status = .Failed { why: "Loading was stopped." } }
@@ -1983,6 +2006,7 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     a.pip = 0
     a.cut_fetches(false)
     for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
+    a.others_blank(false)
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }
     if never_ran { a.toast = "The full engine could not start. Pages open in the light engine only." }

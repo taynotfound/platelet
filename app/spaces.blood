@@ -25,7 +25,7 @@ pub fn App.retire(mut a: App) {
         if a.tabs[i].seen == 0 { a.tabs[i].seen = a.now }
         let t = a.tabs[i]
         let old = a.now >= t.seen + a.tab_age * 86400
-        let stays = !old || i == a.active || t.id == pair || t.id == a.pip || t.pinned || t.alone || t.loud || (t.live && t.media)
+        let stays = !old || a.in_front(i) || t.id == pair || t.id == a.pip || t.pinned || t.alone || t.loud || (t.live && t.media)
         go.push(!stays)
         if !stays { n += 1 }
     }

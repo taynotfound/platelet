@@ -20,7 +20,8 @@ struct Link {
     going: u32 = 0
     /// The engine is to use the graphics card. It learns that from a file, as it has to know before it hears anything.
     graphics: bool = false
-    cursor: u32 = 0
+    /// The window the last lines were about, as the engine was told.
+    whose: str = ""
 }
 
 fn work(jobs: std.sync.Channel<platelet.net.Job>, replies: std.sync.Channel<platelet.net.Reply>) needs { http.Client, std.tasks.Tasks, std.sys.Fs } {
@@ -73,6 +74,7 @@ fn Link.close(mut l: Link) needs { std.sys.Fs } {
     shut(mut l.waiting)
     shut(mut l.wire)
     shut(mut l.frames)
+    l.whose = ""
     l.unread.clear()
     l.pixels = std.bytes.Bytes.with_capacity(0)
 }
@@ -146,7 +148,7 @@ fn Link.send(l: Link, line: str) needs { std.sys.Fs } {
 
 /// Reads frame `buffer` into `pixels`.
 fn Link.fetch(mut l: Link, buffer: u64, w: u64, h: u64) -> bool needs { std.sys.Fs } {
-    if w == 0 || h == 0 || w > 4096 || h > 2304 || buffer > 3 { return false }
+    if w == 0 || h == 0 || w > 4096 || h > 2304 || buffer > 9 { return false }
     if l.frames < 0 {
         let fd = std.sys.Fs.open("${l.dir}/frames", .Read) catch { _ => return false }
         l.frames = std.os.into_raw(move fd)
@@ -163,17 +165,27 @@ fn Link.fetch(mut l: Link, buffer: u64, w: u64, h: u64) -> bool needs { std.sys.
     l.pixels.len() == size
 }
 
-fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state.Msg>) {
-    let title = if a.status is .Home { "Platelet".clone() } else { "${a.tabs[a.active].title} - Platelet" }
+fn title_of(a: platelet.state.App, home: bool, tab: u64) -> str {
+    let title = if home || tab >= a.tabs.len() { "Platelet".clone() } else { "${a.tabs[tab].title} - Platelet" }
     if !a.profile.is_empty() { title.push(" (${a.profile})") }
-    sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+    title
+}
+
+fn declare(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platelet.state.Msg>, w: platelet.state.Win, title: str) {
+    sh.window_with(w, title, ui.app.WindowSpec {
         kind: .Standard { initial_size: if a.little { ui.app.Size { w: 960.0, h: 700.0 } } else { ui.app.Size { w: 1100.0, h: 760.0 } }, min: .Some(ui.app.Size { w: 480.0, h: 360.0 }) }
         theme: if a.dark { .Dark } else { .Light }
     })
     sh.on_change { info => platelet.state.Msg.Resized { info } }
-    if a.fetching(false) || a.fetching(true) { sh.on_close(.Part) }
+    // One of several goes alone. The last one takes the browser with it.
+    if a.panes.len() > 0 { sh.on_close(.WindowGone) } else if a.fetching(false) || a.fetching(true) { sh.on_close(.Part) }
+}
+
+fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platelet.state.Msg>) {
+    declare(a, mut sh, a.win, title_of(a, a.status is .Home, a.active))
+    for p in a.panes { declare(a, mut sh, p.win, title_of(a, p.status is .Home, a.tab_of(p.tab) ?? a.tabs.len())) }
     // Replies arrive on a channel, so look for them often while any are due, and never otherwise.
-    if a.pending > 0 || a.chores_due > a.chores.len() { sh.every("net", std.time.millis(30), .Tick) }
+    if a.waits_for_pages() || a.chores_due > a.chores.len() { sh.every("net", std.time.millis(30), .Tick) }
     if a.todo.len() > 0 { sh.every("todo", std.time.millis(1), .Tick) }
     if a.moving > 0 { sh.every("moving", std.time.seconds(1), .Tick) }
     // Looks after sleeping tabs and unsaved history.
@@ -196,8 +208,9 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
     if !a.toast.is_empty() { sh.every("toast", std.time.seconds(4), .ToastGone) }
 }
 
-fn take(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.state.Msg>, move reply: platelet.net.Reply) needs { ui.WindowHost } {
-    if reply.seq != a.seq { return }
+fn take(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, move reply: platelet.net.Reply) needs { ui.WindowHost } {
+    // Whichever window asked for it.
+    if !a.attend_seq(reply.seq) { return }
     a.pending = if a.pending > 0 { a.pending - 1 } else { 0 }
     let platelet.net.Reply { got, .. } = move reply
     match move got {
@@ -208,7 +221,7 @@ fn take(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
         .Site { code, look } => a.accept_site(move code, move look)
         .Picture { ix, w, h, rgba } => {
             let id = ui.ImageId.none()
-            let _ = r.with_window(ui.app.MAIN) { mut sh => id = sh.upload_image(rgba, w.to_u64(), h.to_u64()) }
+            let _ = r.with_window(a.win) { mut sh => id = sh.upload_image(rgba, w.to_u64(), h.to_u64()) }
             if !id.is_none() { a.accept_picture(ix, id, w, h) }
         }
     }
@@ -227,8 +240,18 @@ fn lay_out(a: platelet.state.App, sh: ui.Window, width: f32) -> platelet.layout.
     platelet.layout.build(a.page, a.sizes, width) { s, size, face => sh.measure_text(s, size, face, "") }
 }
 
+/// Sends the lines. Whose window they are about goes ahead of them where that changes.
+fn Link.send_all(mut l: Link, move lines: Vec<str>) needs { std.sys.Fs } {
+    let whose = ""
+    for line in lines {
+        if line.starts_with("screen ") { whose = line.clone(); continue }
+        if !whose.is_empty() && whose != l.whose { l.send(whose); l.whose = whose.clone() }
+        l.send(line)
+    }
+}
+
 /// Exchanges lines and pictures with the full engine.
-fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
     let changed = false
     let ready = std.mem.replace(mut a.ready, false)
     if a.helper is .Starting && l.wire < 0 {
@@ -256,11 +279,11 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.s
         for line in lines { if event(mut a, mut r, mut l, line) { changed = true } }
     }
     a.tell_tabs()
-    for line in move std.mem.take(mut a.out) { l.send(line) }
+    l.send_all(move std.mem.take(mut a.out))
     if a.paste {
         a.paste = false
         let text = ""
-        let _ = r.with_window(ui.app.MAIN) { mut sh => text = sh.clipboard_read() ?? "" }
+        let _ = r.with_window(a.win) { mut sh => text = sh.clipboard_read() ?? "" }
         let beside = a.aside.keys && a.aside_on()
         if (beside || a.status is .Web) && !text.is_empty() && text.len() < 100_000 {
             let line = "paste ${if beside { platelet.aside.ID } else { a.tabs[a.active].id }} ${platelet.web.escape(text)}"
@@ -268,16 +291,16 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.s
         }
     }
     let want = if a.status is .Web { a.hover } else { 0 }
-    if want != l.cursor {
-        l.cursor = want
+    if want != a.cursor {
+        a.cursor = want
         let shape = if want == 1 { ui.PointerCursor.Pointer } else if want == 2 { ui.PointerCursor.Text } else { ui.PointerCursor.Default }
-        let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_cursor(shape) }
+        let _ = r.with_window(a.win) { mut sh => let _ = sh.set_cursor(shape) }
     }
     changed
 }
 
 /// The same with the engine for calls. The first start fetches Widevine, so it may take a while.
-fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
     let changed = false
     let ready = std.mem.replace(mut a.media_ready, false)
     if a.media is .Starting && l.wire < 0 {
@@ -295,7 +318,7 @@ fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, plat
         return true
     }
     if move got is .Some(lines) { for line in lines { if event(mut a, mut r, mut l, line) { changed = true } } }
-    for line in move std.mem.take(mut a.media_out) { l.send(line) }
+    l.send_all(move std.mem.take(mut a.media_out))
     changed
 }
 
@@ -317,13 +340,13 @@ fn trade_push(mut a: platelet.state.App, mut l: Link, dirs: std.sync.Channel<str
 }
 
 /// Takes one line from an engine; frames of the tab in front go to the window.
-fn event(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.state.Msg>, mut l: Link, line: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, line: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let e = platelet.web.parse(line)
     if e is .AsideFrame { id, buffer, w, h } {
         let mine = id == platelet.aside.ID && a.aside_on() && !a.aside.told.is_empty() && buffer < 2 && l.fetch(buffer + 2, w, h)
         if mine {
             if ui.ExternalSlot.new(platelet.view.ASIDE_SLOT) is .Some(slot) {
-                let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.upload_external(slot, l.pixels.view_of(), w, h, .Bgra8) }
+                let _ = r.with_window(a.win) { mut sh => let _ = sh.upload_external(slot, l.pixels.view_of(), w, h, .Bgra8) }
             }
             a.aside.framed = true
         }
@@ -331,14 +354,16 @@ fn event(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.s
         return mine
     }
     if e is .Frame { id, buffer, w, h } {
+        if a.shown_in(id) is .Some(w1) { a.attend(w1) }
         let mine = a.status is .Web && a.tabs[a.active].id == id && l.fetch(buffer, w, h)
         if mine {
             if ui.ExternalSlot.new(platelet.view.SLOT) is .Some(slot) {
-                let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.upload_external(slot, l.pixels.view_of(), w, h, .Bgra8) }
+                let _ = r.with_window(a.win) { mut sh => let _ = sh.upload_external(slot, l.pixels.view_of(), w, h, .Bgra8) }
             }
             a.framed = true
         }
-        l.send("ack")
+        a.attend(a.key)
+        l.send("ack ${if buffer < 4 { 0u64 } else { (buffer - 2) / 2 }}")
         return mine
     }
     a.accept_event(move e)
@@ -370,7 +395,7 @@ fn measure_note(a: platelet.state.App, sh: ui.Window) -> platelet.state.Laid nee
 
 /// The side panel's part of a turn: the engine is kept in step, and the note is read, laid out
 /// and written.
-fn tend_aside(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.state.Msg>) -> bool needs { ui.WindowHost, std.sys.Fs } {
+fn tend_aside(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let before = a.toast.len() + a.aside.hand.len()
     a.aside_sync()
     let changed = before != a.toast.len() + a.aside.hand.len()
@@ -390,14 +415,14 @@ fn tend_aside(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, plate
     if a.aside.paste {
         a.aside.paste = false
         let text = ""
-        let _ = r.with_window(ui.app.MAIN) { mut sh => text = sh.clipboard_read() ?? "" }
+        let _ = r.with_window(a.win) { mut sh => text = sh.clipboard_read() ?? "" }
         a.aside_paste(text)
         changed = true
     }
     if !a.aside.restyle.on { a.note_follows() }
     if a.aside.stale || a.aside.click is .Some(_) || a.aside_inner() - 36.0 != a.aside.rows_for {
         let laid = platelet.state.Laid {}
-        let _ = r.with_window(ui.app.MAIN) { mut sh => laid = measure_note(a, sh) }
+        let _ = r.with_window(a.win) { mut sh => laid = measure_note(a, sh) }
         a.note_laid(move laid)
         changed = true
     }
@@ -405,8 +430,78 @@ fn tend_aside(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, plate
     changed
 }
 
+/// Sends off what the window at work asked for.
+fn send_jobs(mut a: platelet.state.App, w: Wires) needs { std.sys.Fs } {
+    for job in move std.mem.take(mut a.jobs) {
+        // The light engine knows no way but the direct one. A page of its may still be open from before.
+        if a.routed() {
+            a.pending = if a.pending > 0 { a.pending - 1 } else { 0 }
+            if !(job.want is .Picture { .. }) { a.accept_failure("The light engine cannot use a proxy. Nothing was sent.") }
+            continue
+        }
+        job.signal = a.signal_on
+        let host = platelet.url.host(a.tabs[a.active].url)
+        // One the reader went on to is not looked up again.
+        if !a.decided("danger", platelet.url.host(job.url), false) { job.bad = a.bad_file() }
+        if !a.ads_here() { job.trackers = a.tracker_file() }
+        job.page = host
+        // Addresses at home are fetched by a worker of their own. A page from elsewhere cannot send its pictures there.
+        if platelet.url.local(platelet.url.host(job.url)) && (!(job.want is .Picture { .. }) || platelet.url.local(platelet.url.host(job.page))) { let _ = w.near.try_send(move job) }
+        else if !(job.want is .Picture { .. }) { let _ = w.pages.try_send(move job) } else { let _ = w.pictures.try_send(move job) }
+    }
+}
+
+/// The part of a turn that each window goes through: icons and wallpaper, layout, and textures to free.
+fn tend_window(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let changed = false
+    while a.faces.len() < a.face_pixels.len() {
+        let at = a.faces.len()
+        let id = ui.ImageId.none()
+        let _ = r.with_window(a.win) { mut sh => id = sh.upload_image(a.face_pixels[at].rgba, 32, 32) }
+        a.faces.push(platelet.state.Face { host: a.face_pixels[at].host.clone(), id })
+        changed = true
+    }
+    if a.size != a.size_told {
+        a.size_told = a.size
+        let _ = r.with_window(a.win) { mut sh => let _ = sh.set_ui_scale(a.size * 10) }
+        a.rescale(a.screen)
+        changed = true
+    }
+    a.want_backdrop()
+    if std.mem.replace(mut a.new_backdrop, Option<platelet.state.Raster>.None) is .Some(b) {
+        let id = ui.ImageId.none()
+        let _ = r.with_window(a.win) { mut sh => id = sh.upload_image(b.rgba, b.w.to_u64(), b.h.to_u64()) }
+        a.backdrop_id = id
+        a.backdrop_w = b.w.to_f32()
+        a.backdrop_h = b.h.to_f32()
+        changed = true
+    }
+    if a.stale && a.status is .Ready {
+        let width = a.column()
+        let fresh = platelet.layout.Layout {}
+        let _ = r.with_window(a.win) { mut sh =>
+            fresh = lay_out(a, sh, width)
+        }
+        let view_h = a.page_h()
+        a.accept_layout(move fresh, view_h)
+        changed = true
+    }
+    if a.pick is .Some(p) {
+        a.pick = .None
+        let at: u64 = 0
+        let _ = r.with_window(a.win) { mut sh => at = find_letter(a, sh, p) }
+        a.pick_letter(p, at)
+        changed = true
+    }
+    if a.dead.len() > 0 {
+        let dead = std.mem.take(mut a.dead)
+        let _ = r.with_window(a.win) { mut sh => for id in dead { sh.release_image(id) } }
+    }
+    changed
+}
+
 /// Everything between two frames: send out new work, take replies in, lay out, free textures.
-fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.state.Msg>, mut l: Link, mut l2: Link, mut l3: Link, w: Wires) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, mut l2: Link, mut l3: Link, w: Wires) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
     // The wallpaper may have changed; looking costs a small file or two, and only while in use.
     if a.now >= a.tint.asked + 30 { a.ask_tint() }
@@ -431,24 +526,10 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
             .Err(_) => break
         }
     }
+    a.mend()
     a.hold_steer()
-    for job in move std.mem.take(mut a.jobs) {
-        // The light engine knows no way but the direct one. A page of its may still be open from before.
-        if a.routed() {
-            a.pending = if a.pending > 0 { a.pending - 1 } else { 0 }
-            if !(job.want is .Picture { .. }) { a.accept_failure("The light engine cannot use a proxy. Nothing was sent.") }
-            continue
-        }
-        job.signal = a.signal_on
-        let host = platelet.url.host(a.tabs[a.active].url)
-        // One the reader went on to is not looked up again.
-        if !a.decided("danger", platelet.url.host(job.url), false) { job.bad = a.bad_file() }
-        if !a.ads_here() { job.trackers = a.tracker_file() }
-        job.page = host
-        // Addresses at home are fetched by a worker of their own. A page from elsewhere cannot send its pictures there.
-        if platelet.url.local(platelet.url.host(job.url)) && (!(job.want is .Picture { .. }) || platelet.url.local(platelet.url.host(job.page))) { let _ = w.near.try_send(move job) }
-        else if !(job.want is .Picture { .. }) { let _ = w.pages.try_send(move job) } else { let _ = w.pictures.try_send(move job) }
-    }
+    for w1 in a.windows() { a.attend(w1); send_jobs(mut a, w) }
+    a.attend(a.key)
     if tend_aside(mut a, mut r) { changed = true }
     let later: Vec<platelet.chores.Chore> = []
     for c in move std.mem.take(mut a.chores) { if a.steer_waits() && platelet.chores.outward(c) { later.push(move c) } else {
@@ -465,76 +546,42 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
     for f in move std.mem.take(mut a.new_faces) {
         let raw = std.enc.base64_decode_vec(std.bytes.of_str(f.1), .Standard) catch { _ => continue }
         if raw.len() != 4096 { continue }
-        let id = ui.ImageId.none()
-        let _ = r.with_window(ui.app.MAIN) { mut sh => id = sh.upload_image(raw, 32, 32) }
-        if !id.is_none() { a.faces.push(platelet.state.Face { host: f.0.clone(), id }); changed = true }
+        a.face_pixels.push(platelet.state.FacePixels { host: f.0.clone(), rgba: raw })
+        changed = true
     }
     if a.dns != a.dns_told {
         a.dns_told = a.dns.clone()
         let to = a.dns.clone()
         std.sync.Shared.with_mutex<str, ()>(w.asked, |mut s: str| -> () { s = to.clone() })
     }
-    if a.size != a.size_told {
-        a.size_told = a.size
-        let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ui_scale(a.size * 10) }
-        a.rescale(a.screen)
-        changed = true
-    }
-    a.want_backdrop()
-    if std.mem.replace(mut a.new_backdrop, Option<platelet.state.Raster>.None) is .Some(b) {
-        let id = ui.ImageId.none()
-        let _ = r.with_window(ui.app.MAIN) { mut sh => id = sh.upload_image(b.rgba, b.w.to_u64(), b.h.to_u64()) }
-        a.backdrop_id = id
-        a.backdrop_w = b.w.to_f32()
-        a.backdrop_h = b.h.to_f32()
-        changed = true
-    }
     a.retire()
     a.doze()
     a.trade()
     a.remember()
-    if a.stale && a.status is .Ready {
-        let width = a.column()
-        let fresh = platelet.layout.Layout {}
-        let _ = r.with_window(ui.app.MAIN) { mut sh =>
-            fresh = lay_out(a, sh, width)
-        }
-        let view_h = a.page_h()
-        a.accept_layout(move fresh, view_h)
-        changed = true
-    }
-    if a.pick is .Some(p) {
-        a.pick = .None
-        let at: u64 = 0
-        let _ = r.with_window(ui.app.MAIN) { mut sh => at = find_letter(a, sh, p) }
-        a.pick_letter(p, at)
-        changed = true
-    }
     if a.copy is .Some(text) {
         let done = false
-        let _ = r.with_window(ui.app.MAIN) { mut sh => done = sh.clipboard_write(text) }
+        let _ = r.with_window(a.win) { mut sh => done = sh.clipboard_write(text) }
         if !done { a.toast = "The clipboard could not be reached."; changed = true }
         a.copy = .None
     }
     if a.lent_until > 0 && a.now >= a.lent_until {
         let there = ""
-        let _ = r.with_window(ui.app.MAIN) { mut sh => there = sh.clipboard_read() ?? "" }
-        if a.take_back(there) { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.clipboard_write("") } }
+        let _ = r.with_window(a.win) { mut sh => there = sh.clipboard_read() ?? "" }
+        if a.take_back(there) { let _ = r.with_window(a.win) { mut sh => let _ = sh.clipboard_write("") } }
     }
     if a.paste_look {
         a.paste_look = false
         let text = ""
-        let _ = r.with_window(ui.app.MAIN) { mut sh => text = sh.clipboard_read() ?? "" }
+        let _ = r.with_window(a.win) { mut sh => text = sh.clipboard_read() ?? "" }
         a.form.look_why = if a.take_look(text) { "" } else { "There is no look on the clipboard." }
         changed = true
     }
-    if a.dead.len() > 0 {
-        let dead = std.mem.take(mut a.dead)
-        let _ = r.with_window(ui.app.MAIN) { mut sh => for id in dead { sh.release_image(id) } }
-    }
-    if changed { r.invalidate(ui.app.MAIN) }
+    // What every window needs of its own: pictures lie with the window that shows them.
+    for w1 in a.windows() { a.attend(w1); if tend_window(mut a, mut r) { changed = true } }
+    a.attend(a.key)
+    if changed { for w1 in a.windows() { r.invalidate(w1) } }
     let at = match a.typing_spot() { .Some(r1) => ui.ImeCursor.at(r1, 0, 0), .None => ui.ImeCursor.inactive() }
-    let _ = r.with_window(ui.app.MAIN) { mut sh => sh.set_ime_spot(at) }
+    let _ = r.with_window(a.win) { mut sh => sh.set_ime_spot(at) }
 }
 
 /// Reads the saved settings and finds the folders Platelet uses.
@@ -637,12 +684,12 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
 }
 
 /// Plays the steps that are due. False once the script ends the run.
-fn play(steps: Vec<platelet.script.Step>, mut next: u64, began: u64, mut r: ui.app.Runner<ui.app.Main, platelet.state.Msg>) -> bool needs { ui.WindowHost, std.sys.Clock } {
+fn play(steps: Vec<platelet.script.Step>, mut next: u64, began: u64, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>) -> bool needs { ui.WindowHost, std.sys.Clock } {
     let ms = (std.sys.Clock.now() - began) / 1_000_000
     while next < steps.len() && steps[next].at <= ms {
         match steps[next].what {
-            .Event { kind, mods, a, b } => { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.post_event(kind, mods, a, b) } }
-            .Shot { path } => { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.screenshot(path) } }
+            .Event { kind, mods, a, b } => { let _ = r.with_window(platelet.state.Win {}) { mut sh => let _ = sh.post_event(kind, mods, a, b) } }
+            .Shot { path } => { let _ = r.with_window(platelet.state.Win {}) { mut sh => let _ = sh.screenshot(path) } }
             .Quit => return false
         }
         next += 1
@@ -652,7 +699,7 @@ fn play(steps: Vec<platelet.script.Step>, mut next: u64, began: u64, mut r: ui.a
 
 fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, steps: Vec<platelet.script.Step>) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
     let scripted = steps.len() > 0
-    let r = if scripted { ui.app.Runner.open_headless<ui.app.Main, platelet.state.Msg>(.Scale1x) } else { ui.app.Runner.open<ui.app.Main, platelet.state.Msg>() }
+    let r = if scripted { ui.app.Runner.open_headless<platelet.state.Win, platelet.state.Msg>(.Scale1x) } else { ui.app.Runner.open<platelet.state.Win, platelet.state.Msg>() }
     defer r.close()
     let l = Link {}
     let l2 = Link { tag: "calls" }
@@ -700,25 +747,25 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     // that, and an engine it needs is started.
     turn(mut a, mut r, mut l, mut l2, mut l3, w)
     let told = platelet.speak.Told { caret: (0, 0, 0) }
-    while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }) {
+    while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }, { mut s, id => s.attend(id) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, w)
         let reader = ui.host_capabilities().has(ui.CAP_A11Y)
         if reader || told.reader {
             let host: u64 = 0
-            let _ = r.with_window(ui.app.MAIN) { mut sh => host = sh.host_handle() }
+            let _ = r.with_window(a.win) { mut sh => host = sh.host_handle() }
             platelet.speak.page(mut a, mut told, host, reader)
         }
         if reader {
             let now = platelet.speak.now(a)
             if now != a.spoken {
-                if !now.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = sh.a11y_announce(now, true) } } }
+                if !now.is_empty() { let _ = r.with_window(a.win) { mut sh => { let _ = sh.a11y_announce(now, true) } } }
                 a.spoken = now
             }
         }
         if a.parted() { break }
         let bar = a.bar_h()
-        if bar != bar_was { bar_was = bar; a.push_size(); r.invalidate(ui.app.MAIN) }
-        if std.mem.replace(mut a.knock, false) { answer_door(mut a); r.invalidate(ui.app.MAIN) }
+        if bar != bar_was { bar_was = bar; a.push_size(); r.invalidate(a.win) }
+        if std.mem.replace(mut a.knock, false) { answer_door(mut a); r.invalidate(a.win) }
         for t in std.mem.replace(mut a.told, []) {
             let fd = std.os.from_raw(t.fd)
             std.sys.Fs.write_all(fd, std.bytes.of_str(t.text)) catch { _ => {} }
@@ -738,7 +785,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
             let before = come_back(mut a)
             a.open_first(url, before)
             a.tabs_moved = true
-            r.invalidate(ui.app.MAIN)
+            r.invalidate(a.win)
         }
         if scripted && !play(steps, mut next, began, mut r) { break }
     }
