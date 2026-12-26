@@ -12,7 +12,7 @@ No new features, only fixes:
 
 - Touch screens
 - Screen readers in pages of the full engine
-- Updates through GitHub releases
+- Dark pages without the loss of speed on pages that change all the time
 
 ## Later
 

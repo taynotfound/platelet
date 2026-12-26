@@ -39,6 +39,8 @@ VARIANTS = {
     "platelet-awake": ("platelet", None, False),
     "platelet-full": ("platelet", "full", True),
     "platelet-full-awake": ("platelet", "full", False),
+    # Light pages stay light, as in the other browsers. Only for Speedometer.
+    "platelet-light": ("platelet", None, True),
     "firefox": ("firefox", None, None),
     "zen": ("zen", None, None),
     "chromium": ("chromium", None, None),
@@ -174,6 +176,7 @@ def watch(before, title, started, limit):
 class Browser:
     def __init__(self, variant, args):
         self.kind, self.engine, self.sleep = VARIANTS[variant]
+        self.light = variant == "platelet-light"
         self.args = args
         self.root = tempfile.mkdtemp(prefix="bench-")
         self.env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY",)}
@@ -191,6 +194,8 @@ class Browser:
             folder = os.path.join(self.env["XDG_CONFIG_HOME"], "platelet")
             os.makedirs(folder, exist_ok=True)
             lines = ["setup 1", "tint platelet", f"sleep {int(self.sleep)}"]
+            if self.light:
+                lines.append("dark 0")
             if self.engine:
                 lines += [f"{self.engine} 127.0.0.{i + 1}" for i in range(len(PAGES))]
             with open(os.path.join(folder, "settings"), "w") as f:
@@ -458,7 +463,9 @@ def main():
             ]
             if args.live and VARIANTS[variant][1] is None:
                 steps.append(("live sites", lambda: five_tabs(variant, args, res, "live", LIVE, None)))
-            if speed and variant in ("platelet", "firefox", "zen", "chromium"):
+            if variant == "platelet-light":
+                steps.clear()
+            if speed and variant in ("platelet", "platelet-light", "firefox", "zen", "chromium"):
                 steps.append(("speedometer", lambda: speedometer(variant, args, res, speed.server_address[1])))
             for name, step in steps:
                 try:
