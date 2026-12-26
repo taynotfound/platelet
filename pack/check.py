@@ -39,6 +39,13 @@ def home(name, settings=""):
 
 
 def opens(name, env, engine):
+    # The browser drops what its engine says. This passes it on through a helper of our own.
+    said = os.path.join(root, "said-" + str(len(os.listdir(root))))
+    helper = said + ".sh"
+    with open(helper, "w") as f:
+        f.write(f'#!/bin/sh\nexec "$WEBKIT_ROOT/../platelet-webkit" "$@" 2>>"{said}"\n')
+    os.chmod(helper, 0o755)
+    env = dict(env, PLATELET_HELPER=helper)
     p = subprocess.Popen([APP, f"http://127.0.0.1:{server.server_address[1]}/"], env=env, start_new_session=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     began, shown = time.time(), False
@@ -54,6 +61,9 @@ def opens(name, env, engine):
     text = p.communicate(timeout=10)[0].decode(errors="replace")
     if not right:
         print("    " + "\n    ".join(text.splitlines()[-15:]))
+        if os.path.exists(said):
+            with open(said, errors="replace") as f:
+                print("    the engine said:\n    " + "\n    ".join(f.read().splitlines()[-15:]))
     return right
 
 

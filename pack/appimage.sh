@@ -53,6 +53,8 @@ cp "$sys/gio/modules/libgiognutls.so" "$libs/gio/modules/"
 cp /usr/share/glib-2.0/schemas/org.gtk.Settings.*.xml "$root/share/glib-2.0/schemas/"
 glib-compile-schemas "$root/share/glib-2.0/schemas"
 
+# WebKit opens this one by name while it runs, so ldd does not list it, and aborts without it. A clean Ubuntu has none.
+cp -L "$sys/libGLESv2.so.2" "$libs/"
 # Belongs to the system it runs on: the C library, graphics drivers, and what those load themselves.
 skip='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libanl|libstdc\+\+|libgcc_s|libGL|libGLX|libGLdispatch|libOpenGL|libEGL|libGLESv2|libgbm|libdrm|libvulkan|libX11|libX11-xcb|libxcb|libxcb-dri3|libxcb-dri2|libwayland-client|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libasound|libcom_err|libgpg-error)\.so'
 gather() {
