@@ -45,10 +45,12 @@
     };
 
     // It lies over the page's own background as a picture, so that this can be read while the cover is still
-    // there: taking the cover away first would make WebKit style the whole page once more.
+    // there: taking the cover away first would make WebKit style the whole page once more. The sheet on top
+    // hides light parts that lie on that background.
     const cover = document.createElement("style");
     cover.className = "darkreader"; // Dark Reader leaves its own styles alone
-    cover.textContent = "html, body { background-image: linear-gradient(#1a1110, #1a1110) !important; color: #f1dfdc !important; }";
+    cover.textContent = "html, body { background-image: linear-gradient(#1a1110, #1a1110) !important; color: #f1dfdc !important; }" +
+        "html::after { content: \"\" !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; background: #1a1110 !important; pointer-events: none !important; }";
     document.documentElement.append(cover);
 
     const luminance = color => {
@@ -63,11 +65,25 @@
         // No colour of its own: light, unless the page asks for the system's dark one.
         return getComputedStyle(document.documentElement).colorScheme.includes("dark") || luminance(getComputedStyle(document.body).color) > 0.7;
     };
+    let decided = false;
     const decide = () => {
+        if (decided) return;
+        decided = true;
         if (document.body && !isDark()) darken();
         cover.remove();
     };
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", decide); else decide();
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", decide);
+        // A long page need not be hidden until all of it is there. Its style sheets are in by the first picture:
+        // if it has a dark colour then, it can be seen at once. A light one gets a moment to change its mind.
+        const look = () => {
+            if (decided) return;
+            const back = document.body && [document.body, document.documentElement].map(e => luminance(getComputedStyle(e).backgroundColor)).find(l => l !== null);
+            if (back == null) { requestAnimationFrame(look); return; }
+            if (back < 0.35) decide(); else setTimeout(decide, 400);
+        };
+        requestAnimationFrame(look);
+    } else decide();
     // Some pages only put on their colours once their scripts have run.
     window.addEventListener("load", () => setTimeout(() => {
         if (document.body && !isDark()) darken();

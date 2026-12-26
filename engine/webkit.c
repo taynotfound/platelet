@@ -1543,7 +1543,7 @@ static void on_store(WebKitUserContentManager *m, WebKitJavascriptResult *r, gpo
 // them for light ones would start all of Dark Reader for nothing.
 static const char *const OWN_DARK[] = {
     "https://*.youtube.com/*", "https://*.reddit.com/*", "https://*.twitch.tv/*", "https://*.discord.com/*", "https://discord.com/*",
-    "https://*.spotify.com/*", "https://*.netflix.com/*", "https://x.com/*", "https://duckduckgo.com/*", "https://*.whatsapp.com/*", NULL
+    "https://*.spotify.com/*", "https://*.netflix.com/*", "https://x.com/*", "https://*.whatsapp.com/*", NULL
 };
 
 // Ads are let through on the sites in `free_sites`, each between spaces.
