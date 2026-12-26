@@ -143,6 +143,9 @@ pub struct Deck {
     pub items: Vec<Item> = []
     /// What a list of links was opened with, all of it.
     pub links: Vec<Item> = []
+    /// What such a list is of, and whether words that fit nothing in it name something new.
+    pub asks: str = "Which link?"
+    pub fresh: bool = false
 }
 
 /// A key of the reader's own: a chord such as `ctrl+shift+y`, or letters such as `gx`.
@@ -220,6 +223,11 @@ fn App.fill_deck(mut a: App) {
     let out: Vec<Item> = []
     if kind == .Links {
         for x in a.deck.links { if platelet.keep.fits(want, x.note, x.label) { out.push(Item { label: x.label.clone(), note: x.note.clone(), act: x.act.clone() }) } }
+        if a.deck.fresh && !typed.is_empty() {
+            let known = false
+            for x in a.deck.links { if x.label == typed { known = true } }
+            if !known { out.push(Item { label: typed.clone(), note: "New profile", act: "profile $typed" }) }
+        }
         a.deck.items = move out
         a.deck.at = 0
         return
@@ -456,9 +464,9 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "hush" => { a.flip_site("sound"); return }
         "search-add" => { if a.in_full() { a.tell("own-search $id") }; return }
         "translate" => { if platelet.keep.on_web(url) && !a.tabs[t].alone { .Open { url: "https://translate.google.com/translate?sl=auto&tl=${a.tongue}&u=${platelet.url.encode(url)}" } } else { a.toast = "Only pages of the web can be translated, and no private ones."; return } }
-        "far" => { if a.far.is_empty() { a.toast = "No tabs from other computers. They come once your computers are in step."; return }; a.open_deck(.Links, "", mut cmds); for f in a.far { a.deck.links.push(Item { label: if f.title.is_empty() { platelet.keep.bare(f.url) } else { f.title.clone() }, note: f.place.clone(), act: "open-tab ${f.url}" }) }; a.fill_deck(); return }
+        "far" => { if a.far.is_empty() { a.toast = "No tabs from other computers. They come once your computers are in step."; return }; a.open_deck(.Links, "", mut cmds); a.deck.asks = "Which tab?"; for f in a.far { a.deck.links.push(Item { label: if f.title.is_empty() { platelet.keep.bare(f.url) } else { f.title.clone() }, note: f.place.clone(), act: "open-tab ${f.url}" }) }; a.fill_deck(); return }
         "trade" => { if a.shared.is_empty() { a.visit("platelet://sync") } else { a.shared_at = 0; a.trade(); a.toast = "Bringing your computers in step." }; return }
-        "profile" => { if rest.is_empty() { a.open_deck(.Links, "", mut cmds); for p in a.profiles { if p != a.profile { a.deck.links.push(Item { label: p.clone(), note: "Profile", act: "profile $p" }) } }; a.deck.links.push(Item { label: "New profile, in the settings", note: "", act: "settings" }); a.fill_deck() } else { a.open_profile(rest) }; return }
+        "profile" => { if rest.is_empty() { a.open_deck(.Links, "", mut cmds); a.deck.asks = "Which profile, or what name for a new one?"; a.deck.fresh = true; for p in a.profiles { if p != a.profile { a.deck.links.push(Item { label: p.clone(), note: "Profile", act: "profile $p" }) } }; a.fill_deck() } else { a.open_profile(rest) }; return }
         "export" => { a.chore(.Pack { to: a.bundle_path(), config: platelet.url.folder(a.config), data: a.past.folder.clone() }); return }
         "take" => { a.chore(.Unpack { from: a.bundle_path() }); return }
         "signal" => { a.signal_on = !a.signal_on; let l = "signal ${bit(a.signal_on)}"; if a.helper is .On { a.out.push(l.clone()) }; if a.media is .On { a.media_out.push(l) }; a.save(); return }

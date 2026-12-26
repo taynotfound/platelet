@@ -83,7 +83,7 @@ pub fn one_time(url: str) -> bool {
 
 /// The engine for `url` as far as it can be known without fetching it.
 pub fn before(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
-    if url.starts_with("platelet-ext://") { return .Some(.Full) }
+    if url.starts_with("platelet-ext://") || std.text.ascii_lower_str(url[0..std.num.min<u64>(url.len(), 5)].clone()) == "file:" { return .Some(.Full) }
     // Their pages carry a banner that leads to Platelet's own store.
     if host == "addons.mozilla.org" || host == "chromewebstore.google.com" || url.starts_with("https://chrome.google.com/webstore") { return .Some(.Full) }
     // Extensions that run scripts or styles take these, and the light engine has none.

@@ -631,6 +631,8 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
 static gboolean on_fail(WebKitWebView *web, WebKitLoadEvent event, char *uri, GError *error, gpointer u) {
     (void)event; (void)u;
     View *v = view_of(web);
+    // A film or a sound opened by its own address: its player loads it from here on, and nothing went wrong.
+    if (g_error_matches(error, WEBKIT_PLUGIN_ERROR, WEBKIT_PLUGIN_ERROR_WILL_HANDLE_LOAD)) return FALSE;
     bool gone = g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED);
     // Where the way itself is broken, going on without encryption would not help.
     if (v && !gone && !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PROXY_FAILED) && error->domain != G_RESOLVER_ERROR && guard_failed(web, uri)) return TRUE;
@@ -1155,6 +1157,7 @@ static gboolean on_choose(WebKitWebView *web, WebKitFileChooserRequest *r, gpoin
 }
 
 // GDK gives a window in memory no news of its state, which WebKit waits for.
+static char *film_script;
 static gboolean tell_state(gpointer u) {
     View *v = find(GPOINTER_TO_INT(u) >> 1);
     if (!v) return G_SOURCE_REMOVE;
@@ -1166,6 +1169,12 @@ static gboolean tell_state(gpointer u) {
     gdk_event_free(e);
     return G_SOURCE_REMOVE;
 }
+// For film.js, which may be waiting to ask for full screen again. The page has to have left it by then.
+static gboolean push_film(gpointer u) {
+    View *v = find(GPOINTER_TO_INT(u));
+    if (v) webkit_web_view_evaluate_javascript(v->web, "dispatchEvent(new Event('platelet-film'))", -1, NULL, NULL, NULL, NULL, NULL);
+    return G_SOURCE_REMOVE;
+}
 static gboolean on_full(WebKitWebView *web, gpointer u) {
     View *v = view_of(web);
     if (!v) return TRUE;
@@ -1173,10 +1182,50 @@ static gboolean on_full(WebKitWebView *web, gpointer u) {
     if (pip_open(web)) return FALSE;
     say("full %d %d", v->id, on);
     g_idle_add(tell_state, GINT_TO_POINTER(v->id << 1 | on));
+    if (!on && film_script) g_timeout_add(250, push_film, GINT_TO_POINTER(v->id));
     return FALSE;
 }
 
 // Notifications go to the desktop, which draws them.
+// The notifications that can still be clicked, by the number the desktop gave them.
+typedef struct { WebKitNotification *note; int view; } Note;
+static GHashTable *notes;
+
+static void drop_note(gpointer p) {
+    Note *n = p;
+    g_object_unref(n->note);
+    g_free(n);
+}
+
+static void on_note(GDBusConnection *bus, const char *from, const char *path, const char *face, const char *what, GVariant *p, gpointer u) {
+    (void)bus; (void)from; (void)path; (void)face; (void)u;
+    if (!g_variant_n_children(p)) return;
+    GVariant *first = g_variant_get_child_value(p, 0);
+    guint32 id = g_variant_is_of_type(first, G_VARIANT_TYPE_UINT32) ? g_variant_get_uint32(first) : 0;
+    g_variant_unref(first);
+    Note *n = notes ? g_hash_table_lookup(notes, GUINT_TO_POINTER(id)) : NULL;
+    if (!n) return;
+    if (!strcmp(what, "ActionInvoked")) {
+        webkit_notification_clicked(n->note);
+        if (find(n->view)) say("front %d", n->view);
+    } else if (!strcmp(what, "NotificationClosed")) {
+        g_object_ref(n->note);
+        WebKitNotification *gone = n->note;
+        g_hash_table_remove(notes, GUINT_TO_POINTER(id));
+        webkit_notification_close(gone);
+        g_object_unref(gone);
+    }
+}
+
+static void on_noted(GObject *bus, GAsyncResult *r, gpointer p) {
+    Note *n = p;
+    GVariant *got = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), r, NULL);
+    guint32 id = 0;
+    if (got && g_variant_is_of_type(got, G_VARIANT_TYPE("(u)"))) g_variant_get(got, "(u)", &id);
+    if (got) g_variant_unref(got);
+    if (id && notes) g_hash_table_replace(notes, GUINT_TO_POINTER(id), n); else drop_note(n);
+}
+
 static gboolean on_notify(WebKitWebView *web, WebKitNotification *n, gpointer u) {
     (void)u;
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
@@ -1185,8 +1234,21 @@ static gboolean on_notify(WebKitWebView *web, WebKitNotification *n, gpointer u)
     char *text = g_strdup_printf("%s\n%s", host, body);
     GVariantBuilder hints;
     g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+    if (!notes) {
+        notes = g_hash_table_new_full(NULL, NULL, NULL, drop_note);
+        g_dbus_connection_signal_subscribe(g_object_ref(bus), "org.freedesktop.Notifications", "org.freedesktop.Notifications", NULL, "/org/freedesktop/Notifications", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_note, NULL, NULL);
+    }
+    View *v = view_of(web);
+    Note *note = g_new0(Note, 1);
+    note->note = g_object_ref(n);
+    note->view = v ? v->id : 0;
+    // A click on the notification itself is the action called `default`.
+    GVariantBuilder acts;
+    g_variant_builder_init(&acts, G_VARIANT_TYPE("as"));
+    g_variant_builder_add(&acts, "s", "default");
+    g_variant_builder_add(&acts, "s", "Open");
     g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
-        g_variant_new("(susssasa{sv}i)", "Platelet", 0u, "", webkit_notification_get_title(n) ? webkit_notification_get_title(n) : host, text, NULL, &hints, -1), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+        g_variant_new("(susssasa{sv}i)", "Platelet", 0u, "", webkit_notification_get_title(n) ? webkit_notification_get_title(n) : host, text, &acts, &hints, -1), G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_noted, note);
     g_free(host); g_free(body); g_free(text);
     g_object_unref(bus);
     return TRUE;
@@ -1371,15 +1433,6 @@ static gboolean on_context_menu(WebKitWebView *web, WebKitContextMenu *m, GdkEve
     return TRUE;
 }
 
-// The window for printing runs a loop until it is answered. Started from the command reader, that loop
-// would leave every later command unread, and all pages still.
-static gboolean ask_printer(gpointer u) {
-    webkit_print_operation_run_dialog(u, NULL);
-    g_object_unref(u);
-    return G_SOURCE_REMOVE;
-}
-static void print_page(View *v) { g_idle_add(ask_printer, webkit_print_operation_new(v->web)); }
-
 typedef struct { int id; char *path; bool failed; } Pdf;
 static void on_pdf_failed(WebKitPrintOperation *op, GError *e, gpointer u) { (void)op; ((Pdf *)u)->failed = true; say("log pdf: %s", e->message); }
 static void on_pdf(WebKitPrintOperation *op, gpointer u) {
@@ -1390,21 +1443,29 @@ static void on_pdf(WebKitPrintOperation *op, gpointer u) {
     g_object_unref(op);
 }
 
-// Prints the page into a file in the downloads folder, with no questions.
-static void save_pdf(View *v) {
+// Settings for printing into a file in the downloads folder, named after the page. `path` is to be freed.
+static GtkPrintSettings *into_file(View *v, char **path) {
     const char *folder = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD), *title = webkit_web_view_get_title(v->web);
     if (!folder) folder = g_get_home_dir();
     char *name = g_strndup(title && *title ? title : "Page", 120);
     for (char *c = name; *c; c++) if (*c == '/' || (unsigned char)*c < 32) *c = ' ';
     g_utf8_make_valid(name, -1);
     if (*name == '.') *name = ' ';
-    char *path = g_strdup_printf("%s/%s.pdf", folder, g_strstrip(name));
-    for (int n = 2; g_file_test(path, G_FILE_TEST_EXISTS); n++) { g_free(path); path = g_strdup_printf("%s/%s (%d).pdf", folder, name, n); }
-    char *uri = g_filename_to_uri(path, NULL, NULL);
+    *path = g_strdup_printf("%s/%s.pdf", folder, g_strstrip(name));
+    for (int n = 2; g_file_test(*path, G_FILE_TEST_EXISTS); n++) { g_free(*path); *path = g_strdup_printf("%s/%s (%d).pdf", folder, name, n); }
+    char *uri = g_filename_to_uri(*path, NULL, NULL);
     GtkPrintSettings *how = gtk_print_settings_new();
     gtk_print_settings_set_printer(how, g_dgettext("gtk30", "Print to File"));
     gtk_print_settings_set(how, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
     gtk_print_settings_set(how, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+    g_free(uri); g_free(name);
+    return how;
+}
+
+// Prints the page there, with no questions.
+static void save_pdf(View *v) {
+    char *path;
+    GtkPrintSettings *how = into_file(v, &path);
     WebKitPrintOperation *op = webkit_print_operation_new(v->web);
     webkit_print_operation_set_print_settings(op, how);
     Pdf *p = g_new0(Pdf, 1);
@@ -1413,7 +1474,44 @@ static void save_pdf(View *v) {
     g_signal_connect(op, "finished", G_CALLBACK(on_pdf), p);
     webkit_print_operation_print(op);
     g_object_unref(how);
-    g_free(uri); g_free(name);
+}
+
+// The window for printing runs a loop until it is answered. Started from the command reader, that loop
+// would leave every later command unread, and all pages still.
+static gboolean ask_printer(gpointer u) {
+    webkit_print_operation_run_dialog(u, NULL);
+    g_object_unref(u);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_print_failed(WebKitPrintOperation *op, GError *e, gpointer id) {
+    g_object_set_data(G_OBJECT(op), "failed", op);
+    say("log print: %s", e->message);
+    say("pdf %d ", GPOINTER_TO_INT(id));
+}
+
+static void on_printed(WebKitPrintOperation *op, gpointer id) {
+    GtkPrintSettings *how = webkit_print_operation_get_print_settings(op);
+    const char *printer = how ? gtk_print_settings_get_printer(how) : NULL, *uri = how ? gtk_print_settings_get(how, GTK_PRINT_SETTINGS_OUTPUT_URI) : NULL;
+    char *path = uri && !g_strcmp0(printer, g_dgettext("gtk30", "Print to File")) ? g_filename_from_uri(uri, NULL, NULL) : NULL;
+    if (path && !g_object_get_data(G_OBJECT(op), "failed")) {
+        char *flat = escape(path);
+        say("pdf %d %s", GPOINTER_TO_INT(id), flat);
+        g_free(flat);
+    }
+    g_free(path);
+}
+
+// GTK would suggest the folder the engine was started in, which is a part of Platelet and cannot be written to.
+static void print_page(View *v) {
+    char *path;
+    GtkPrintSettings *how = into_file(v, &path);
+    WebKitPrintOperation *op = webkit_print_operation_new(v->web);
+    webkit_print_operation_set_print_settings(op, how);
+    g_signal_connect(op, "failed", G_CALLBACK(on_print_failed), GINT_TO_POINTER(v->id));
+    g_signal_connect(op, "finished", G_CALLBACK(on_printed), GINT_TO_POINTER(v->id));
+    g_object_unref(how); g_free(path);
+    g_idle_add(ask_printer, op);
 }
 
 static void inspect(View *v) {
@@ -1817,6 +1915,12 @@ static void dress(View *v) {
     guard_dress(v->web, m, gpc);
     if (!v->alone) ext_dress(m);
     pip_dress(m, WORLD);
+    // In the page's own world: it changes what the page is told of full screen.
+    if (film_script) {
+        WebKitUserScript *s = webkit_user_script_new(film_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+        webkit_user_content_manager_add_script(m, s);
+        webkit_user_script_unref(s);
+    }
     if (motion_script) {
         WebKitUserScript *s = webkit_user_script_new_for_world(motion_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, NULL, NULL);
         webkit_user_content_manager_add_script(m, s);
@@ -3068,6 +3172,12 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "pip-script") || !strcmp(c, "pip-page-script")) { pip_script(rest, c[4] == 'p'); dress_all(); return; }
+    if (!strcmp(c, "film-script")) {
+        g_clear_pointer(&film_script, g_free);
+        if (!g_file_get_contents(rest, &film_script, NULL, NULL)) say("log cannot read %s", rest);
+        dress_all();
+        return;
+    }
     if (!strcmp(c, "motion-script")) {
         g_clear_pointer(&motion_script, g_free);
         if (!g_file_get_contents(rest, &motion_script, NULL, NULL)) say("log cannot read %s", rest);

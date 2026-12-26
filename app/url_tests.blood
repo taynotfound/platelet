@@ -47,3 +47,10 @@ test "Blood sites have addresses of their own" {
     assert (resolve("https://b.org/", "blood://a.org") ?? "") == "blood://a.org/"
     assert resolve("blood://a.org/x", "platelet://vault") is .None
 }
+
+test "files of this computer are addresses and never go to a search engine" {
+    assert (address("file:///home/a/x.html") ?? "") == "file:///home/a/x.html"
+    assert (address("File:///home/a/x.html") ?? "") == "File:///home/a/x.html"
+    assert (address("/home/a/my page#1.html") ?? "") == "file:///home/a/my%20page%231.html"
+    assert platelet.engine.before("file:///home/a/x.html", "", []) is .Some(.Full)
+}

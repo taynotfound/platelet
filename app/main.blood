@@ -294,7 +294,7 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
         if ready { l.connect(); ready = false }
         if l.wire >= 0 {
             a.helper = .On
-            if !a.scripts.is_empty() { l.send("dark-script ${a.scripts}/dark-all.js"); l.send("sponsor-script ${a.scripts}/sponsor.js"); l.send("tube-script ${a.scripts}/tube.js"); l.send("store-script ${a.scripts}/store.js"); l.send("ads-script ${a.scripts}/ads.js"); l.send("typed-script ${a.scripts}/typed.js"); l.send("passkey-script ${a.scripts}/keys.js"); l.send("gpu-script ${a.scripts}/gpu.js"); l.send("pip-script ${a.scripts}/pip.js"); l.send("pip-page-script ${a.scripts}/pip-page.js"); l.send("motion-script ${a.scripts}/motion.js"); l.send("passkey-relay ${a.scripts}/keyrelay.js") }
+            if !a.scripts.is_empty() { l.send("dark-script ${a.scripts}/dark-all.js"); l.send("sponsor-script ${a.scripts}/sponsor.js"); l.send("tube-script ${a.scripts}/tube.js"); l.send("store-script ${a.scripts}/store.js"); l.send("ads-script ${a.scripts}/ads.js"); l.send("typed-script ${a.scripts}/typed.js"); l.send("passkey-script ${a.scripts}/keys.js"); l.send("gpu-script ${a.scripts}/gpu.js"); l.send("pip-script ${a.scripts}/pip.js"); l.send("pip-page-script ${a.scripts}/pip-page.js"); l.send("motion-script ${a.scripts}/motion.js"); l.send("film-script ${a.scripts}/film.js"); l.send("passkey-relay ${a.scripts}/keyrelay.js") }
         }
     }
     a.wake_fd = if l.wire >= 0 { l.wire } else { l.waiting }
