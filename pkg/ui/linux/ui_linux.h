@@ -34,9 +34,6 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
 #  if defined(UI_LINUX_HAS_SHELL) && __has_include(<wayland-util.h>)
 #    define UI_LINUX_HAS_WAYLAND_PROTO 1
 #  endif
-#  if defined(UI_LINUX_HAS_SHELL) && __has_include(<dbus/dbus.h>)
-#    define UI_LINUX_HAS_ATSPI 1
-#  endif
 #  if defined(UI_LINUX_HAS_WAYLAND_PROTO) && __has_include("third_party/text-input-unstable-v3-client-protocol.h")
 #    define UI_LINUX_HAS_TEXT_INPUT 1
 #  endif
@@ -53,9 +50,6 @@ typedef uint16_t blood_f16x2 __attribute__((vector_size(4)));
 #endif
 #ifndef UI_LINUX_HAS_WAYLAND_PROTO
 #  define UI_LINUX_HAS_WAYLAND_PROTO 0
-#endif
-#ifndef UI_LINUX_HAS_ATSPI
-#  define UI_LINUX_HAS_ATSPI 0
 #endif
 #ifndef UI_LINUX_HAS_TEXT_INPUT
 #  define UI_LINUX_HAS_TEXT_INPUT 0
@@ -132,18 +126,18 @@ uint64_t blood_linux_window_display(uint64_t host, UiDisplayMetrics *out, uint64
 #define UI_MAX_IMAGE_DIM 16384u
 #define UI_NO_CLIP      0xFFFFFFFFu
 
-// Optional AT-SPI D-Bus accessibility bridge (a11y_linux.c -> shell_linux.c).
-typedef struct UiLinuxA11y UiLinuxA11y;
-UiLinuxA11y *ui_linux_a11y_create(const char *title);
-bool         ui_linux_a11y_update(
-    UiLinuxA11y *a,
-    const UiA11yNode *nodes, uint64_t node_count,
-    const uint64_t *removed, uint64_t removed_count,
-    const uint8_t *text_bytes, uint64_t text_len,
-    uint64_t focus_id, bool focus_changed
-);
-bool         ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_len, bool polite);
-void         ui_linux_a11y_destroy(UiLinuxA11y *a);
+// The window for screen readers (a11y_linux.c -> shell_linux.c). Without one running it is a
+// single idle socket in the shell's poll; `ui_linux_a11y_on` says whether one is.
+int  ui_linux_a11y_fd(void);
+void ui_linux_a11y_ready(void);
+bool ui_linux_a11y_on(void);
+void ui_linux_a11y_window(uint64_t host, const char *title, bool active, float x, float y);
+void ui_linux_a11y_gone(uint64_t host);
+// The whole tree each time: of the window's own controls, or of the page in it.
+bool ui_linux_a11y_update(uint64_t host, bool page, const UiA11yNode *nodes, uint64_t count, const uint8_t *text, uint64_t text_len, uint64_t focus);
+bool ui_linux_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len, bool polite);
+// Called on the adapter's thread when a reader presses or focuses something.
+void ui_linux_a11y_act(uint64_t host, uint32_t act, uint64_t id);
 
 // Text (text_linux.c, for wgpu_linux.c): an R8 2048x2048 glyph atlas in 4 subpixel bins, rasterized
 // by FreeType from the faces Fontconfig finds, shaped by HarfBuzz.

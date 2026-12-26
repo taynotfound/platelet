@@ -653,6 +653,13 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     if a.past.follow && !little { a.import(true) }
     while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, w)
+        if ui.host_capabilities().has(ui.CAP_A11Y) {
+            let now = platelet.speak.now(a)
+            if now != a.spoken {
+                if !now.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = sh.a11y_announce(now, true) } } }
+                a.spoken = now
+            }
+        }
         let bar = a.bar_h()
         if bar != bar_was { bar_was = bar; a.push_size(); r.invalidate(ui.app.MAIN) }
         if std.mem.replace(mut a.knock, false) { answer_door(mut a); r.invalidate(ui.app.MAIN) }

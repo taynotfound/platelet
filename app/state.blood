@@ -245,6 +245,8 @@ pub struct App {
     pub config: str = ""
     pub now: u64 = 0
     pub toast: str = ""
+    /// What a screen reader was last told by itself.
+    pub spoken: str = ""
     /// The load under way is a new step in history, taken from a page in the full engine.
     pub fresh_step: bool = false
     pub was_full: bool = false

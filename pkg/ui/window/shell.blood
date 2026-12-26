@@ -1076,6 +1076,16 @@ pub fn Window.clear_external(mut sh: ui.Window, slot: ui.ExternalSlot) needs { u
     }
 }
 
+/// Follows a screen reader that starts or ends while the window is open, which only Linux hosts
+/// report by their capabilities. True when it changed: the next frame must then hold the whole tree.
+@budget(max_heap_allocs: 0)
+pub fn Window.follow_reader(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let on = ui.host_capabilities().has(ui.CAP_A11Y)
+    if on == sh.caps.has(ui.CAP_A11Y) { return false }
+    sh.caps = if on { sh.caps.with_cap(.A11y) } else { sh.caps.without_cap(.A11y) }
+    true
+}
+
 priv fn clear_staged_a11y(mut sh: ui.Window) {
     sh.a11y_nodes.clear()
     sh.a11y_removed.clear()
@@ -1085,7 +1095,9 @@ priv fn clear_staged_a11y(mut sh: ui.Window) {
 }
 
 priv fn stage_a11y(mut sh: ui.Window, a: ui.engine.Access) {
-    let focus = if sh.a11y_dirty {
+    let focus = if std.os.linux() {
+        a.pack_linux(mut sh.a11y_nodes, mut sh.a11y_removed, mut sh.a11y_bytes)
+    } else if sh.a11y_dirty {
         a.pack_coalesced(mut sh.a11y_nodes, mut sh.a11y_removed, mut sh.a11y_bytes)
     } else {
         a.pack_update(mut sh.a11y_nodes, mut sh.a11y_removed, mut sh.a11y_bytes)

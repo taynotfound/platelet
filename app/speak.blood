@@ -1,0 +1,20 @@
+/// What a screen reader is told without being asked: things that change while the focus stays
+/// where it is, such as the suggestion that an arrow key picked.
+namespace platelet.speak
+
+/// The one thing worth saying now, or "". The main loop speaks it when it changes, and only
+/// while a screen reader runs.
+pub fn now(a: platelet.state.App) -> str {
+    if a.deck.open {
+        if a.deck.at >= a.deck.items.len() { return "" }
+        let it = a.deck.items[a.deck.at]
+        return if it.note.is_empty() { it.label.clone() } else { "${it.label}, ${it.note}" }
+    }
+    if a.hint_at > 0 && a.hint_at <= a.hints.len() {
+        let h = a.hints[a.hint_at - 1]
+        let name = if h.title.is_empty() { platelet.keep.bare(h.url) } else { h.title.clone() }
+        return if h.tab > 0 { "$name, open tab" } else { "$name, ${platelet.keep.bare(h.url)}" }
+    }
+    if !a.toast.is_empty() { return a.toast.clone() }
+    ""
+}

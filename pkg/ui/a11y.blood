@@ -26,6 +26,15 @@ pub enum Role {
     Switch
     Dialog
     Embed
+    Link
+    Image
+    Tab
+    @std.Name(text: "tab list")
+    TabList
+    Menu
+    @std.Name(text: "menu item")
+    MenuItem
+    Password
 }
 
 /// Wire discriminant of `Role` matching `UI_A11Y_ROLE_*` in `ui_host_abi.h`.
@@ -44,6 +53,25 @@ pub fn Role.raw(r: ui.engine.Role) -> u8 {
         ui.engine.Role.Switch => 9u8
         ui.engine.Role.Dialog => 10u8
         ui.engine.Role.Embed => 11u8
+        ui.engine.Role.Link => 12u8
+        ui.engine.Role.Image => 13u8
+        ui.engine.Role.Tab => 14u8
+        ui.engine.Role.TabList => 15u8
+        ui.engine.Role.Menu => 16u8
+        ui.engine.Role.MenuItem => 17u8
+        ui.engine.Role.Password => 18u8
+    }
+}
+
+/// The nearest role that every host knows: the finer ones reach screen readers on Linux only.
+@budget(max_heap_allocs: 0)
+priv fn role_for_host(r: ui.engine.Role) -> u8 {
+    if std.os.linux() { return r.raw() }
+    match r {
+        ui.engine.Role.Link | ui.engine.Role.Tab | ui.engine.Role.MenuItem => ui.engine.Role.Button.raw()
+        ui.engine.Role.Image | ui.engine.Role.Password => ui.engine.Role.Label.raw()
+        ui.engine.Role.TabList | ui.engine.Role.Menu => ui.engine.Role.Group.raw()
+        _ => r.raw()
     }
 }
 
@@ -288,6 +316,9 @@ pub struct Access {
     moving: bool = false
     scrolling: bool = false
     scroll_clock: u64 = 0
+    /// The focused field's selection in bytes, its end being the caret. Linux readers are told of it.
+    caret: u32 = 0
+    anchor: u32 = 0
     priv defer_sync: bool = false
 }
 
@@ -889,6 +920,8 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
         let is_draggable = false
         let is_input_handler = false
         let field_label = Option<(u32, u32)>.None
+        let own_name = Option<(u32, u32)>.None
+        let own_role = Option<ui.engine.Role>.None
         let flags: u8 = 0u8
         let vat: u32 = 0u32
         let vlen: u32 = 0u32
@@ -905,6 +938,8 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
                 is_draggable = is_draggable || mk.draggable
                 is_input_handler = is_input_handler || mk.input_handler
                 if mk.field_label is .Some(_) { field_label = mk.field_label }
+                if mk.name is .Some(_) { own_name = mk.name }
+                if mk.role is .Some(_) { own_role = mk.role }
                 flags = flags | mk.flags
                 if mk.value_len > 0u32 {
                     vat = mk.value_at
@@ -1007,10 +1042,10 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
             }
         }
         if origins.sp > 0u64 { origins.pop_to(i) }
-        let role: Option<ui.engine.Role> = match role_of(k, seat, clickable) {
+        let role: Option<ui.engine.Role> = if own_role is .Some(_) { own_role } else { match role_of(k, seat, clickable) {
             .Some(v) => .Some(v),
             .None => if !(k is ui.engine.Kind.Scroll) && decl.has_routes && is_input_handler && (k is ui.engine.Kind.Spacer | ui.engine.Kind.Icon) { .Some(ui.engine.Role.Group) } else { .None }
-        }
+        } }
         let pending_ix: u32 = ui.NO_NODE
         if role is .Some(value) {
             let p = decl.parent[i]
@@ -1028,9 +1063,9 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
                 a11y_emitted_ancestor_overflow(decl, shown, a.curr.ids, p, origins)
             }
             let raw_llen = if k is ui.engine.Kind.Text || k is ui.engine.Kind.Button { decl.text_len[i] } else { 0u32 }
-            let (label_at, label_len) = field_label ?? (decl.text_at[i], raw_llen)
+            let (label_at, label_len) = own_name ?? field_label ?? (decl.text_at[i], raw_llen)
             let (lat, llen) = if label_len != 0u32 { put_text(mut a.curr, decl.bytes, label_at, label_len) } else { (0u32, 0u32) }
-            let final_role = if field_label is .Some(_) { ui.engine.Role.TextField } else if is_switch { ui.engine.Role.Switch } else if is_dialog { ui.engine.Role.Dialog } else { value }
+            let final_role = if own_role is .Some(given) { given } else if field_label is .Some(_) { ui.engine.Role.TextField } else if is_switch { ui.engine.Role.Switch } else if is_dialog { ui.engine.Role.Dialog } else { value }
             let (vstart, vcopied) = if vlen == 0u32 { (0u32, 0u32) } else { put_text(mut a.curr, decl.bytes, vat, vlen) }
             let pos: u64 = if seat is ui.engine.Seat.Row { pos, of: _ } { pos } else { 0 }
             let of: u64 = if seat is ui.engine.Seat.Row { pos: _, of } { of } else { 0 }
@@ -1059,7 +1094,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
                 && vlen == 0u32
                 && field_label is .None
                 && !is_dialog
-                && final_role is ui.engine.Role.Button
+                && final_role is ui.engine.Role.Button | ui.engine.Role.Tab | ui.engine.Role.MenuItem | ui.engine.Role.Link | ui.engine.Role.Switch
                 && !(k is ui.engine.Kind.List { at: _ } | ui.engine.Kind.Grid { at: _, cols: _ })
                 && !ui.engine.is_modal_backdrop(decl, i)
                 && sem_ix < ui.NO_NODE.to_u64()
@@ -1204,6 +1239,7 @@ fn mark_signature(decl: Decl) -> u64 {
             | (if mark.draggable { 32u64 } else { 0u64 })
             | (if mark.input_handler { 64u64 } else { 0u64 })
             | (if mark.is_heading { 128u64 } else { 0u64 })
+            | (if mark.role is .Some(role) { (role.raw().to_u64() + 1u64) << 16u64 } else { 0u64 })
         h = (h ^ mark.node.to_u64()).wrapping_mul(std.hash.FNV_PRIME)
         h = (h ^ ((mark.flags.to_u64() << 8u64) | bits)).wrapping_mul(std.hash.FNV_PRIME)
         if mark.field_label is .Some((lat, llen)) {
@@ -1211,6 +1247,9 @@ fn mark_signature(decl: Decl) -> u64 {
             if llen != 0u32 {
                 h = (h ^ text_hash(decl.bytes, lat, llen)).wrapping_mul(std.hash.FNV_PRIME)
             }
+        }
+        if mark.name is .Some((nat, nlen)) {
+            h = (h ^ text_hash(decl.bytes, nat, nlen)).wrapping_mul(std.hash.FNV_PRIME)
         }
         if mark.value_len != 0 {
             h = (h ^ text_hash(decl.bytes, mark.value_at, mark.value_len)).wrapping_mul(std.hash.FNV_PRIME)
@@ -1246,6 +1285,23 @@ pub fn Access.sync(mut a: ui.engine.Access, decl: ui.engine.Decl, shown: ui.engi
         a.update.focus = Option<ui.Id>.Some { value: eph.focus }
         a.focus = eph.focus
     }
+    let caret = if eph.selection is .Some(sel) && sel.field == eph.focus { (sel.anchor, sel.head) }
+        else if eph.caret is .Some(at) && at.field == eph.focus { (at.at, at.at) } else { (0u32, 0u32) }
+    if caret.0 != a.anchor || caret.1 != a.caret {
+        a.anchor = caret.0
+        a.caret = caret.1
+        // Naming the focus again makes this an update, so a caret that moves alone is told too.
+        if std.os.linux() { a.update.focus = Option<ui.Id>.Some { value: eph.focus } }
+    }
+}
+
+/// Forgets what was handed over, so the next frame's update holds the whole tree: a screen reader
+/// that starts late has seen none of it.
+@budget(max_heap_allocs: 0)
+pub fn Access.resend(mut a: ui.engine.Access) {
+    clear_tree(mut a.curr)
+    a.marks = a.marks ^ 1u64
+    a.focus = ui.Id.none()
 }
 
 /// Converts `s` to its 64-byte C ABI wire record using rebased text offsets `label_at`/`value_at`.
@@ -1264,7 +1320,7 @@ pub fn Sem.to_abi(s: ui.engine.Sem, label_at: u32, value_at: u32) -> ui.engine.A
         value_len: s.value_len
         pos_in_set: clamp_u32(s.pos_in_set)
         set_size: clamp_u32(s.set_size)
-        role: s.role.raw()
+        role: role_for_host(s.role)
         flags: s.flags
         reserved: 0u16
         pad: 0u32
@@ -1329,6 +1385,21 @@ pub fn Access.pack_full(
     bytes.clear()
     pack_slice(a.curr.nodes, a.curr.bytes, mut nodes, mut bytes)
     Option<ui.Id>.Some { value: a.focus }
+}
+
+/// The whole tree for a screen reader on Linux, whose adapter finds the changes itself. The focused
+/// field carries its selection where a list's row has its place.
+pub fn Access.pack_linux(
+    a: ui.engine.Access,
+    mut nodes: Vec<ui.engine.A11yNode>,
+    mut removed: Vec<u64>,
+    mut bytes: Vec<u8>,
+) -> Option<ui.Id> {
+    let focus = a.pack_full(mut nodes, mut removed, mut bytes)
+    if a.curr.find(a.focus) is .Some(at) && at < nodes.len() && a.curr.nodes[at].role is ui.engine.Role.TextField {
+        nodes[at] = ui.engine.A11yNode { pos_in_set: a.anchor, set_size: a.caret, ..nodes[at] }
+    }
+    focus
 }
 
 /// Coalesces `a` onto an already-staged update buffer before native flush: replaces `nodes` and

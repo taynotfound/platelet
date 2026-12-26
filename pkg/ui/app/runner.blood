@@ -2260,6 +2260,15 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
     // On hosts without watch_fd (or before any window opens), surface unattached FD wakes so
     // shell fd callbacks continue making progress.
     surface_degraded_wakes(mut r)
+    if std.os.linux() {
+        for k in 0..r.live.len() {
+            if r.live[k].sh.follow_reader() {
+                r.live[k].session.scene.a11y.resend()
+                r.live[k].session.invalidate()
+                r.wake_now_flag = true
+            }
+        }
+    }
     if use_host_clock {
         let polled_n = r.ev_n
         let post_now = sample_host_clock(mut r)

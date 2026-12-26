@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld pkg-config file curl unzip python3-cryptography python3-gi libzbar0t64 dbus-daemon \
+            clang lld pkg-config file curl unzip python3-cryptography python3-gi libzbar0t64 dbus-daemon at-spi2-core gir1.2-atspi-2.0 \
             libwebkit2gtk-4.1-dev libssl-dev libgcrypt20-dev libsqlite3-dev libsoup-3.0-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfontconfig-dev \
             libfreetype-dev libharfbuzz-dev libdbus-1-dev \
@@ -113,6 +113,9 @@ jobs:
           cp engine/*.js engine/*.sh out/
           mkdir -p out/media && cp engine/media/* out/media/
           ln -s "$tree" out/usr
+
+      - name: The window as a screen reader finds it
+        run: CC=clang python3 engine/tests/reader_test.py
 
       - name: Password client against the pretend server
         run: |

@@ -1,0 +1,10 @@
+namespace platelet.speak
+
+test "a picked suggestion is said, and nothing without one" {
+    let a = platelet.state.App {}
+    assert(platelet.speak.now(a) == "")
+    a.hints.push(platelet.keep.Hint { url: "https://example.org/", title: "Example", marked: false })
+    assert(platelet.speak.now(a) == "")
+    a.hint_at = 1
+    assert(platelet.speak.now(a).starts_with("Example"))
+}

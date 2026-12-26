@@ -22,9 +22,6 @@ UI_LINUX_DEP_LIB("xcb-randr");
 #ifndef UI_LINUX_HAS_XRANDR
 #  define UI_LINUX_HAS_XRANDR 0
 #endif
-#ifndef UI_LINUX_A11Y_ENABLED
-#define UI_LINUX_A11Y_ENABLED 0
-#endif
 #include "../ui_clips.h"
 #include "../ui_host_table.h"
 #include "../ui_shell_core.h"
@@ -57,9 +54,6 @@ static pthread_mutex_t g_linux_slot_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_linux_slot_handle[UI_MAX_WINDOWS];
 static LinuxShell *g_linux_shell_at[UI_MAX_WINDOWS];
 static bool g_linux_resize_synthetic[UI_MAX_WINDOWS];
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-static pthread_mutex_t g_linux_a11y_mu = PTHREAD_MUTEX_INITIALIZER;
-#endif
 
 static uint32_t linux_host_slot(uint64_t host) {
     uint32_t slot = 0u;
@@ -1012,10 +1006,22 @@ static void reset_fd_watches(uint64_t host) {
     for (uint32_t i = 0; i < count; i++) close(fds[i]);
 }
 
+// The window's title, place and focus, for a screen reader; said again only when they change.
+static void tell_reader(LinuxShell *s, uint64_t host) {
+    bool active = s->focused || s->kind == UI_SURFACE_HEADLESS;
+    if (s->a11y_told && s->a11y_active == active && !strcmp(s->a11y_title, s->title)) return;
+    // Wayland tells no program where its window is, so there the place stays 0, 0.
+    if (s->kind == UI_SURFACE_XCB && s->xcb && s->xwin) (void)x11_panel_origin(s, s->a11y_xy);
+    s->a11y_told = true;
+    s->a11y_active = active;
+    snprintf(s->a11y_title, sizeof s->a11y_title, "%s", s->title);
+    ui_linux_a11y_window(host, s->a11y_title, s->a11y_active, s->a11y_xy[0], s->a11y_xy[1]);
+}
+
 // Wait on the display, wake pipe and this window's armed watches together. A zero
 // host is a Wayland protocol-only wait: it must not consume a wake-only watch.
 UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pollfd *display, int timeout) {
-    struct pollfd fds[2 + UI_FD_WATCH_CAP];
+    struct pollfd fds[3 + UI_FD_WATCH_CAP];
     uint64_t handles[UI_FD_WATCH_CAP];
     fds[0] = display ? *display : (struct pollfd){ .fd = -1 };
     fds[1] = (struct pollfd){ .fd = s->wake_fds[0], .events = POLLIN };
@@ -1034,7 +1040,12 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
         pthread_mutex_unlock(&g_fd_mu);
     }
 
-    int ready = poll(fds, n, timeout);
+    // Whether a screen reader starts or ends is heard here too, so it takes no thread.
+    int reader = host ? ui_linux_a11y_fd() : -1;
+    if (reader >= 0) fds[n] = (struct pollfd){ .fd = reader, .events = POLLIN };
+    if (host && ui_linux_a11y_on()) tell_reader(s, host); else s->a11y_told = false;
+    int ready = poll(fds, n + (reader >= 0), timeout);
+    if (ready > 0 && reader >= 0 && fds[n].revents) ui_linux_a11y_ready();
     if (host) {
         pthread_mutex_lock(&g_fd_mu);
         s->fd_waiting = false;
@@ -1839,12 +1850,6 @@ static void destroy_shell(LinuxShell *s, bool save_png) {
         }
     }
     // The renderer goes first: its swapchain presents to the surface torn down below.
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-    pthread_mutex_lock(&g_linux_a11y_mu);
-    ui_linux_a11y_destroy(s->a11y);
-    s->a11y = NULL;
-    pthread_mutex_unlock(&g_linux_a11y_mu);
-#endif
     ui_gpu_destroy(s->gpu);
     teardown_wayland(s);
     teardown_x11(s);
@@ -1873,6 +1878,7 @@ static void close_shell_deferred(void *ptr) {
 }
 
 uint64_t blood_linux_close(uint64_t host) {
+    ui_linux_a11y_gone(host);
     (void)ui_host_table_close(&g_shells, host, wake_shell_for_close, close_shell_deferred);
     return 0;
 }
@@ -1889,11 +1895,8 @@ uint64_t blood_ui_capabilities(void) {
     const char *wl = getenv("WAYLAND_DISPLAY");
     const char *x = getenv("DISPLAY");
     if (x && *x && !(wl && *wl)) caps |= UI_CAP_PANEL_ORIGIN;
-    // UI_CAP_A11Y stays gated off until a real org.a11y.Bus AT-SPI2 adapter with object
-    // registration and siiva{sv} signals is wired (UI_LINUX_A11Y_ENABLED == 0).
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-    caps |= UI_CAP_A11Y;
-#endif
+    // Only while a screen reader runs, so that no tree is packed for nobody.
+    if (ui_linux_a11y_on()) caps |= UI_CAP_A11Y;
 #if UI_LINUX_HAS_TEXT_INPUT
     caps |= UI_CAP_IME;
 #endif
@@ -1929,27 +1932,16 @@ uint64_t blood_ui_adopt(uint64_t host) {
         if (!s->xcb || !s->xwin) return 0uLL;
         if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
     }
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-    UiLinuxA11y *old_a11y = NULL;
-    pthread_mutex_lock(&g_linux_a11y_mu);
-#endif
     pthread_mutex_lock(&s->mu);
     if (atomic_load_explicit(&s->dead, memory_order_acquire) ||
         ui_shell_core_is_closing(&s->core) ||
         linux_live_is_active(host, s)) {
         pthread_mutex_unlock(&s->mu);
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-        pthread_mutex_unlock(&g_linux_a11y_mu);
-#endif
         return 0uLL;
     }
     bool focused = s->kind == UI_SURFACE_HEADLESS ? true : s->focused;
     s->fd_next = 0;
     s->fd_first = false;
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-    old_a11y = s->a11y;
-    s->a11y = NULL;
-#endif
     if (s->gpu) (void)ui_gpu_post_next(s->gpu, NULL, NULL);
     if (s->kind == UI_SURFACE_HEADLESS) s->custom_headless = true;
     s->rep_active = false;
@@ -2000,10 +1992,6 @@ uint64_t blood_ui_adopt(uint64_t host) {
         .t_ns = ts,
     });
     pthread_mutex_unlock(&s->mu);
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-    pthread_mutex_unlock(&g_linux_a11y_mu);
-    if (old_a11y) ui_linux_a11y_destroy(old_a11y);
-#endif
 #if UI_LINUX_HAS_TEXT_INPUT
     if (s->kind == UI_SURFACE_WAYLAND) (void)wayland_sync_ime_cursor(s, (UiImeCursor){ 0 });
 #endif
@@ -2315,44 +2303,18 @@ uint64_t blood_ui_a11y_update(
     const uint8_t *text_bytes, uint64_t text_len,
     uint64_t focus_id, uint64_t focus_changed
 ) {
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
-    BORROW_SHELL(s, host);
-    if (!s || s->dead) return 0u;
-    pthread_mutex_lock(&g_linux_a11y_mu);
-    if (!s->a11y) s->a11y = ui_linux_a11y_create(s->title);
-    uint64_t ok = 0u;
-    if (s->a11y) {
-        ok = ui_linux_a11y_update(
-            s->a11y, nodes, node_count, removed, removed_count, text_bytes, text_len,
-            focus_id, focus_changed != 0uLL
-        ) ? 1u : 0u;
-    }
-    pthread_mutex_unlock(&g_linux_a11y_mu);
-    return ok;
-#endif
-#if !(UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED)
-    (void)host; (void)nodes; (void)node_count; (void)removed; (void)removed_count;
-    (void)text_bytes; (void)text_len; (void)focus_id; (void)focus_changed;
-    errno = ENOSYS;
-    return 0u;
-#endif
+    (void)removed; (void)removed_count;
+    // Linux takes whole trees (Window.access packs them so). 2 marks the tree of a page.
+    return ui_linux_a11y_update(host, focus_changed == 2uLL, nodes, node_count, text_bytes, text_len, focus_id) ? 1u : 0u;
 }
 uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t polite) {
-#if UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED
+    return text && ui_linux_a11y_announce(host, text, text_len, polite != 0uLL) ? 1u : 0u;
+}
+// A reader pressed or focused something: the same event as from the Mac's and Windows' readers.
+void ui_linux_a11y_act(uint64_t host, uint32_t act, uint64_t id) {
     BORROW_SHELL(s, host);
-    if (!s || s->dead || !text || text_len == 0u) return 0u;
-    pthread_mutex_lock(&g_linux_a11y_mu);
-    if (!s->a11y) s->a11y = ui_linux_a11y_create(s->title);
-    uint64_t ok = 0u;
-    if (s->a11y) ok = ui_linux_a11y_announce(s->a11y, text, text_len, polite != 0uLL) ? 1u : 0u;
-    pthread_mutex_unlock(&g_linux_a11y_mu);
-    return ok;
-#endif
-#if !(UI_LINUX_HAS_ATSPI && UI_LINUX_A11Y_ENABLED)
-    (void)host; (void)text; (void)text_len; (void)polite;
-    errno = ENOSYS;
-    return 0u;
-#endif
+    if (!s || atomic_load_explicit(&s->dead, memory_order_acquire)) return;
+    push(s, (HostEvent){ .kind = UI_EV_A11Y_ACTION, .mods = act, .a = (int32_t)(uint32_t)id, .b = (int32_t)(uint32_t)(id >> 32), .t_ns = mono_ns() });
 }
 
 uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint64_t count) {
