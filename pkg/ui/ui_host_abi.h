@@ -187,6 +187,9 @@
 #define UI_WHEEL_PHASE_MASK       (0x7u << UI_WHEEL_PHASE_SHIFT)
 #define UI_WHEEL_MOMENTUM_MASK    (0x7u << UI_WHEEL_MOMENTUM_SHIFT)
 #define UI_WHEEL_PRECISE          (1u << 22)
+// The scroll comes from fingers on a screen, so what is under them should move just as far. With MOD_PRIMARY
+// they pinch: 100 points more is 2.718 times as large.
+#define UI_MOD_TOUCH              (1u << 23)
 
 // IconRun.kind values (pkg/ui/gpu_abi.blood's ICON_*); bit 7 puts an icon on the overlay layer.
 #define UI_ICON_SYMBOL     0u

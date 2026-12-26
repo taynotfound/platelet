@@ -675,6 +675,31 @@ static void release_wl_pointer(LinuxShell *s) {
     s->wl_ptr = NULL;
 }
 
+static void touch_down(void *d, struct wl_touch *w, uint32_t ser, uint32_t t, struct wl_surface *sf, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)w; (void)t;
+    LinuxShell *s = d;
+    if (!sf || sf != s->wl_surf || !ui_shell_core_is_visible(&s->core)) return;
+    wl_clip_set_serial(s, ser);
+    double us = (double)ui_scale_of(s);
+    ui_linux_touch_down(s, id, wl_fixed_to_double(x) / us, wl_fixed_to_double(y) / us);
+}
+static void touch_up(void *d, struct wl_touch *w, uint32_t ser, uint32_t t, int32_t id) { (void)w; (void)ser; (void)t; ui_linux_touch_up(d, id); }
+static void touch_motion(void *d, struct wl_touch *w, uint32_t t, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)w; (void)t;
+    LinuxShell *s = d;
+    double us = (double)ui_scale_of(s);
+    ui_linux_touch_move(s, id, wl_fixed_to_double(x) / us, wl_fixed_to_double(y) / us);
+}
+static void touch_frame(void *d, struct wl_touch *w) { (void)d; (void)w; }
+static void touch_cancel(void *d, struct wl_touch *w) { (void)w; ui_linux_touch_cancel(d); }
+static const struct wl_touch_listener touch_l = { .down = touch_down, .up = touch_up, .motion = touch_motion, .frame = touch_frame, .cancel = touch_cancel };
+static void release_wl_touch(LinuxShell *s) {
+    if (!s->wl_touch) return;
+    ui_linux_touch_cancel(s);
+    if (s->wl_seat_ver >= 3u) wl_touch_release(s->wl_touch); else wl_touch_destroy(s->wl_touch);
+    s->wl_touch = NULL;
+}
+
 static void seat_caps(void *d, struct wl_seat *seat, uint32_t caps) {
     LinuxShell *s = d;
     if (!s->no_key && (caps & WL_SEAT_CAPABILITY_KEYBOARD)) {
@@ -692,6 +717,14 @@ static void seat_caps(void *d, struct wl_seat *seat, uint32_t caps) {
         }
     } else if (s->wl_ptr) {
         release_wl_pointer(s);
+    }
+    if (!s->ignores_mouse && (caps & WL_SEAT_CAPABILITY_TOUCH)) {
+        if (!s->wl_touch) {
+            s->wl_touch = wl_seat_get_touch(seat);
+            if (s->wl_touch) wl_touch_add_listener(s->wl_touch, &touch_l, s);
+        }
+    } else {
+        release_wl_touch(s);
     }
 }
 static void seat_name(void *d, struct wl_seat *seat, const char *name) { (void)d; (void)seat; (void)name; }
@@ -1120,6 +1153,7 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     if (s->frac_mgr) { wp_fractional_scale_manager_v1_destroy(s->frac_mgr); s->frac_mgr = NULL; }
     if (s->port_mgr) { wp_viewporter_destroy(s->port_mgr); s->port_mgr = NULL; }
     release_wl_keyboard(s);
+    release_wl_touch(s);
     release_wl_pointer(s);
     if (s->cur_mgr) { wp_cursor_shape_manager_v1_destroy(s->cur_mgr); s->cur_mgr = NULL; }
     s->cur_kind = UI_CURSOR_DEFAULT;

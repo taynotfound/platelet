@@ -1976,6 +1976,28 @@ static void mouse(View *v, const char *kind, double x, double y, int button, int
     if (down) buttons |= mask; else buttons &= ~mask;
 }
 
+// Two fingers, told as a touchpad's, which WebKit makes the picture of the page larger for. `by` is a
+// thousandth of the logarithm of how much, and 0 the end.
+static struct { double scale; bool on; } pinched;
+
+static void pinch(View *v, double x, double y, int by) {
+    for (int phase = pinched.on ? 1 : 0; phase < 3; phase++) {
+        if (phase == 2 && by) break;
+        if (phase < 2 && !by) continue;
+        if (phase == 0) { pinched.scale = 1; pinched.on = true; }
+        if (phase == 1) pinched.scale *= exp(by / 1000.0);
+        if (phase == 2 && !pinched.on) break;
+        GdkEvent *e = gdk_event_new(GDK_TOUCHPAD_PINCH);
+        e->touchpad_pinch.phase = phase == 0 ? GDK_TOUCHPAD_GESTURE_PHASE_BEGIN : phase == 1 ? GDK_TOUCHPAD_GESTURE_PHASE_UPDATE : GDK_TOUCHPAD_GESTURE_PHASE_END;
+        e->touchpad_pinch.n_fingers = 2;
+        e->touchpad_pinch.time = now();
+        e->touchpad_pinch.x = e->touchpad_pinch.x_root = x / dense; e->touchpad_pinch.y = e->touchpad_pinch.y_root = y / dense;
+        e->touchpad_pinch.scale = pinched.scale;
+        deliver(v, e);
+        if (phase == 2) pinched.on = false;
+    }
+}
+
 static void key(View *v, guint keyval, int mods, bool down) {
     if (down) { pip_touched(v->web); guard_touched(v->web); }
     GdkEvent *e = gdk_event_new(down ? GDK_KEY_PRESS : GDK_KEY_RELEASE);
@@ -2966,6 +2988,7 @@ static void run(char *line) {
             use_tools(to, "drop", "", at, NULL, NULL);
         }
     }
+    else if (!strcmp(c, "pinch")) { int x, y, by; if (sscanf(arg, "%d %d %d", &x, &y, &by) == 3) { v = under(v, x); pinch(v, x - left_of(v), y, by); } }
     else if (!strcmp(c, "wheel")) {
         // Thousandths of a wheel notch.
         int x, y, dx, dy, mods = 0;
@@ -2975,7 +2998,11 @@ static void run(char *line) {
             x -= left_of(v);
             e->scroll.time = now(); e->scroll.x = e->scroll.x_root = (double)x / dense; e->scroll.y = e->scroll.y_root = (double)y / dense;
             e->scroll.direction = GDK_SCROLL_SMOOTH; e->scroll.state = mods;
-            e->scroll.delta_x = dx / 1000.0; e->scroll.delta_y = dy / 1000.0;
+            // Fingers on the screen say how far in tenths of dots, and WebKit goes further for a notch the taller
+            // a page is.
+            double per = mods & 16 ? 10.0 * dense * pow(MAX(gtk_widget_get_allocated_height(GTK_WIDGET(v->web)), 1), 2.0 / 3) : 1000.0;
+            e->scroll.state = mods & ~16;
+            e->scroll.delta_x = dx / per; e->scroll.delta_y = dy / per;
             deliver(v, e);
         }
     }

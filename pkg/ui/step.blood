@@ -55,7 +55,7 @@ pub enum KeyIn {
 
 /// The modifiers held with a key.
 @derive(Eq, Show, Hash, Copy)
-pub struct Mods { cmd: bool = false, shift: bool = false, opt: bool = false, ctrl: bool = false }
+pub struct Mods { cmd: bool = false, shift: bool = false, opt: bool = false, ctrl: bool = false, touch: bool = false }
 
 namespace ui.engine
 

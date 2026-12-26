@@ -97,6 +97,10 @@ typedef struct LinuxPosts {
     uint64_t  quit_pending_ns;
 } LinuxPosts;
 
+typedef struct TouchFinger { int32_t id; double x, y; } TouchFinger;
+// What the fingers on the screen are doing; TOUCH_DONE waits for them to leave.
+enum { TOUCH_NONE, TOUCH_WAIT, TOUCH_SCROLL, TOUCH_PINCH, TOUCH_RUN, TOUCH_DONE };
+
 typedef struct LinuxShell {
     UiSurfaceKind kind;
     UiGpu        *gpu;
@@ -149,6 +153,12 @@ typedef struct LinuxShell {
     uint32_t              wl_seat_ver;
     struct wl_keyboard   *wl_kbd;
     struct wl_pointer    *wl_ptr;
+    struct wl_touch      *wl_touch;
+    TouchFinger           touch[2];
+    uint32_t              touch_n;
+    int                   touch_doing;
+    double                touch_x, touch_y, touch_vx, touch_vy, touch_gap;
+    uint64_t              touch_ns, touch_next_ns;
     struct wp_cursor_shape_manager_v1 *cur_mgr;
     struct wp_cursor_shape_device_v1 *cur_dev;
     uint32_t              cur_kind;
@@ -335,6 +345,14 @@ UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL void     ui_linux_ime_queue_commit_locked(LinuxShell *s, const uint8_t *bytes, uint32_t len, bool composed, uint64_t ts);
 #endif
+
+// Fingers on a touchscreen (touch_linux.c).
+UI_LINUX_INTERNAL void     ui_linux_touch_down(LinuxShell *s, int32_t id, double x, double y);
+UI_LINUX_INTERNAL void     ui_linux_touch_move(LinuxShell *s, int32_t id, double x, double y);
+UI_LINUX_INTERNAL void     ui_linux_touch_up(LinuxShell *s, int32_t id);
+UI_LINUX_INTERNAL void     ui_linux_touch_cancel(LinuxShell *s);
+UI_LINUX_INTERNAL bool     ui_linux_touch_due(const LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_touch_tick(LinuxShell *s, uint64_t now);
 
 // Files dropped onto the window (drop_linux.c).
 #if defined(UI_LINUX_SHELL_UNITY) && UI_LINUX_HAS_SHELL && UI_LINUX_HAS_TEXT_INPUT

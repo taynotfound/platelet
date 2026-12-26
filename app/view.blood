@@ -1031,8 +1031,11 @@ fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> u
     let m = platelet.web.mods(e.mods)
     let ours = motion_input(e, h, "$x $y $m", "$x $y", hover == 0)
     if !(ours is .Pass) { return ours }
+    // Fingers on the screen move the page as far as they go: these are tenths of dots.
+    let far = if e.mods.touch { 10.0 * k } else { 41.667 }
+    if e.mods.touch && e.mods.cmd && e.kind is .Wheel { dy, .. } { return .Send(.Web { verb: "pinch", rest: "$x $y ${(0.0 - dy * 10.0).to_i32()}" }) }
     if h.swipe && e.kind is .Wheel { dx, dy, precise } && precise {
-        return .Send(.Swiped { dx, dy, precise, web: "$x $y ${(dx * 41.667).to_i32()} ${(dy * 41.667).to_i32()} $m" })
+        return .Send(.Swiped { dx, dy, precise, web: "$x $y ${(dx * far).to_i32()} ${(dy * far).to_i32()} $m" })
     }
     match e.kind {
         .Down { button, clicks } => {
@@ -1046,7 +1049,7 @@ fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> u
         .Move => .Send(.Web { verb: "move", rest: "$x $y $m" })
         .Wheel { dx, dy, .. } => {
             // One wheel notch is 24 points here and 1000 thousandths there.
-            .Send(.Web { verb: "wheel", rest: "$x $y ${(dx * 41.667).to_i32()} ${(dy * 41.667).to_i32()} $m" })
+            .Send(.Web { verb: "wheel", rest: "$x $y ${(dx * far).to_i32()} ${(dy * far).to_i32()} $m" })
         }
         .Key { key, .. } => {
             if platelet.web.ours(key, e.mods) { return .Pass }

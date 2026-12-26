@@ -724,6 +724,7 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
 #include "x11_linux.c"
 #include "ibus_linux.c"
 #include "drop_linux.c"
+#include "touch_linux.c"
 #endif
 
 // --- Shared dispatch -------------------------------------------------------------------------
@@ -1264,6 +1265,10 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
             int t = ms_until(s->rep_next_ns, now);
             if (t < timeout) timeout = t;
         }
+        if (ui_linux_touch_due(s)) {
+            int t = ms_until(s->touch_next_ns, now);
+            if (t < timeout) timeout = t;
+        }
         if (s->dead) {
             // Its fd would report hangup at once on every read: sleep out the wait, never spin.
             (void)ui_linux_poll_fds(s, host, NULL, timeout);
@@ -1293,6 +1298,7 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
             s->rep_next_ns = now + 1000000000uLL / (uint64_t)s->rep_rate;
         }
     }
+    if (inbox_empty) ui_linux_touch_tick(s, now);
     if (drive_ticks && now >= s->next_tick_ns) {
         push(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
         s->next_tick_ns = now + TICK_NS;

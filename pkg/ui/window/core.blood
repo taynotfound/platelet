@@ -28,6 +28,8 @@ pub const EV_A11Y_ACTION: u32 = 17u32
 pub const EV_KEY_UP: u32 = 18u32
 /// `EV_COMMIT` `mods` bit set when active marked/preedit text preceded the commit.
 pub const COMMIT_COMPOSED: u32 = 1u32
+/// `EV_SCROLL` `mods` bit set for fingers on a screen (`UI_MOD_TOUCH`); with Cmd they pinch.
+pub const MOD_TOUCH: u32 = 8388608u32
 /// `EV_COMMIT` `mods` bit set when the text is the path of a file dropped at `a`, `b`, or a line break after the last.
 pub const COMMIT_DROPPED: u32 = 32u32
 /// Auto-repeat flag on `EV_KEY`, `EV_TEXT`, and uncomposed `EV_COMMIT` (`UI_MOD_REPEAT` in `ui_host_abi.h`).
@@ -1306,7 +1308,7 @@ pub fn mac_key(code: i32) -> ui.KeyIn {
 /// `WHEEL_*` bits 16..22 are ignored). Linux and Windows map Ctrl to Cmd and Super/Win to Ctrl,
 /// so one binding table serves all three hosts.
 pub fn mac_mods(bits: u32) -> ui.Mods {
-    ui.Mods { cmd: (bits & 1u32) != 0u32, shift: (bits & 2u32) != 0u32, opt: (bits & 4u32) != 0u32, ctrl: (bits & 8u32) != 0u32 }
+    ui.Mods { cmd: (bits & 1u32) != 0u32, shift: (bits & 2u32) != 0u32, opt: (bits & 4u32) != 0u32, ctrl: (bits & 8u32) != 0u32, touch: (bits & MOD_TOUCH) != 0u32 }
 }
 
 /// `mac_mods` backwards: the `HostEvent.mods` bits of `m`.

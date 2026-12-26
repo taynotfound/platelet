@@ -568,6 +568,31 @@ function key(v, sym, mods) {
     if (mods === 5 && /^z$/i.test(code)) feed(v, { type: 'edit', what: 'redo' });
 }
 
+// Two fingers on the screen. `by` is a thousandth of the logarithm of how much larger, and 0 the end.
+function pinch(v, x, y, by) {
+    if (!by) { v.pinch = null; return; }
+    const p = v.pinch ??= { x, y, by: 0 };
+    p.by += by;
+    if (p.busy) return;
+    p.busy = true;
+    // Chromium keeps the corner of the page where it is. The wheel then moves it so that what is between the
+    // fingers stays there. What comes in meanwhile makes up the next step.
+    (async () => {
+        if (p.scale === undefined) await v.wc.setVisualZoomLevelLimits(1, 5);
+        p.scale ??= (await tell(v, null, 'Page.getLayoutMetrics')).cssVisualViewport.scale;
+        while (p.by) {
+            const to = Math.min(Math.max(p.scale * Math.exp(p.by / 1000), 1), 5), more = to / p.scale - 1;
+            p.by = 0;
+            if (!more) continue;
+            p.scale = to;
+            await tell(v, null, 'Emulation.setPageScaleFactor', { pageScaleFactor: to });
+            // Asked for its answer, the page has really taken the new scale; a wheel before that undoes it.
+            await tell(v, null, 'Page.getLayoutMetrics');
+            v.wc.sendInputEvent({ type: 'mouseWheel', x: p.x, y: p.y, deltaX: -p.x * more, deltaY: -p.y * more, hasPreciseScrollingDeltas: true, canScroll: true });
+        }
+    })().catch(() => {}).then(() => { p.busy = false; });
+}
+
 // What an input method puts together, with the caret as a place in its bytes.
 function compose(v, line) {
     const cut = line.indexOf(' '), text = cut < 0 ? '' : line.slice(cut + 1);
@@ -744,8 +769,9 @@ function run(line) {
         case 'down': { const [x, y, m, b, clicks] = n, button = BUTTONS[b] || 'left'; wc.focus(); v.held.push(button + 'ButtonDown'); feed(v, { type: 'mouseDown', x, y, button, clickCount: clicks || 1, modifiers: [...held(m), ...v.held] }); return; }
         case 'up': { const [x, y, m, b] = n, button = BUTTONS[b] || 'left'; v.held = v.held.filter(h => h !== button + 'ButtonDown'); feed(v, { type: 'mouseUp', x, y, button, clickCount: 1, modifiers: held(m) }); return; }
         case 'move': { const [x, y, m] = n; feed(v, { type: 'mouseMove', x, y, modifiers: [...held(m), ...v.held] }); return; }
-        case 'wheel': { const [x, y, dx, dy, m] = n; feed(v, { type: 'mouseWheel', x, y, deltaX: -dx / 10, deltaY: -dy / 10, canScroll: true, modifiers: held(m) }); return; }
+        case 'wheel': { const [x, y, dx, dy, m] = n; feed(v, { type: 'mouseWheel', x, y, deltaX: -dx / 10, deltaY: -dy / 10, ...(m & 16 ? { hasPreciseScrollingDeltas: true } : {}), canScroll: true, modifiers: held(m) }); return; }
         case 'key': key(v, n[0], n[1]); return;
+        case 'pinch': pinch(v, n[0], n[1], n[2]); return;
         case 'drop-file': (v.files ??= []).push(arg); return;
         case 'drop': if (v.files) feed(v, { type: 'drop', x: n[0], y: n[1], files: v.files }); v.files = null; return;
         case 'key-up': let_go(v, named(n[0]), held(n[1])); return;
