@@ -318,8 +318,8 @@ pub fn keysym(k: ui.KeyIn) -> u32 {
 }
 
 /// Letters that are the browser's with Ctrl, and with Ctrl and Shift.
-const PLAIN: [u32; 24] = ['l', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
-const SHIFTED: [u32; 10] = ['t', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's']
+const PLAIN: [u32; 26] = ['l', 'n', 'u', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
+const SHIFTED: [u32; 11] = ['r', 't', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's']
 
 /// The side buttons of a mouse, and the keys some keyboards have for back and forward.
 pub const BACK_KEY: u32 = 0xF710
@@ -338,7 +338,7 @@ pub fn ours(k: ui.KeyIn, m: ui.Mods) -> bool {
     }
     // Ctrl, Alt and a page key go from one tab group to the next.
     if m.cmd && !m.shift && (k is .PageUp || k is .PageDown) { return true }
-    if m.opt { return k is .Left || k is .Right || k is .Char { ch } && (ch == 'p' || ch == 'P') }
-    if k is .F { n } { return n == 5 || n == 3 || n == 11 || n == 12 }
+    if m.opt { return k is .Left || k is .Right || k is .Char { ch } && (ch == 'p' || ch == 'P' || ch == 'd' || ch == 'D') }
+    if k is .F { n } { return n == 5 || n == 6 || n == 3 || n == 11 || n == 12 }
     false
 }

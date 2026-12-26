@@ -1177,6 +1177,45 @@ static gboolean on_full(WebKitWebView *web, gpointer u) {
 }
 
 // Notifications go to the desktop, which draws them.
+// The notifications that can still be clicked, by the number the desktop gave them.
+typedef struct { WebKitNotification *note; int view; } Note;
+static GHashTable *notes;
+
+static void drop_note(gpointer p) {
+    Note *n = p;
+    g_object_unref(n->note);
+    g_free(n);
+}
+
+static void on_note(GDBusConnection *bus, const char *from, const char *path, const char *face, const char *what, GVariant *p, gpointer u) {
+    (void)bus; (void)from; (void)path; (void)face; (void)u;
+    if (!g_variant_n_children(p)) return;
+    GVariant *first = g_variant_get_child_value(p, 0);
+    guint32 id = g_variant_is_of_type(first, G_VARIANT_TYPE_UINT32) ? g_variant_get_uint32(first) : 0;
+    g_variant_unref(first);
+    Note *n = notes ? g_hash_table_lookup(notes, GUINT_TO_POINTER(id)) : NULL;
+    if (!n) return;
+    if (!strcmp(what, "ActionInvoked")) {
+        webkit_notification_clicked(n->note);
+        if (find(n->view)) say("front %d", n->view);
+    } else if (!strcmp(what, "NotificationClosed")) {
+        g_object_ref(n->note);
+        WebKitNotification *gone = n->note;
+        g_hash_table_remove(notes, GUINT_TO_POINTER(id));
+        webkit_notification_close(gone);
+        g_object_unref(gone);
+    }
+}
+
+static void on_noted(GObject *bus, GAsyncResult *r, gpointer p) {
+    Note *n = p;
+    GVariant *got = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), r, NULL);
+    guint32 id = 0;
+    if (got && g_variant_is_of_type(got, G_VARIANT_TYPE("(u)"))) g_variant_get(got, "(u)", &id);
+    if (got) g_variant_unref(got);
+    if (id && notes) g_hash_table_replace(notes, GUINT_TO_POINTER(id), n); else drop_note(n);
+}
+
 static gboolean on_notify(WebKitWebView *web, WebKitNotification *n, gpointer u) {
     (void)u;
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
@@ -1185,8 +1224,21 @@ static gboolean on_notify(WebKitWebView *web, WebKitNotification *n, gpointer u)
     char *text = g_strdup_printf("%s\n%s", host, body);
     GVariantBuilder hints;
     g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+    if (!notes) {
+        notes = g_hash_table_new_full(NULL, NULL, NULL, drop_note);
+        g_dbus_connection_signal_subscribe(g_object_ref(bus), "org.freedesktop.Notifications", "org.freedesktop.Notifications", NULL, "/org/freedesktop/Notifications", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_note, NULL, NULL);
+    }
+    View *v = view_of(web);
+    Note *note = g_new0(Note, 1);
+    note->note = g_object_ref(n);
+    note->view = v ? v->id : 0;
+    // A click on the notification itself is the action called `default`.
+    GVariantBuilder acts;
+    g_variant_builder_init(&acts, G_VARIANT_TYPE("as"));
+    g_variant_builder_add(&acts, "s", "default");
+    g_variant_builder_add(&acts, "s", "Open");
     g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
-        g_variant_new("(susssasa{sv}i)", "Platelet", 0u, "", webkit_notification_get_title(n) ? webkit_notification_get_title(n) : host, text, NULL, &hints, -1), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+        g_variant_new("(susssasa{sv}i)", "Platelet", 0u, "", webkit_notification_get_title(n) ? webkit_notification_get_title(n) : host, text, &acts, &hints, -1), G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_noted, note);
     g_free(host); g_free(body); g_free(text);
     g_object_unref(bus);
     return TRUE;

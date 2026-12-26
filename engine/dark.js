@@ -4,6 +4,10 @@
 // pages with a dark style of their own costs time and can upset their scripts.
 (() => {
     if (typeof plateletDark === "undefined" || !(document.documentElement instanceof HTMLElement)) return;
+    // Black writing in pictures, which only turning over makes readable.
+    const wiki = /(^|\.)(wikipedia|wiktionary|wikimedia|wikidata|wikibooks|wikiquote|wikisource|wikivoyage|wikiversity|wikinews|mediawiki)\.org$/;
+    const fixes = { url: ["*"], invert: wiki.test(location.hostname) ? [".mw-logo-wordmark", ".mw-logo-tagline", ".mwe-math-fallback-image-inline", ".mwe-math-fallback-image-display"] : [],
+        css: "", ignoreInlineStyle: [], ignoreImageAnalysis: [], disableStyleSheetsProxy: false, disableCustomElementRegistryProxy: false, ignoreCSSUrl: [] };
     const theme = { brightness: 100, contrast: 95, darkSchemeBackgroundColor: "#1a1110", darkSchemeTextColor: "#f1dfdc" };
 
     // What Dark Reader watches the page with. A page that changes all the time would be held up by it at every
@@ -41,7 +45,7 @@
 
     const darken = () => {
         if (typeof DarkReader === "undefined") { plateletDark(Later); DarkReader.setFetchMethod(window.fetch); }
-        if (!DarkReader.isEnabled()) DarkReader.enable(theme);
+        if (!DarkReader.isEnabled()) DarkReader.enable(theme, fixes);
     };
 
     // It lies over the page's own background as a picture, so that this can be read while the cover is still
