@@ -678,6 +678,7 @@ fn go_long(program: str, move args: Vec<str>) -> bool needs { std.sys.Process, s
         let end = p.wait_within(300_000_000) catch { _ => { p.abort(); return false } }
         if end is .Some(how) { let _ = p.wait() catch { _ => return how is .Code { code } && code == 0 }; return how is .Code { code } && code == 0 }
     }
+    p.abort()
     false
 }
 
