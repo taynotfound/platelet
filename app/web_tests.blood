@@ -5,6 +5,8 @@ test "events are read back" {
     if parse("title 2 Hello  wide world") is .Title { id, text } { assert id == 2 && text == "Hello  wide world" } else { assert false }
     if parse("item 1 4 1 0 New York") is .MenuItem { item, .. } { assert item.ix == 4 && item.on && !item.picked && item.label == "New York" } else { assert false }
     if parse("hover 1 0 ") is .Hover { kind, link, .. } { assert kind == 0 && link.is_empty() } else { assert false }
+    if parse("caret 3 1 -4 20 1 18") is .Caret { id, on, x, y, h, .. } { assert id == 3 && on && x == -4.0 && y == 20.0 && h == 18.0 } else { assert false }
+    if parse("caret 3 0") is .Caret { on, .. } { assert !on } else { assert false }
     if parse("ext-move 3 -1") is .AddonMoves { id, to } { assert id == 3 && to == -1 } else { assert false }
     if parse("ext-close 7") is .AddonCloses { id } { assert id == 7 } else { assert false }
     assert parse("") is .Unknown
@@ -18,6 +20,9 @@ test "copied text survives the trip" {
 
 test "browser shortcuts stay with the browser" {
     assert ours(.Char { ch: 'l' }, ui.Mods { cmd: true })
+    // Every Ctrl+Shift key that the list of commands names, also while a page has the keyboard.
+    let named: Vec<u32> = ['a', 'e', 'g', 'i', 'n', 'p', 's', 't']
+    for ch in named { assert ours(.Char { ch }, ui.Mods { cmd: true, shift: true }) }
     assert !ours(.Char { ch: 'c' }, ui.Mods { cmd: true })
     assert !ours(.Char { ch: 'l' }, ui.Mods {})
     assert keysym(.Char { ch: 'a' }) == 97

@@ -171,6 +171,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
         theme: if a.dark { .Dark } else { .Light }
     })
     sh.on_change { info => platelet.state.Msg.Resized { info } }
+    if a.fetching(false) || a.fetching(true) { sh.on_close(.Part) }
     // Replies arrive on a channel, so look for them often while any are due, and never otherwise.
     if a.pending > 0 || a.chores_due > a.chores.len() { sh.every("net", std.time.millis(30), .Tick) }
     if a.todo.len() > 0 { sh.every("todo", std.time.millis(1), .Tick) }
@@ -178,6 +179,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
     // Looks after sleeping tabs and unsaved history.
     sh.every("chores", std.time.seconds(20), .Tick)
     if a.scripted { sh.every("script", std.time.millis(40), .Tick) }
+    if a.lent_until > 0 { sh.every("lent", std.time.seconds(1), .Tick) }
     if a.past.waiting { sh.every("keep", std.time.seconds(1), .Tick) }
     if a.aside.dirty || a.aside.want is .Some(_) || !a.aside.hand.is_empty() || (a.aside.live && !a.aside.open) { sh.every("side", std.time.seconds(1), .Tick) }
     if a.readers.len() > 0 { sh.every("readers", std.time.seconds(1), .Tick) }
@@ -187,7 +189,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
     if a.push.wake >= 0 { sh.fd(a.push.wake, .PushWire) }
     if a.auto.on && !a.auto.ending { sh.every("auto", std.time.millis(16), .AutoTick) }
     if a.wants_full() != a.window_is { sh.every("full", std.time.millis(10), .FullTick) }
-    if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live || a.media is .On && a.media_count() == 0 { sh.every("idle", std.time.seconds(20), .Idle) }
+    if a.helper is .On && a.live_count() == 0 && !a.steered() && !a.aside.live && !a.fetching(false) || a.media is .On && a.media_count() == 0 && !a.fetching(true) { sh.every("idle", std.time.seconds(20), .Idle) }
     if a.helper is .Starting || a.media is .Starting || a.push.state is .Starting { sh.every("start", std.time.millis(250), .Tick) }
     if a.vault.state is .Open { sh.every("lock", std.time.seconds(900), .VaultLock) }
     if !a.toast.is_empty() { sh.every("toast", std.time.seconds(4), .ToastGone) }
@@ -350,6 +352,8 @@ struct Wires {
     pictures: std.sync.Channel<platelet.net.Job>
     replies: std.sync.Channel<platelet.net.Reply>
     chores: std.sync.Channel<platelet.chores.Chore>
+    /// Work that takes minutes.
+    slow: std.sync.Channel<platelet.chores.Chore>
     done: std.sync.Channel<platelet.chores.Done>
     asks: std.sync.Channel<platelet.chores.Ask>
     dirs: std.sync.Channel<str>
@@ -445,7 +449,11 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
     }
     if tend_aside(mut a, mut r) { changed = true }
     let later: Vec<platelet.chores.Chore> = []
-    for c in move std.mem.take(mut a.chores) { if a.steer_waits() && platelet.chores.outward(c) { later.push(move c) } else { let _ = w.chores.try_send(move c) } }
+    for c in move std.mem.take(mut a.chores) { if a.steer_waits() && platelet.chores.outward(c) { later.push(move c) } else {
+        // An engine takes minutes to fetch, and tabs and settings must not wait for that to be written.
+        if c is .Way { folder, door } { a.chores_due += 1; let _ = w.slow.try_send(.Way { folder: folder.clone(), door: door.clone() }) }
+        if c is .GetMedia { .. } || c is .NewMedia { .. } { let _ = w.slow.try_send(move c) } else { let _ = w.chores.try_send(move c) }
+    } }
     a.chores = move later
     for q in move std.mem.take(mut a.asks) { let _ = w.asks.try_send(move q) }
     if trade(mut a, mut r, mut l, w.dirs) { changed = true }
@@ -467,6 +475,7 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
     if a.size != a.size_told {
         a.size_told = a.size
         let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ui_scale(a.size * 10) }
+        a.rescale(a.screen)
         changed = true
     }
     a.want_backdrop()
@@ -505,6 +514,11 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
         if !done { a.toast = "The clipboard could not be reached."; changed = true }
         a.copy = .None
     }
+    if a.lent_until > 0 && a.now >= a.lent_until {
+        let there = ""
+        let _ = r.with_window(ui.app.MAIN) { mut sh => there = sh.clipboard_read() ?? "" }
+        if a.take_back(there) { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.clipboard_write("") } }
+    }
     if a.paste_look {
         a.paste_look = false
         let text = ""
@@ -517,6 +531,8 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
         let _ = r.with_window(ui.app.MAIN) { mut sh => for id in dead { sh.release_image(id) } }
     }
     if changed { r.invalidate(ui.app.MAIN) }
+    let at = match a.typing_spot() { .Some(r1) => ui.ImeCursor.at(r1, 0, 0), .None => ui.ImeCursor.inactive() }
+    let _ = r.with_window(ui.app.MAIN) { mut sh => sh.set_ime_spot(at) }
 }
 
 /// Reads the saved settings and finds the folders Platelet uses.
@@ -558,7 +574,7 @@ fn open_door(path: str) -> i32 needs { std.sys.Fs, std.sys.Unix } {
 
 /// Opens the tabs of the last run, if they are wanted.
 fn come_back(mut a: platelet.state.App) -> bool needs { std.sys.Fs } {
-    a.past.tabs && !a.first && a.restore_tabs(std.sys.Fs.read_text("${a.past.folder}/tabs") catch { _ => "" })
+    a.past.tabs && !a.first && a.restore_tabs(platelet.chores.read_whole("${a.past.folder}/tabs"))
 }
 
 /// The folder of this profile among the reader's data: "platelet", or "platelet-NAME".
@@ -597,17 +613,21 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     a.tint.home = home.clone()
     a.tint.desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
     a.addons.folder = "$data/$place/extensions"
-    let text = std.sys.Fs.read_text(a.config) catch { _ => "" }
+    let text = platelet.chores.read_whole(a.config)
     a.restore_settings(text)
     if text.is_empty() { a.first = true }
     a.past.folder = "$data/$place"
     a.aside.path = "$data/$place/notes"
     a.media_folder = "$data/platelet/media-engine"
     a.read_push(std.sys.Fs.read_text("$data/$place/push") catch { _ => "" })
-    a.past.marks = platelet.keep.read_marks(std.sys.Fs.read_text("$data/$place/bookmarks") catch { _ => "" })
-    a.past.old = platelet.keep.read_tabs(std.sys.Fs.read_text("$data/$place/tabs-old") catch { _ => "" }).tabs
-    a.past.visits = platelet.keep.read_visits(std.sys.Fs.read_text("$data/$place/history") catch { _ => "" })
-    for g in (std.sys.Fs.read_text("$data/$place/bookmarks-gone") catch { _ => "" }).split("\n") { if !g.is_empty() { a.past.gone.push(g.clone()) } }
+    a.past.marks = platelet.keep.read_marks(platelet.chores.read_whole("$data/$place/bookmarks"))
+    a.past.old = platelet.keep.read_tabs(platelet.chores.read_whole("$data/$place/tabs-old")).tabs
+    a.past.visits = platelet.keep.read_visits(platelet.chores.read_whole("$data/$place/history"))
+    for g in platelet.chores.read_whole("$data/$place/bookmarks-gone").split("\n") { if !g.is_empty() { a.past.gone.push(g.clone()) } }
+    let own = std.sys.Env.var("PLATELET_MEDIA") is .None
+    if own && platelet.chores.swap_media(a.media_folder, platelet.chores.MEDIA_VERSION) { a.drop_media = true }
+    a.media_version = platelet.chores.media_version(std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder)
+    if own && !a.media_version.is_empty() && a.media_version != platelet.chores.MEDIA_VERSION { a.media_new = .Old }
     let calls = std.sys.Fs.exists("${std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder}/electron") catch { _ => false }
     if calls { a.media = .Off }
     let there = std.sys.Fs.exists("$engine/run.sh") catch { _ => false }
@@ -664,14 +684,31 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     // Small windows too, or their icons and lists would go past the proxy.
     a.spread_way()
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
+    if !little { a.want_media() }
+    if a.drop_media { a.chore(.DropFolder { path: "${a.media_folder}.old" }) }
     if !little { a.expire_allowed(); a.want_bad_list() }
     if !little { a.trade() }
     if a.past.follow && !little { a.import(true) }
     // The first drawing sets up the graphics card, which can take a second or two. The first page is asked for before
     // that, and an engine it needs is started.
     turn(mut a, mut r, mut l, mut l2, mut l3, w)
+    let told = platelet.speak.Told { caret: (0, 0, 0) }
     while r.next(mut a, shell, { _id, s, mut v => platelet.view.draw(s, mut v) }, { mut s, move m, mut c => s.update(move m, mut c) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, w)
+        let reader = ui.host_capabilities().has(ui.CAP_A11Y)
+        if reader || told.reader {
+            let host: u64 = 0
+            let _ = r.with_window(ui.app.MAIN) { mut sh => host = sh.host_handle() }
+            platelet.speak.page(mut a, mut told, host, reader)
+        }
+        if reader {
+            let now = platelet.speak.now(a)
+            if now != a.spoken {
+                if !now.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = sh.a11y_announce(now, true) } } }
+                a.spoken = now
+            }
+        }
+        if a.parted() { break }
         let bar = a.bar_h()
         if bar != bar_was { bar_was = bar; a.push_size(); r.invalidate(ui.app.MAIN) }
         if std.mem.replace(mut a.knock, false) { answer_door(mut a); r.invalidate(ui.app.MAIN) }
@@ -713,8 +750,9 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     if a.past.folder.is_empty() { return }
     if a.aside.restyle.dirty { platelet.chores.write_private("${a.past.folder}/sites/${a.aside.restyle.site}.css", a.aside.restyle.text) }
     if a.aside.dirty { platelet.chores.write_private(a.aside.path, platelet.aside.write_notes(a.aside.book)) }
-    if a.past.tabs && !a.first { std.sys.Fs.write("${a.past.folder}/tabs", std.bytes.of_str(a.session())) catch { _ => {} } }
-    if a.past.fresh_visits { std.sys.Fs.write("${a.past.folder}/history", std.bytes.of_str(platelet.keep.write_visits(a.past.visits))) catch { _ => {} } }
+    if a.past.tabs && !a.first { platelet.chores.write_whole("${a.past.folder}/tabs", a.session(), "last") }
+    if a.past.fresh_visits { platelet.chores.write_whole("${a.past.folder}/history", platelet.keep.write_visits(a.past.visits), "last") }
+    if a.past.wipe { for n in ["tabs", "history"] { std.sys.Fs.remove("${a.past.folder}/$n.old") catch { _ => {} } } }
 }
 
 /// `platelet --convert-list IN OUT` turns an ad filter list into the engine's own format.
@@ -776,6 +814,7 @@ pub fn main() -> u8 {
             pictures: std.sync.Channel.new<platelet.net.Job>(0)
             replies: std.sync.Channel.new<platelet.net.Reply>(0)
             chores: std.sync.Channel.new<platelet.chores.Chore>(0)
+            slow: std.sync.Channel.new<platelet.chores.Chore>(0)
             done: std.sync.Channel.new<platelet.chores.Done>(0)
             asks: std.sync.Channel.new<platelet.chores.Ask>(0)
             dirs: std.sync.Channel.new<str>(0)
@@ -789,6 +828,7 @@ pub fn main() -> u8 {
             let t3 = fork { work(w.pictures, w.replies) }
             let t4 = fork { work(w.pictures, w.replies) }
             let t5 = fork { chore("$engine/run.sh", w.chores, w.done) }
+            let t11 = fork { chore("$engine/run.sh", w.slow, w.done) }
             let t6 = fork { keep("$engine/run.sh", false, w.dirs, w.done) }
             let t9 = fork { keep("$engine/media/run.sh", true, w.calls, w.done) }
             let t10 = fork { wait_push("$engine/push.sh", w.push, w.done) }
@@ -800,6 +840,7 @@ pub fn main() -> u8 {
             w.pictures.close()
             w.replies.close()
             w.chores.close()
+            w.slow.close()
             w.asks.close()
             w.done.close()
             w.dirs.close()
@@ -817,8 +858,9 @@ pub fn main() -> u8 {
             let _ = std.tasks.Task.join(move t8)
             let _ = std.tasks.Task.join(move t9)
             let _ = std.tasks.Task.join(move t10)
+            let _ = std.tasks.Task.join(move t11)
         } } }
-        let Wires { pages, near, pictures, replies, chores, done, asks, dirs, calls, push, asked } = move w
+        let Wires { pages, near, pictures, replies, chores, slow, done, asks, dirs, calls, push, asked } = move w
         std.sync.Shared.release_mutex<str>(move asked)
         std.sync.Channel.release(move pages)
         std.sync.Channel.release(move calls)
@@ -827,6 +869,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move pictures)
         std.sync.Channel.release(move replies)
         std.sync.Channel.release(move chores)
+        std.sync.Channel.release(move slow)
         std.sync.Channel.release(move done)
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move dirs)

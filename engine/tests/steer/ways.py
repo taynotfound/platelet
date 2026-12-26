@@ -11,10 +11,16 @@ browser.webRequest.onAuthRequired.addListener(d=>{auth.push(d.isProxy+" "+d.chal
 d=Lab('t1'); d.add('foxy',pack('foxy',FF,bg_js=bg,pop_html='<title>pop</title>'))
 def via(name,host,want,safe=True):
     k=len(seen); r=d.load(('https' if safe else 'http')+f'://{host}/'); new=seen[k:]; check(name,host in r and want in str(new) and 'fail' not in r and 'LEAKED' not in r,(r,new))
-via('HTTP proxy, safe page','a.test',"'plain', 'CONNECT', 'a.test:443'"); via('HTTP proxy, open page','a1.test',"'plain', 'CONNECT', 'a1.test:80'",False)
+via('HTTP proxy, safe page','a.test',"'plain', 'CONNECT', 'a.test:443'")
 via('HTTP proxy with a login asked for','b.test',"'login', 'CONNECT'"); via('HTTPS proxy with a login asked for','t.test',"'tls', 'CONNECT'")
 via('HTTPS proxy with a login sent along','h.test',"'tls', 'CONNECT'"); via('SOCKS5 with a login','s.test',"'socks', 'socks5', 's.test:443'"); via('SOCKS4','f.test',"'socks4', 'socks4a', 'f.test:443'")
-via('Proxy that tunnels to safe pages only','q.test',"'squid', 'GET'",False); via('and its safe pages','q1.test',"'squid', 'CONNECT', 'q1.test:443'")
+via('and its safe pages','q1.test',"'squid', 'CONNECT', 'q1.test:443'")
+# Encryption is tried first. Such a proxy lets it through, so the page never has to be fetched in the open.
+k=len(seen); r=d.load('http://q2.test/'); check('An open address is opened safely where the proxy can',"'squid', 'CONNECT', 'q2.test:443'" in str(seen[k:]) and 'GET' not in str(seen[k:]) and 'q2.test' in r,(r,seen[k:]))
+# Without that, open pages stay open, and this proxy has to be asked for them in the old manner.
+d.cmd('guard 1 0'); d.pump(1)
+via('HTTP proxy, open page','a1.test',"'plain', 'CONNECT', 'a1.test:80'",False); via('Proxy that tunnels to safe pages only','q.test',"'squid', 'GET'",False)
+d.cmd('guard 1 1'); d.pump(1)
 def fails(name,host,t=9):
     k=len(seen); r=d.load(f'https://{host}/',t=t); check(name,r.startswith('fail') and not any(x[0]=='site' for x in seen[k:]),(r,seen[k:])); return r
 print(fails('Proxy is down, a direct way named last','x.test')); print(fails('Wrong SOCKS login','w.test')); fails('Listener throws','throws.test'); fails('Kind of proxy unknown','bad.test')

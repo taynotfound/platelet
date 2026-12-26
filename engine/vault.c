@@ -619,18 +619,37 @@ static bool fits(const Uri *u, const char *host) {
     return ok;
 }
 
+#include "otp.h"
+
 static void find(const char *host) {
     for (guint i = 0; i < logins->len; i++) {
         Login *l = logins->pdata[i];
         for (guint j = 0; j < l->uris->len; j++) if (fits(l->uris->pdata[j], host)) {
             char *n = flat(l->name), *u = flat(l->user), *p = flat(l->pass);
-            printf("login %s\t%s\t%s\n", n, u, p);
+            // The last part says that there is a one-time code to be had as well.
+            printf("login %s\t%s\t%s%s\n", n, u, p, l->totp && *l->totp ? "\t1" : "");
             OPENSSL_cleanse(p, strlen(p));
             g_free(n); g_free(u); g_free(p);
             break;
         }
     }
     printf("end\n");
+}
+
+// The one-time code of a sign-in that `find` gave for this host.
+static void tell_code(const char *host, const char *name, const char *user) {
+    for (guint i = 0; i < logins->len; i++) {
+        Login *l = logins->pdata[i];
+        if (!l->totp || g_strcmp0(l->name ? l->name : "", name) || g_strcmp0(l->user ? l->user : "", user)) continue;
+        for (guint j = 0; j < l->uris->len; j++) if (fits(l->uris->pdata[j], host)) {
+            char *code = one_time(l->totp, g_get_real_time() / G_USEC_PER_SEC);
+            printf("code %s\n", code ? code : "");
+            if (code) OPENSSL_cleanse(code, strlen(code));
+            g_free(code);
+            return;
+        }
+    }
+    printf("code \n");
 }
 
 // Whether a sign-in is new, saved already, or saved with another password.
@@ -716,6 +735,14 @@ int main(int argc, char **argv) {
             g_object_unref(http);
             http = new_session(30, "Platelet/0.1");
         } else if (!strncmp(line, "find ", 5)) find(line + 5);
+        else if (!strncmp(line, "code ", 5)) {
+            char **a = g_strsplit(line + 5, "\t", 3);
+            if (g_strv_length(a) == 3) {
+                for (int i = 0; i < 3; i++) unflat(a[i]);
+                tell_code(a[0], a[1], a[2]);
+            } else fail("bad request");
+            g_strfreev(a);
+        }
         else if (!strncmp(line, "offer ", 6) || !strncmp(line, "keep ", 5)) {
             char **a = g_strsplit(strchr(line, ' ') + 1, "\t", 3);
             if (g_strv_length(a) == 3) {

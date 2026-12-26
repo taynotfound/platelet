@@ -10,6 +10,9 @@ const MAX_LIVE: u64 = 6
 const MOST_LIVE: u64 = 12
 /// Seconds until a page that had to stay is asked again, and until one that says nothing counts as awake.
 const STAYS: u64 = 60
+/// The engine is started again by itself so many times in so many seconds.
+const STOPS: u64 = 3
+const STOPS_IN: u64 = 300
 const ANSWERS: u64 = 10
 /// Height of the progress line above the page.
 const LINE: f32 = 3.0
@@ -33,6 +36,17 @@ pub enum Status {
 
 @derive(Copy, Eq)
 pub enum Helper { Off, Starting, On, Missing }
+
+/// Whether the engine for calls is behind the one that belongs to this Platelet: not, or it is, a newer
+/// one is on its way, or that waits for the next start.
+@derive(Copy, Eq)
+pub enum Newer { No, Old, Coming, Next }
+
+/// Only digits and dots, as it is written into the settings.
+fn good_version(s: str) -> bool {
+    for i in 0..s.len() { let b = s.byte(i); if !(b == 46 || b >= 48 && b <= 57) { return false } }
+    !s.is_empty() && s.len() < 20
+}
 
 /// One tab. A tab in the background keeps only its address, history and scroll position.
 pub struct Tab {
@@ -68,6 +82,8 @@ pub struct Tab {
     pub loud: bool = false
     /// A safe page with something unsafe in it.
     pub mixed: bool = false
+    /// Whether it was live when the engine stopped.
+    was_live: bool = false
     /// Asked to sleep and has until then to answer, and whether it was told that it must.
     asked: u64 = 0
     must: bool = false
@@ -82,6 +98,8 @@ pub struct Extras {
     pub dark: bool = true
     pub clean: bool = true
     pub sponsor: bool = true
+    /// Whether the full engine hands films to the graphics card. Read by engine/run.sh.
+    pub card: bool = false
     /// The calmer YouTube, and the Hacker News reader.
     pub tube: bool = true
     /// Parts of the calmer YouTube.
@@ -184,7 +202,16 @@ pub struct Vault {
     /// A sign-in that could be saved, and whether one with another password is there.
     pub fresh: Option<platelet.chores.Login> = Option<platelet.chores.Login>.None
     pub changed: bool = false
+    /// The sign-in that was just filled in and has a one-time code, which the site will want next.
+    pub coded: Option<Coded> = Option<Coded>.None
 }
+
+/// Offered in the tab `tab` until `until`.
+pub struct Coded { pub host: str, pub name: str, pub user: str, pub tab: u64, pub until: u64 }
+
+/// Seconds that a one-time code stays on the clipboard, and that one is offered after a sign-in.
+pub const CODE_STAYS: u64 = 30
+pub const CODE_OFFERED: u64 = 120
 
 @derive(Copy)
 pub struct Shown { pub id: ui.ImageId, pub size: platelet.layout.PictureSize }
@@ -212,11 +239,14 @@ pub struct App {
     pub w: f32 = 1100.0
     pub h: f32 = 760.0
     pub scale: f32 = 1.0
+    pub screen: f32 = 1.0
     /// Work for the network tasks, and textures to free; the main loop drains both.
     pub jobs: Vec<platelet.net.Job> = []
     pub dead: Vec<ui.ImageId> = []
 
     pub helper: Helper = Helper.Off
+    /// When it stopped of itself lately, so that it is not started without end.
+    stops: Vec<u64> = []
     /// Lines for the full engine, sent once it is connected.
     pub out: Vec<str> = []
     /// Whether the engine's picture on screen belongs to the active tab.
@@ -230,7 +260,15 @@ pub struct App {
     /// The tab whose video is in the small window; 0 for none.
     pub pip: u64 = 0
     pub link: str = ""
+    typing: Option<Typing> = .None
+    /// The page has the keys, and where the part of the window that has them is.
+    page_keys: bool = false
+    page_x: f32 = 0.0
+    page_y: f32 = 0.0
     pub copy: Option<str> = Option.None
+    /// A code that is on the clipboard, and when it has to be gone from there. 0 is never.
+    pub lent: str = ""
+    pub lent_until: u64 = 0
     pub paste: bool = false
     pub sites: Vec<platelet.engine.Site> = []
     pub panel: bool = false
@@ -261,6 +299,8 @@ pub struct App {
     pub config: str = ""
     pub now: u64 = 0
     pub toast: str = ""
+    /// What a screen reader was last told by itself.
+    pub spoken: str = ""
     /// The load under way is a new step in history, taken from a page in the full engine.
     pub fresh_step: bool = false
     pub was_full: bool = false
@@ -278,6 +318,12 @@ pub struct App {
     /// The engine for calls and protected video. `.Missing` until it has been fetched.
     pub media: Helper = Helper.Missing
     pub media_out: Vec<str> = []
+    /// The version of it, and whether a newer one is wanted. And the last WebKit that ran.
+    pub media_version: str = ""
+    pub media_new: Newer = Newer.No
+    /// The one before lies beside it, for nobody any more.
+    pub drop_media: bool = false
+    pub webkit: str = ""
     pub media_wake: i32 = -1
     pub media_ready: bool = false
     /// Sites to open with WebGPU, and whether the engine for calls was started for them.
@@ -304,6 +350,7 @@ pub struct App {
     pub window_is: bool = false
     pub find: Finder = Finder {}
     pub fetches: Vec<Fetch> = []
+    pub parting: Parting = Parting.No
     pub past: Past = Past {}
     pub tab_menu: Option<TabMenu> = Option.None
     pub spot: Option<Spot> = Option.None
@@ -350,6 +397,7 @@ pub struct App {
     pub picked: Span = Span {}
     pub pick: Option<Pick> = .None
     pub picking: bool = false
+    pub caret: platelet.caret.Caret = platelet.caret.Caret {}
     pub pick_ns: u64 = 0
     /// Commands from outside, done at the next tick.
     pub todo: Vec<str> = []
@@ -512,6 +560,10 @@ pub enum Msg {
     ClearData
     ForgetData
     StopFetch { seq: u64 }
+    FetchAgain { ix: u64 }
+    /// The window is to close, and what the reader says about it while a download runs.
+    Part
+    PartWhen { how: Parting }
     OpenFile { path: str }
     ClearFetches
     Print
@@ -541,6 +593,10 @@ pub enum Msg {
     Picks { line: u64, x: f32, y: f32, start: bool, ns: u64 }
     PickEnd
     CopyPicked
+    /// The text caret of the light engine: a step, and whether it marks what it goes over.
+    CaretStep { step: platelet.caret.Step, on: bool, pick: bool }
+    CaretKey
+    CaretFollow
     HintMove { down: bool }
     Default
     Edit { change: ui.FieldChange }
@@ -568,7 +624,10 @@ pub enum Msg {
     Tick
     /// Input for the page in the full engine: a line without its tab number.
     Web { verb: str, rest: str }
-    PageFocus { on: bool }
+    /// The page has the keys, or lost them; `x` and `y` are where it is in the window.
+    PageFocus { on: bool, x: f32, y: f32 }
+    /// What an input method is putting together: `CARET TEXT`, without text once it is done.
+    Compose { line: str, x: f32, y: f32 }
     Paste
     Choose { ix: i32 }
     Zoom { by: f32 }
@@ -578,6 +637,7 @@ pub enum Msg {
     DarkPages
     Clean
     Sponsor
+    CardVideo
     Tube
     TubePart { part: TubePart }
     News
@@ -635,6 +695,10 @@ pub enum Msg {
     VaultEmail { change: ui.FieldChange }
     VaultCode { change: ui.FieldChange }
     Fill { ix: u64 }
+    /// Copies the one-time code of a login that was found.
+    OneTime { ix: u64 }
+    /// The same for the one that was just filled in, or not.
+    OneTimeNow { yes: bool }
     Idle
     ToastGone
     Wire
@@ -776,11 +840,18 @@ fn App.update_switch(mut a: App, ix: u64) {
     a.save()
 }
 
+/// Dots to a point: those of the screen, times the size Platelet itself is set to.
+pub fn App.rescale(mut a: App, screen: f32) {
+    a.screen = screen
+    a.scale = screen * a.size.to_f32() / 100.0
+    a.push_size()
+}
+
 pub fn App.push_size(mut a: App) {
     let k = std.num.max<f32>(a.scale, 1.0)
     let size = "size ${(a.page_w() * k).to_u32()} ${(a.page_h() * k).to_u32()}"
     let zoom = "zoom ${k * a.zoom}"
-    if a.helper is .On || a.helper is .Starting { a.out.push(size.clone()); a.out.push(zoom.clone()) }
+    if a.helper is .On || a.helper is .Starting { a.out.push("dense $k"); a.out.push(size.clone()); a.out.push(zoom.clone()) }
     if a.media is .On || a.media is .Starting { a.media_out.push(size); a.media_out.push(zoom) }
 }
 
@@ -999,7 +1070,7 @@ fn App.youtube_switch(mut a: App, line: str) {
 
 /// The settings file: one setting per line.
 fn App.settings_text(a: App) -> str {
-    let text = "theme ${bit(a.dark)}\nblock ${bit(a.extras.block)}\ndark ${bit(a.extras.dark)}\nclean ${bit(a.extras.clean)}\nsponsor ${bit(a.extras.sponsor)}\ntube ${bit(a.extras.tube)}\nnews ${bit(a.extras.news)}\nrules ${a.extras.rules} ${a.extras.fetched}\n"
+    let text = "theme ${bit(a.dark)}\nblock ${bit(a.extras.block)}\ndark ${bit(a.extras.dark)}\nclean ${bit(a.extras.clean)}\nsponsor ${bit(a.extras.sponsor)}\ntube ${bit(a.extras.tube)}\nnews ${bit(a.extras.news)}\ncard ${bit(a.extras.card)}\nrules ${a.extras.rules} ${a.extras.fetched}\n"
     text.push("tint ${match a.tint.want { .Desktop => "desktop", .Wallpaper => "wallpaper", .Accent => "accent", .Platelet => "platelet" }}\n")
     // Kept so that the window opens in the right colours at once.
     text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Desktop => 3, .Platelet => 0 }} ${a.tint.found.path}\n")
@@ -1011,6 +1082,7 @@ fn App.settings_text(a: App) -> str {
     text.push("signal ${bit(a.signal_on)}\n")
     text.push("size ${a.size}\n")
     if a.tab_age > 0 { text.push("tab-age ${a.tab_age}\n") }
+    if !a.webkit.is_empty() { text.push("webkit ${a.webkit}\n") }
     if !a.aside.url.is_empty() { text.push("side-page ${a.aside.url}\n") }
     text.push("side-width ${a.aside.width.to_u32()}\n")
     text.push("side-left ${if a.aside.left { "1" } else { "0" }}\n")
@@ -1059,6 +1131,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "dark" => a.extras.dark = on
             "clean" => a.extras.clean = on
             "sponsor" => a.extras.sponsor = on
+            "card" => a.extras.card = on
             "tube" => a.extras.tube = on
             "tube-shorts" => a.extras.tube_shorts = on
             "tube-promos" => a.extras.tube_promos = on
@@ -1084,6 +1157,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "sweep" => a.sweep_on = on
             "act" => a.act = on
             "signal" => a.signal_on = on
+            "webkit" => { if good_version(value) { a.webkit = value.clone() } }
             "size" => { a.size = good_size(value) }
             "container-next" => { a.jars = []; a.jar_next = std.num.max<u64>(std.num.parse_u64(value) ?? 3, 1) }
             "container" => {
@@ -1169,6 +1243,19 @@ fn App.chore(mut a: App, move c: platelet.chores.Chore) {
 fn App.ask(mut a: App, move q: platelet.chores.Ask) {
     a.asks.push(move q)
     a.chores_due += 1
+}
+
+/// Whether the code of the sign-in just filled in is offered now.
+pub fn App.code_offered(a: App) -> bool {
+    a.vault.coded is .Some(c) && c.tab == a.tabs[a.active].id && a.now < c.until
+}
+
+/// Takes a lent code off the clipboard again, which holds `there` now. What was copied since then stays.
+pub fn App.take_back(mut a: App, there: str) -> bool {
+    let ours = !a.lent.is_empty() && there == a.lent
+    a.lent = ""
+    a.lent_until = 0
+    ours
 }
 
 /// Forgets the open vault. Only the address and server stay filled in.
@@ -1420,11 +1507,11 @@ fn App.step(mut a: App, forward: bool) {
 
 /// What the pointer does in passing, which closes nothing.
 fn passing_by(what: AsideDo) -> bool {
-    match what { .Input { verb, .. } => verb == "move", .Drag { .. } => true, .NoteDrag { .. } => true, _ => false }
+    match what { .Input { verb, .. } => platelet.web.in_passing(verb), .Drag { .. } => true, .NoteDrag { .. } => true, _ => false }
 }
 
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => verb == "move", .PageFocus { on } => !on, .HintMove { .. } => true, _ => false }
+    let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => platelet.web.in_passing(verb), .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
     // Timers and engines speak up at any moment. That closes no menu and ends no typing.
     let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
     if !passing && !clockwork { a.editing = false; a.tabs_moved = true }
@@ -1435,7 +1522,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if leaves { a.to_page = true; cmds.focus(ui.Id.none()) }
     else if msg is .FocusBar || msg is .NewTab || msg is .Edit { .. } || msg is .FindOpen || msg is .Type { .. } { a.to_page = false }
     else if a.to_page && a.status is .Web && a.framed && !a.editing && !a.deck.open { a.to_page = false; cmds.focus(page_id()) }
-    if !clockwork && !(msg is .Web { .. } || msg is .PageFocus { .. }) { a.spot = .None }
+    if !clockwork && !(msg is .Web { .. } || msg is .Compose { .. } || msg is .PageFocus { .. }) { a.spot = .None }
     match move msg {
         .Edit { change } => {
             let before = kept_in(a.omni)
@@ -1493,12 +1580,19 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Home => a.visit(platelet.url.HOME)
         .FocusBar => { if a.slim() { let now = a.tabs[a.active].url.clone(); a.open_deck(.Open, if now == platelet.url.HOME { "" } else { now }, mut cmds); return }; a.editing = true; a.omni.select_all(); cmds.focus(omni_id()) }
         .NewTab => { a.new_tab(); if a.slim() { a.open_deck(.Open, "", mut cmds); return }; a.editing = true; cmds.focus(omni_id()) }
-        .CloseTab { ix } => { if !a.close_tab(ix) { cmds.quit() } }
-        .CloseActive => { let ix = a.active; if !a.close_tab(ix) { cmds.quit() } }
+        .CloseTab { ix } => { if !a.close_tab(ix) { a.part() } }
+        .CloseActive => { let ix = a.active; if !a.close_tab(ix) { a.part() } }
         .Pick { ix } => a.pick(ix)
         .NextTab => { a.pick(a.next_here(1)) }
         .Scroll { dy } => { let _ = a.list.scroll_by(dy) }
         .Top => { let _ = a.list.scroll_to(0) }
+        // The focus leaves the controls, so that keys and a screen reader are both with the page.
+        .CaretStep { step, on, pick } => { a.caret_step(step, on, pick); cmds.focus(ui.Id.none()) }
+        .CaretKey => {
+            a.caret.wanted = !a.caret.wanted
+            a.toast = if a.caret.wanted { "Arrow keys now move a caret in light pages. F7 ends this." } else { "Arrow keys scroll again." }
+        }
+        .CaretFollow => { let link = platelet.caret.link(a.layout, a.caret); if link > 0 { return a.update(.Follow { link }, mut cmds) } }
         .Bottom => { let _ = a.list.scroll_to(std.i64.MAX / 4) }
         .Theme => { a.dark = !a.dark; a.save(); a.ask_tint() }
         .TintFrom { want } => { a.tint.want = want; a.style.theme = ""; a.restyle(); a.ask_tint() }
@@ -1565,8 +1659,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 a.h = info.h
                 a.stale = true
             }
-            a.scale = info.scale
-            a.push_size()
+            a.rescale(info.scale)
         }
         .Tick => {
             for x in std.mem.replace(mut a.todo, []) { if x.starts_with("press ") { a.press(x[6..x.len()], mut cmds) } else { a.obey(x, mut cmds) } }
@@ -1589,7 +1682,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .AutoTick => a.auto_tick()
         .Web { verb, rest } => { if a.status is .Web && !a.catches(verb, rest) { a.tell("$verb ${a.tabs[a.active].id} $rest") } }
         .Aside { what } => a.aside_do(move what)
-        .PageFocus { on } => { if on { a.aside.keys = false }; if a.status is .Web { a.tell("focus ${a.tabs[a.active].id} ${bit(on)}") } }
+        .PageFocus { on, x, y } => { a.page_keys = on; if on { a.aside.keys = false; a.page_x = x; a.page_y = y }; if a.status is .Web { a.tell("focus ${a.tabs[a.active].id} ${bit(on)}") } }
+        .Compose { line, x, y } => { a.page_x = x; a.page_y = y; if a.status is .Web { a.tell("preedit ${a.tabs[a.active].id} $line") } }
         .Paste => a.paste = true
         .Choose { ix } => { a.menu = .None; if a.status is .Web { a.tell("option ${a.tabs[a.active].id} $ix") } }
         .Zoom { by } => {
@@ -1635,6 +1729,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Clean => { a.extras.clean = !a.extras.clean; a.save() }
+        .CardVideo => { a.extras.card = !a.extras.card; a.save(); if a.helper is .On { a.toast = "From the next start of the full engine on, 20 seconds after its last tab closes." } }
         .Sponsor => { a.extras.sponsor = !a.extras.sponsor; a.save(); a.youtube_switch("sponsor ${bit(a.extras.sponsor)}") }
         .Tube => { a.extras.tube = !a.extras.tube; a.save(); a.youtube_switch(a.tube_line()) }
         .TubePart { part } => {
@@ -1684,6 +1779,17 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if ix >= a.vault.found.len() || !(a.status is .Web) { return }
             let line = "fill ${a.tabs[a.active].id} ${a.vault.host}\t${platelet.web.escape(a.vault.found[ix].user)}\t${platelet.web.escape(a.vault.found[ix].pass)}"
             a.tell(line)
+            a.vault.coded = if a.vault.found[ix].code {
+                .Some(Coded { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone(), tab: a.tabs[a.active].id, until: a.now + CODE_OFFERED })
+            } else { .None }
+        }
+        .OneTime { ix } => {
+            if ix >= a.vault.found.len() || !a.vault.found[ix].code { return }
+            a.ask(.OneTime { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone() })
+        }
+        .OneTimeNow { yes } => {
+            let c = std.mem.replace(mut a.vault.coded, Option<Coded>.None) ?? return
+            if yes { a.ask(.OneTime { host: c.host.clone(), name: c.name.clone(), user: c.user.clone() }) }
         }
         .AddonField { change } => { let _ = a.addons.field.apply_change(change) }
         .AddonFind { slug } => {
@@ -1734,8 +1840,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.helper is .On { a.push_light_sites() }
         }
         .Idle => {
-            if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() { a.out.push("quit") }
-            if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy { a.media_out.push("quit") }
+            if a.helper is .On && a.live_count() == 0 && !a.aside.live && !a.steered() && !a.passkey_lent() && !a.fetching(false) { a.out.push("quit") }
+            if a.media is .On && a.media_count() == 0 && a.now >= a.push.busy && !a.fetching(true) { a.media_out.push("quit") }
         }
         .ToastGone => a.toast = ""
         rest => a.more(move rest, mut cmds)
@@ -1778,6 +1884,7 @@ pub fn App.accept_page(mut a: App, move page: platelet.doc.Page, url: str, signa
 
 /// Puts `a.page` on screen as what is at `url`.
 fn App.take_page(mut a: App, url: str) {
+    a.caret = platelet.caret.Caret { at: 0, picture: 0, goal: -1.0, ..a.caret }
     a.picked = Span {}
     a.picking = false
     let board = std.mem.replace(mut a.page.board, .None)
@@ -1855,7 +1962,8 @@ pub fn App.accept_failure(mut a: App, why: str) {
 pub fn App.engine_gone(mut a: App, never_ran: bool) {
     let shown = a.status is .Web && !a.tabs[a.active].media
     a.pip = 0
-    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].live = false; a.tabs[i].loud = false } }
+    a.cut_fetches(false)
+    for i in 0..a.tabs.len() { if !a.tabs[i].media { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }
     if never_ran { a.toast = "The full engine could not start. Pages open in the light engine only." }
@@ -1864,9 +1972,25 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     a.passkeys_gone(false)
     a.menu = .None
     a.framed = false
-    if !shown { return }
+    if !never_ran && a.revive(shown) || !shown { return }
     if never_ran { a.tabs[a.active].full = false; a.load(0) }
-    else { a.status = .Failed { why: "The web engine stopped." } }
+    else { a.status = .Failed { why: "The web engine stopped several times in a row. Reload the page to try once more." } }
+}
+
+/// Starts the engine again after it stopped of itself, and brings back the page in front and those that
+/// are to be heard from. The others come when they are looked at. False when it stops again and again.
+fn App.revive(mut a: App, shown: bool) -> bool {
+    a.stops = [t for t in a.stops if a.now < t + STOPS_IN]
+    if a.stops.len() >= STOPS { return false }
+    a.stops.push(a.now)
+    for i in 0..a.tabs.len() {
+        if !a.tabs[i].full || a.tabs[i].media || i == a.active || !(a.tabs[i].pinned || a.listens(i)) || a.tabs[i].alone { continue }
+        if !a.tabs[i].was_live { continue }
+        a.tabs[i].live = true
+        a.tell("load ${a.tabs[i].id} ${a.tabs[i].url}")
+    }
+    if shown { a.page_full = false; a.go_full(); a.toast = "The web engine stopped. Your page was loaded again." }
+    true
 }
 
 pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
@@ -1915,6 +2039,15 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
             a.find_logins()
             a.passkey_vault()
         }
+        .OneTime { code } => {
+            // The vault may have been locked in the meantime.
+            if !(a.vault.state is .Open) { return }
+            if code.is_empty() { a.toast = "Bitwarden has no usable code for this login."; return }
+            a.lent = code.clone()
+            a.lent_until = a.now + CODE_STAYS
+            a.copy = .Some(move code)
+            a.toast = "Code copied. It leaves the clipboard in $CODE_STAYS seconds."
+        }
         .Offered { login, word } => {
             if word != "new" && word != "changed" { return }
             a.vault.changed = word == "changed"
@@ -1930,7 +2063,8 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .EngineGone => {}
         .MediaGone => {}
         .PushGone => {}
-        .MediaReady => { a.offer = .None; a.media = .Off; a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
+        .MediaReady => { a.offer = .None; a.media = .Off; a.media_version = platelet.chores.MEDIA_VERSION.clone(); a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
+        .MediaNext { ok } => { a.media_new = if ok { .Next } else { .Old }; if ok { a.toast = "A newer engine for calls is here. It is used when Platelet starts again." } }
         .MediaFailed { why } => a.offer = .Failed { why: move why }
         .Carried { lines } => a.carried(lines)
         .Given { what, paths } => a.given(what, paths)
@@ -2092,7 +2226,8 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Parts { id, text } => { if id == shown { a.style_picked(text) } }
         .Zapped { id, ok } => { if ok { a.aside.restyle.site = "?" }; if id == shown { a.toast = if ok { "Gone, on every visit. The command \"unzap\" brings it back." } else { "That could not be hidden." } } }
         .Front { id } => a.step_over(id)
-        .WantsGpu { id, host } => a.gpu_wanted(id, host)
+        .WantsGpu { id, host } => a.other_wanted(id, host, "webgpu")
+        .WantsCalls { id, host } => a.other_wanted(id, host, "calls")
         .Push { line } => a.pushed(line)
         .Pdf { path } => a.toast = if path.is_empty() { "The page could not be saved." } else { "Saved as $path" }
         .Signins { text } => a.signins_found(text)
@@ -2106,6 +2241,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Hop { url } => a.visit(url)
         .Jar { id, had, url } => a.jar_wanted(id, had, url)
         .Hover { id, kind, link } => { if id == shown { a.hover = kind; a.link = move link } }
+        .Caret { id, on, x, y, w, h } => { if on { a.typing = .Some(Typing { id, x, y, w, h }) } else if a.typing is .Some(t) && t.id == id { a.typing = .None } }
         .MenuOpen { id, x, y, w } => { if id == shown { a.menu = .Some(platelet.web.Menu { x, y, w, items: [] }) } }
         .MenuItem { id, item } => {
             if id != shown { return }
@@ -2121,6 +2257,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
             if a.extras.block && (!ready || old) { a.update_lists() }
         }
         .Ready => {}
+        .Version { text } => { if text != a.webkit && good_version(text) { a.webkit = move text; a.save() } }
         .Frame { .. } => {}
         .AsideFrame { .. } => {}
         .Picked { .. } => {}

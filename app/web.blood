@@ -9,6 +9,8 @@ pub struct Menu { pub x: f32, pub y: f32, pub w: f32, pub items: Vec<Item> }
 
 pub enum Event {
     Ready
+    /// Which WebKit it is.
+    Version { text: str }
     Frame { id: u64, buffer: u64, w: u64, h: u64 }
     /// A picture of the page in the side panel.
     AsideFrame { id: u64, buffer: u64, w: u64, h: u64 }
@@ -64,6 +66,8 @@ pub enum Event {
     Zapped { id: u64, ok: bool }
     /// A page needs WebGPU, which only the engine for calls has. The host is the engine's word.
     WantsGpu { id: u64, host: str }
+    /// The same for a page that wants to make a call.
+    WantsCalls { id: u64, host: str }
     /// A line about web push, as it came. See push.blood.
     Push { line: str }
     /// The reader clicked into the page beside the one in front.
@@ -111,6 +115,8 @@ pub enum Event {
     Jar { id: u64, had: bool, url: str }
     /// What the pointer is over: 1 for a link, 2 for a text field.
     Hover { id: u64, kind: u32, link: str }
+    /// The caret of the field that is typed in, or that there is none.
+    Caret { id: u64, on: bool, x: f32, y: f32, w: f32, h: f32 }
     MenuOpen { id: u64, x: f32, y: f32, w: f32 }
     MenuItem { id: u64, item: Item }
     MenuClosed
@@ -156,6 +162,7 @@ pub fn parse(line: str) -> Event {
     let kind = word(mut rest)
     match kind {
         "ready" => return .Ready
+        "version" => return .Version { text: move rest }
         "push-live" | "push-made" | "push-fail" | "push-msg" | "push-click" | "push-ask" | "push-drop" | "push-note" | "push-took" | "push-off" | "push-open" | "push-front" => return .Push { line: line.clone() }
         "menu-close" => return .MenuClosed
         "ext-open" => return .AddonOpens { url: move rest }
@@ -228,6 +235,7 @@ pub fn parse(line: str) -> Event {
         "zapped" => .Zapped { id, ok: rest == "1" }
         "front" => .Front { id }
         "webgpu" => .WantsGpu { id, host: word(mut rest) }
+        "calls" => .WantsCalls { id, host: word(mut rest) }
         "pdf" => .Pdf { path: unescape(rest) }
         "cookies" => .Cookies { jar: id, text: move rest }
         "signins" => .Signins { text: move rest }
@@ -248,6 +256,12 @@ pub fn parse(line: str) -> Event {
         "hop" => .Hop { url: move rest }
         "jar" => { let had = num(mut rest) == 1; .Jar { id, had, url: move rest } }
         "hover" => { let kind = num(mut rest).to_u32(); .Hover { id, kind, link: move rest } }
+        "caret" => {
+            let on = num(mut rest) == 1
+            let at: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            for i in 0..4 { at[i] = (word(mut rest).parse_i64() ?? 0).to_f32() }
+            .Caret { id, on, x: at[0], y: at[1], w: at[2], h: at[3] }
+        }
         "menu" => {
             let x = num(mut rest).to_f32()
             let y = num(mut rest).to_f32()
@@ -271,6 +285,9 @@ pub fn mods(m: ui.Mods) -> u32 {
     if m.opt { bits += 8 }
     bits
 }
+
+/// What tells the page where the mouse is or that a key was let go, which closes nothing of the browser's.
+pub fn in_passing(verb: str) -> bool { verb == "move" || verb == "key-up" || verb == "mods" }
 
 /// The X keysym of a key, or 0 for one pages never see.
 pub fn keysym(k: ui.KeyIn) -> u32 {
@@ -298,7 +315,7 @@ pub fn keysym(k: ui.KeyIn) -> u32 {
 
 /// Letters that are the browser's with Ctrl, and with Ctrl and Shift.
 const PLAIN: [u32; 24] = ['l', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
-const SHIFTED: [u32; 9] = ['t', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a']
+const SHIFTED: [u32; 10] = ['t', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's']
 
 /// Whether a chord belongs to the browser rather than the page.
 pub fn ours(k: ui.KeyIn, m: ui.Mods) -> bool {

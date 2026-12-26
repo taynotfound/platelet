@@ -436,7 +436,18 @@ static void put_script(WebKitUserContentManager *m, int how, bool gpc, const cha
     g_free(source);
 }
 
-void guard_dress(WebKitUserContentManager *m, bool gpc) {
+static void set_feature(WebKitSettings *s, const char *name, bool on) {
+    static WebKitFeatureList *all;
+    if (!all) all = webkit_settings_get_all_features();
+    for (gsize i = 0; i < webkit_feature_list_get_length(all); i++) {
+        WebKitFeature *f = webkit_feature_list_get(all, i);
+        if (!strcmp(webkit_feature_get_identifier(f), name)) { webkit_settings_set_feature_enabled(s, f, on); return; }
+    }
+}
+
+void guard_dress(WebKitWebView *web, WebKitUserContentManager *m, bool gpc) {
+    // WebKit has the wish not to be sold itself since 2.54, switched off. Older ones get it from guard.js.
+    set_feature(webkit_web_view_get_settings(web), "GlobalPrivacyControl", gpc);
     if (secure) webkit_user_content_manager_add_filter(m, secure);
     if (!script || (!level && !gpc)) return;
     GPtrArray *free_ = g_ptr_array_new_with_free_func(g_free);
@@ -447,15 +458,6 @@ void guard_dress(WebKitUserContentManager *m, bool gpc) {
     put_script(m, level, gpc, NULL, list);
     if (some && gpc && level) put_script(m, 0, true, list, NULL);
     g_ptr_array_unref(free_);
-}
-
-static void set_feature(WebKitSettings *s, const char *name, bool on) {
-    static WebKitFeatureList *all;
-    if (!all) all = webkit_settings_get_all_features();
-    for (gsize i = 0; i < webkit_feature_list_get_length(all); i++) {
-        WebKitFeature *f = webkit_feature_list_get(all, i);
-        if (!strcmp(webkit_feature_get_identifier(f), name)) { webkit_settings_set_feature_enabled(s, f, on); return; }
-    }
 }
 
 static void settle_view(WebKitWebView *web) {

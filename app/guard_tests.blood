@@ -144,3 +144,24 @@ test "sites are named by what can be registered" {
     assert(platelet.hosts.site("me.github.io") == "me.github.io")
     assert(platelet.hosts.site("localhost") == "localhost")
 }
+
+test "a certificate that nobody vouches for is accepted once, and only that one" {
+    let a = App { helper: .On, config: "/x/settings", now: 86400 }
+    let one = "cert:${"a1".repeat(32)}"
+    let two = "cert:${"b2".repeat(32)}"
+    a.tabs[0].full = true
+    a.tabs[0].live = true
+    a.tabs[0].url = "https://nas.lan/"
+    a.status = .Web
+    a.accept_event(platelet.web.parse("stopped 1 $one https://nas.lan/x"))
+    assert a.guard.stopped is .Some(s) && s.why == one && s.url == "https://nas.lan/x" && !a.other_cert("nas.lan", one)
+    a.go_on()
+    assert a.decided(one, "nas.lan", false) && !a.decided(two, "nas.lan", false) && !a.decided(one, "b.lan", false)
+    let told = false
+    for l in a.out { if l == "decided $one nas.lan 1" { told = true } }
+    assert told
+    // It is in the settings, and another one is told apart.
+    let b = App {}
+    b.restore_settings(a.settings_text())
+    assert b.decided(one, "nas.lan", false) && b.other_cert("nas.lan", two)
+}

@@ -66,6 +66,7 @@ typedef struct WlClipOffer {
     struct wl_data_offer *offer;
     char                  mime[WL_CLIP_MIME_CAP];
     int                   rank;
+    bool                  files;
 } WlClipOffer;
 
 typedef struct WlClipState {
@@ -78,6 +79,8 @@ typedef struct WlClipState {
     char                           sel_mime[WL_CLIP_MIME_CAP];
     int                            sel_rank;
     struct wl_data_offer          *dnd_offer;
+    bool                           dnd_files;
+    double                         dnd_x, dnd_y;
     WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
     uint32_t                       last_serial;
     bool                           has_serial;
@@ -201,6 +204,7 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
     if (!cs || !offer || !mime) return;
     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
         if (cs->pending_offers[i].offer == offer) {
+            if (strcmp(mime, "text/uri-list") == 0) cs->pending_offers[i].files = true;
             wl_clip_record_mime(cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime);
             return;
         }
@@ -249,14 +253,20 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
 }
 
 static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
-    (void)dev; (void)sf; (void)x; (void)y;
+    (void)dev; (void)sf;
     WlClipState *cs = (WlClipState *)d;
     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
     if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
     cs->dnd_offer = id;
     if (id) {
+        cs->dnd_files = false;
+        for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) if (cs->pending_offers[i].offer == id) cs->dnd_files = cs->pending_offers[i].files;
         (void)wl_clip_take_pending(cs, id, NULL, NULL);
-        wl_data_offer_accept(id, ser, NULL);
+        wl_data_offer_accept(id, ser, cs->dnd_files ? "text/uri-list" : NULL);
+        uint32_t copy = cs->dnd_files ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+        if (cs->mgr_ver >= 3u) wl_data_offer_set_actions(id, copy, copy);
+        cs->dnd_x = wl_fixed_to_double(x);
+        cs->dnd_y = wl_fixed_to_double(y);
     }
 }
 
@@ -269,9 +279,48 @@ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
     }
 }
 static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
-    (void)d; (void)dev; (void)tm; (void)x; (void)y;
+    (void)dev; (void)tm;
+    WlClipState *cs = (WlClipState *)d;
+    if (!cs) return;
+    cs->dnd_x = wl_fixed_to_double(x);
+    cs->dnd_y = wl_fixed_to_double(y);
 }
-static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+
+#define WL_DROP_MAX (1u << 20)
+
+// Reads the list of files from the program they came from, which gets a second to send it.
+static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
+    (void)dev;
+    WlClipState *cs = (WlClipState *)d;
+    LinuxShell *s = cs ? (LinuxShell *)cs->owner : NULL;
+    if (!s || !cs->dnd_offer) return;
+    int fds[2];
+    char *list = cs->dnd_files ? malloc(WL_DROP_MAX) : NULL;
+    size_t len = 0u;
+    if (list && pipe(fds) == 0) {
+        (void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+        wl_data_offer_receive(cs->dnd_offer, "text/uri-list", fds[1]);
+        close(fds[1]);
+        (void)wl_display_flush(s->wl_dpy);
+        uint64_t end = mono_ns() + 1000000000uLL;
+        while (len < WL_DROP_MAX) {
+            uint64_t now = mono_ns();
+            struct pollfd p = { .fd = fds[0], .events = POLLIN };
+            if (now >= end || poll(&p, 1, (int)((end - now) / 1000000uLL) + 1) <= 0) break;
+            ssize_t got = read(fds[0], list + len, WL_DROP_MAX - len);
+            if (got <= 0) break;
+            len += (size_t)got;
+        }
+        close(fds[0]);
+        if (cs->mgr_ver >= 3u && len > 0u) wl_data_offer_finish(cs->dnd_offer);
+    }
+    wl_data_offer_destroy(cs->dnd_offer);
+    cs->dnd_offer = NULL;
+    double us = (double)ui_scale_of(s);
+    if (len > 0u) ui_linux_drop(s, list, len, cs->dnd_x / us, cs->dnd_y / us);
+    free(list);
+}
 
 static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
     (void)dev;
@@ -479,8 +528,9 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t t, ui
             s->rep_key = kc;
             s->rep_next_ns = mono_ns() + (uint64_t)s->rep_delay_ms * 1000000uLL;
         }
-    } else if (s->rep_active && s->rep_key == kc) {
-        s->rep_active = false;
+    } else {
+        if (s->rep_active && s->rep_key == kc) s->rep_active = false;
+        key_up(s, kc);
     }
 }
 static void kbd_mods(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
@@ -670,7 +720,7 @@ static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, in
 }
 // As sharp as the sharpest output the window is on; on none, it keeps the scale it has.
 static void follow_output_scale(LinuxShell *s) {
-    if (s->wl_comp_ver < 3u) return;
+    if (s->wl_comp_ver < 3u || s->port) return;
     int32_t sc = 0;
     for (uint32_t i = 0; i < s->out_n; i++) if (s->out_shows[i] && s->out_scale[i] > sc) sc = s->out_scale[i];
     if (sc > 4) sc = 4;
@@ -680,6 +730,19 @@ static void follow_output_scale(LinuxShell *s) {
     resize_gpu_for_shell(s);
     ui_linux_request_repaint(s);
 }
+static void frac_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t in_120ths) {
+    (void)f;
+    LinuxShell *s = d;
+    float sc = (float)in_120ths / 120.0f;
+    if (sc < 1.0f) sc = 1.0f;
+    if (sc > 4.0f) sc = 4.0f;
+    if (sc == s->scale) return;
+    s->scale = sc;
+    if (!s->gpu) return;
+    resize_gpu_for_shell(s);
+    ui_linux_request_repaint(s);
+}
+static const struct wp_fractional_scale_v1_listener frac_l = { .preferred_scale = frac_scale };
 static void out_done(void *d, struct wl_output *o) { (void)o; follow_output_scale(d); }
 static void out_scale(void *d, struct wl_output *o, int32_t factor) {
     LinuxShell *s = d;
@@ -774,7 +837,11 @@ static void ti_copy_str(char *dst, uint32_t *len_out, const char *src) {
 }
 
 static void ti_enter(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *surf) {
-    (void)d; (void)ti; (void)surf;
+    (void)ti; (void)surf;
+    LinuxShell *s = d;
+    // The compositor forgets a field when the keys go elsewhere, and hears of it only from here on.
+    s->ti_on = false;
+    if (s->ti_at.active != 0u) (void)wayland_sync_ime_cursor(s, s->ti_at);
 }
 static void ti_leave(void *d, struct zwp_text_input_v3 *ti, struct wl_surface *surf) {
     (void)ti; (void)surf;
@@ -916,6 +983,10 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         s->deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0 && !s->port_mgr) {
+        s->port_mgr = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0 && !s->frac_mgr) {
+        s->frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
 #if UI_LINUX_HAS_TEXT_INPUT
     } else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0 && !s->ti_mgr) {
         s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
@@ -923,7 +994,7 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
     } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
         WlClipState *cs = wl_clip_find(s);
         if (cs && !cs->mgr) {
-            uint32_t bind_ver = ver < 2u ? ver : 2u;
+            uint32_t bind_ver = ver < 3u ? ver : 3u;
             cs->mgr = wl_registry_bind(reg, name, &wl_data_device_manager_interface, bind_ver);
             if (cs->mgr) {
                 cs->mgr_ver = bind_ver;
@@ -1042,7 +1113,12 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     }
     destroy_toplevel(s);
     wayland_drop_frame(s);
+    if (s->frac) { wp_fractional_scale_v1_destroy(s->frac); s->frac = NULL; }
+    if (s->port) { wp_viewport_destroy(s->port); s->port = NULL; }
+    s->port_w = s->port_h = 0;
     if (s->wl_surf) { wl_surface_destroy(s->wl_surf); s->wl_surf = NULL; }
+    if (s->frac_mgr) { wp_fractional_scale_manager_v1_destroy(s->frac_mgr); s->frac_mgr = NULL; }
+    if (s->port_mgr) { wp_viewporter_destroy(s->port_mgr); s->port_mgr = NULL; }
     release_wl_keyboard(s);
     release_wl_pointer(s);
     if (s->cur_mgr) { wp_cursor_shape_manager_v1_destroy(s->cur_mgr); s->cur_mgr = NULL; }
@@ -1098,7 +1174,11 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
     s->wl_surf = wl_compositor_create_surface(s->wl_comp);
     if (!s->wl_surf) goto fail;
     wl_surface_add_listener(s->wl_surf, &wl_surf_l, s);
-    if (s->wl_comp_ver >= 3u) {
+    if (s->port_mgr && s->frac_mgr) {
+        s->port = wp_viewporter_get_viewport(s->port_mgr, s->wl_surf);
+        s->frac = wp_fractional_scale_manager_v1_get_fractional_scale(s->frac_mgr, s->wl_surf);
+        wp_fractional_scale_v1_add_listener(s->frac, &frac_l, s);
+    } else if (s->wl_comp_ver >= 3u) {
         wl_surface_set_buffer_scale(s->wl_surf, sc);
         s->wl_buffer_scale = sc;
     }
@@ -1335,7 +1415,7 @@ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMe
         w_px = h_px;
         h_px = tmp;
     }
-    float sc = s->out_scale[idx] > 0 ? (float)s->out_scale[idx] : 1.0f;
+    float sc = s->port && s->scale > 0.0f ? s->scale : s->out_scale[idx] > 0 ? (float)s->out_scale[idx] : 1.0f;
     float w_pt = (float)w_px / sc;
     float h_pt = (float)h_px / sc;
     memset(out, 0, sizeof(*out));
@@ -1351,9 +1431,12 @@ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMe
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor next) {
     if (!s->ti) return 0u;
+    s->ti_at = next;
     if (next.active != 0u) {
         float ui_sc = ui_scale_of(s);
-        zwp_text_input_v3_enable(s->ti);
+        // Asked for again, it starts afresh and drops what is being put together.
+        if (!s->ti_on) zwp_text_input_v3_enable(s->ti);
+        s->ti_on = true;
         float cx = isfinite(next.x) ? fminf(fmaxf(next.x * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
         float cy = isfinite(next.y) ? fminf(fmaxf(next.y * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
         float cw_in = (isfinite(next.w) && next.w > 0.0f) ? next.w : 1.0f;
@@ -1366,6 +1449,7 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
         );
     } else {
         zwp_text_input_v3_disable(s->ti);
+        s->ti_on = false;
     }
     zwp_text_input_v3_commit(s->ti);
     if (s->wl_dpy) wl_display_flush(s->wl_dpy);

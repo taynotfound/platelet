@@ -9,6 +9,7 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     if a.find.open { find_bar(a, mut v, s, top) }
     if a.deck.open { deck(a, mut v, s); return }
     if a.editing && a.hints.len() > 0 { hint_list(a, mut v, s) }
+    if a.parting == .Asked { parting(a, mut v, s, top, left); return }
     if !a.outside.is_empty() { outside(a, mut v, s, top, left); return }
     if a.question() is .Some(ix) { question(a, a.questions[ix], mut v, s, top, left); return }
     if a.passkey_shown() { passkey_card(a, mut v, s, top, left); return }
@@ -21,6 +22,18 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
                 filled(mut v, s, "yes", "Save", 96.0, .Do { text: "keep-login yes" })
                 tonal(mut v, s, "no", "Not now", 88.0, .Do { text: "keep-login no" })
                 tonal(mut v, s, "never", "Never here", 112.0, .Do { text: "keep-login never" })
+            }
+        }
+        return
+    }
+    if a.code_offered() && a.vault.coded is .Some(c) {
+        sheet(mut v, s, "coded", top, left) { mut v =>
+            words(mut v, "t", "Copy the one-time code?", 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+            note(mut v, s, "n", fit(mut v, if c.user.is_empty() { c.name.clone() } else { "${c.user} on ${c.name}" }, 400.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+            note(mut v, s, "w", "If the site asks for one next, paste it there. It leaves the clipboard after ${platelet.state.CODE_STAYS} seconds.")
+            v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                filled(mut v, s, "yes", "Copy code", 120.0, .OneTimeNow { yes: true })
+                tonal(mut v, s, "no", "Not now", 88.0, .OneTimeNow { yes: false })
             }
         }
         return
@@ -79,6 +92,7 @@ fn wants(kind: str) -> str {
         "passwords" => "offer to save passwords"
         "sound" => "make sound"
         "webgpu" => "use WebGPU"
+        "calls" => "make a call"
         "traits" => "see a blurred picture of this computer"
         _ => "do something unusual"
     }
@@ -113,10 +127,11 @@ fn question(a: platelet.state.App, q: platelet.state.Question, mut v: ui.View<pl
         }
         if kind == "prompt" || sign { typed(mut v, s, "reply", if sign { "Name" } else { "Your answer" }, 400.0, a.reply, .Reply, .Answer { yes: true }) }
         if sign { secret_box(a, mut v, s) }
-        if kind == "webgpu" {
-            note(mut v, s, "g", if a.media is .Missing { "It says it cannot do without. That takes the engine for calls, 124 MB to fetch." } else { "It says it cannot do without. The engine for calls can, by letting this site use the graphics card." })
+        if kind == "webgpu" || kind == "calls" {
+            if kind == "calls" { note(mut v, s, "g", if a.media is .Missing { "The full engine has no calls. That takes the engine for calls, 124 MB to fetch. Your sign-in moves along." } else { "The full engine has no calls. The engine for calls does, and your sign-in moves along. This site then always opens there." }) }
+            else { note(mut v, s, "g", if a.media is .Missing { "It says it cannot do without. That takes the engine for calls, 124 MB to fetch." } else { "It says it cannot do without. The engine for calls can, by letting this site use the graphics card." }) }
             v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                filled(mut v, s, "yes", "Open it there", 136.0, .ToGraphics)
+                filled(mut v, s, "yes", "Open it there", 136.0, if kind == "calls" { .ToMedia } else { .ToGraphics })
                 tonal(mut v, s, "no", "Not now", 88.0, .Answer { yes: false })
                 tonal(mut v, s, "never", "Never", 68.0, .AnswerAlways { yes: false })
             }
@@ -148,7 +163,10 @@ fn secret_box(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
     let empty = a.secret.is_empty()
     v.row("password", ui.Box { h: .Fixed(56.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container_highest), radius: s.r(16.0) }) }) { mut v =>
         words(mut v, "t", if empty { "Password".clone() } else { "•".repeat(std.num.min<u64>(a.secret.len(), 24)) }, 15.0, ui.FACE_REGULAR, if empty { s.on_surface_variant } else { s.on_surface })
+        v.decorative()
     }
+    // Its name only: neither what is typed nor how long it is reaches a screen reader.
+    v.describe_as(.Password, "Password", 0u8)
     v.on_input { move e => match e.kind {
         .Down { .. } => ui.Reply<platelet.state.Msg>.Take
         .Text { text } => .Send(.SecretKey { text: text.clone() })
@@ -169,6 +187,20 @@ fn outside(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
         v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             filled(mut v, s, "yes", "Open", 104.0, .Outside { yes: true })
             tonal(mut v, s, "no", "Cancel", 96.0, .Outside { yes: false })
+        }
+    }
+}
+
+fn parting(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, top: f32, left: f32) {
+    let n: u64 = 0
+    for f in a.fetches { if f.state is .Going { n += 1 } }
+    sheet(mut v, s, "parting", top, left) { mut v =>
+        words(mut v, "t", if n == 1 { "A download is still running" } else { "$n downloads are still running" }, 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+        note(mut v, s, "n", "Closing Platelet now cuts it off.")
+        v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            filled(mut v, s, "later", "Close when done", 148.0, .PartWhen { how: .Later })
+            tonal(mut v, s, "now", "Close now", 104.0, .PartWhen { how: .Now })
+            tonal(mut v, s, "no", "Stay", 80.0, .PartWhen { how: .No })
         }
     }
 }
@@ -282,9 +314,11 @@ fn menu_at(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 let Entry { label, msg } = move e
                 v.row_ix(i, ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) }) }) { mut v => words(mut v, "t", label, 14.0, ui.FACE_REGULAR, s.on_surface) }
                 v.on_click(move msg)
+                v.describe_as(.MenuItem, "", 0u8)
                 i += 1
             }
         }
+        v.describe_as(.Menu, "", 0u8)
     }
 }
 
@@ -376,6 +410,7 @@ fn deck(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
                     note(mut v, s, "u", fit(mut v, it.note, w * 0.3, ui.Font.sized(13.0, ui.FACE_REGULAR)))
                 }
                 v.on_click(.Do { text: it.act.clone() })
+                v.describe_as(.MenuItem, "${it.label}. ${it.note}", if i == a.deck.at { ui.SELECTED } else { 0u8 })
             }
         }
     }
@@ -400,6 +435,7 @@ fn hint_list(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                     note(mut v, s, "u", fit(mut v, platelet.keep.bare(h.url), w * 0.38, ui.Font.sized(13.0, ui.FACE_REGULAR)))
                 }
                 if h.tab > 0 { v.on_click(.PickId { id: h.tab }) } else { v.on_click(.Open { url: h.url.clone() }) }
+                v.describe_as(.MenuItem, "", if here { ui.SELECTED } else { 0u8 })
             }
         }
     }
@@ -475,6 +511,7 @@ fn site_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
     let hot = open is .Some(_)
     v.row_ix(i, ui.Box { h: .Fixed(60.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, if hot { 0.08 } else { 0.0 })) }) }) { mut v =>
         if move open is .Some(msg) { v.on_click(move msg) }
+        if hot { v.describe_as(.Link, "$title. $below", 0u8) }
         picture(a, mut v, s, host)
         v.col("w", ui.Box { w: .Fixed(width - 120.0), gap: 2.0 }) { mut v =>
             words(mut v, "t", fit(mut v, title, width - 130.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)), 15.0, ui.FACE_MEDIUM, s.on_surface)
@@ -554,9 +591,9 @@ fn downloads_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: 
         for i in 0..n {
             let f = a.fetches[i]
             let going = f.state is .Going
-            v.row_ix(f.seq, ui.Box { h: .Fixed(76.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radii: .Some(joined(s, i, n)) }) }) { mut v =>
+            v.row_ix(i, ui.Box { h: .Fixed(76.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radii: .Some(joined(s, i, n)) }) }) { mut v =>
                 badge(mut v, "b", .Down, 6, if going { s.primary_container } else { s.surface_container_highest }, if going { s.on_primary_container } else { s.on_surface_variant })
-                let room = width - 210.0
+                let room = width - 254.0
                 v.col("w", ui.Box { w: .Fixed(room), gap: 5.0 }) { mut v =>
                     words(mut v, "t", fit(mut v, platelet.keep.name_of(f.path), room, ui.Font.sized(15.0, ui.FACE_MEDIUM)), 15.0, ui.FACE_MEDIUM, s.on_surface)
                     let said = match f.state {
@@ -575,7 +612,7 @@ fn downloads_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: 
                 match f.state {
                     .Going => tonal(mut v, s, "stop", "Stop", 80.0, .StopFetch { seq: f.seq })
                     .Done => { icon_button(mut v, s, "folder", .Open, 40.0, true, s.surface_container, .OpenFile { path: platelet.url.folder(f.path) }); tonal(mut v, s, "open", "Open", 72.0, .OpenFile { path: f.path.clone() }) }
-                    .Failed { .. } => {}
+                    .Failed { .. } => { if !f.from.is_empty() { tonal(mut v, s, "again", "Try again", 104.0, .FetchAgain { ix: i }) } }
                 }
             }
         }

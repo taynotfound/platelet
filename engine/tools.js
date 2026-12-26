@@ -143,6 +143,44 @@
         return `Filled in "${called(e)[0].slice(0, 80)}".`;
     }
 
+    // Files from another program. The field nobody sees is given them by `webkit.c`, and they go on to what
+    // lies at the place, which may be a cover the page puts up when it hears of them.
+    if (what === 'drop') {
+        const [x, y] = b.split(' ').map(Number), field = document.createElement('input');
+        field.type = 'file';
+        field.multiple = true;
+        field.onchange = async () => {
+            const dt = new DataTransfer();
+            for (const f of field.files) dt.items.add(f);
+            const at = () => {
+                let doc = document, e, dx = x, dy = y;
+                for (;;) {
+                    e = doc.elementFromPoint(dx, dy);
+                    while (e?.shadowRoot) { const inner = e.shadowRoot.elementFromPoint(dx, dy); if (!inner || inner === e) break; e = inner; }
+                    let within = null;
+                    try { within = e?.contentDocument; } catch { }
+                    if (!within) return [e || doc.documentElement, dx, dy];
+                    const r = e.getBoundingClientRect();
+                    [doc, dx, dy] = [within, dx - r.left - e.clientLeft, dy - r.top - e.clientTop];
+                }
+            };
+            const fire = (type, [e, clientX, clientY]) => !e.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: type !== 'dragleave', composed: true, clientX, clientY, dataTransfer: dt }));
+            const first = at();
+            fire('dragenter', first);
+            await new Promise(done => setTimeout(done, 50));
+            const then = at();
+            if (then[0] !== first[0]) { fire('dragenter', then); fire('dragleave', first); }
+            if (fire('dragover', then)) { fire('drop', then); return; }
+            const into = then[0].closest('input[type=file]') || then[0].closest('label')?.control;
+            fire('dragleave', then);
+            if (into?.type !== 'file' || into.disabled) return;
+            if (!into.multiple) while (dt.items.length > 1) dt.items.remove(1);
+            into.files = dt.files;
+            for (const type of ['input', 'change']) into.dispatchEvent(new Event(type, { bubbles: true, composed: type === 'input' }));
+        };
+        field.click();
+        return '';
+    }
     // Names made by a build tool change with the next release of the site, so they are no use.
     const steady = n => n && n.length < 40 && !/\d{3}|[a-z][A-Z][a-z]+[A-Z]|^(css|sc|jsx)-|__[A-Za-z0-9]{5}$/.test(n);
     const name = n => {

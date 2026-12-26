@@ -1076,6 +1076,16 @@ pub fn Window.clear_external(mut sh: ui.Window, slot: ui.ExternalSlot) needs { u
     }
 }
 
+/// Follows a screen reader that starts or ends while the window is open, which only Linux hosts
+/// report by their capabilities. True when it changed: the next frame must then hold the whole tree.
+@budget(max_heap_allocs: 0)
+pub fn Window.follow_reader(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let on = ui.host_capabilities().has(ui.CAP_A11Y)
+    if on == sh.caps.has(ui.CAP_A11Y) { return false }
+    sh.caps = if on { sh.caps.with_cap(.A11y) } else { sh.caps.without_cap(.A11y) }
+    true
+}
+
 priv fn clear_staged_a11y(mut sh: ui.Window) {
     sh.a11y_nodes.clear()
     sh.a11y_removed.clear()
@@ -1085,7 +1095,9 @@ priv fn clear_staged_a11y(mut sh: ui.Window) {
 }
 
 priv fn stage_a11y(mut sh: ui.Window, a: ui.engine.Access) {
-    let focus = if sh.a11y_dirty {
+    let focus = if std.os.linux() {
+        a.pack_linux(mut sh.a11y_nodes, mut sh.a11y_removed, mut sh.a11y_bytes)
+    } else if sh.a11y_dirty {
         a.pack_coalesced(mut sh.a11y_nodes, mut sh.a11y_removed, mut sh.a11y_bytes)
     } else {
         a.pack_update(mut sh.a11y_nodes, mut sh.a11y_removed, mut sh.a11y_bytes)
@@ -1147,6 +1159,17 @@ pub fn Window.set_ime_cursor(mut sh: ui.Window, cursor: ui.ImeCursor) -> bool ne
     if sh.core.host_handle() == 0u64 || !sh.caps.has(ui.CAP_IME) { return false }
     let one: [ui.ImeCursor; 1] = [cursor]
     ui.WindowHost.set_ime_cursor(sh.core.host_handle(), one) == 1u64
+}
+
+/// Tells input methods where the caret is inside something the toolkit only shows, such as a web page, or
+/// with an inactive one that nothing is typed there. A field of the toolkit's own goes before it. What is
+/// typed arrives at the focused `on_input` as `Composing` and `Text`.
+@budget(max_heap_allocs: 0)
+pub fn Window.set_ime_spot(mut sh: ui.Window, spot: ui.ImeCursor) needs { ui.WindowHost } {
+    if sh.core.ime_spot == spot { return }
+    sh.core.ime_spot = spot
+    sh.core.ime_dirty = true
+    flush_ime(mut sh)
 }
 
 /// Copies the window's active UTF-8 IME preedit text into `out` (`CAP_IME`); returns bytes written.
@@ -1276,9 +1299,9 @@ priv fn flush_overlay_hits(mut sh: ui.Window) needs { ui.WindowHost } {
 priv fn flush_ime(mut sh: ui.Window) needs { ui.WindowHost } {
     if sh.core.cancel_ime && sh.set_ime_cursor(ui.ImeCursor.inactive()) {
         sh.core.cancel_ime = false
-        sh.core.ime_dirty = sh.core.ime_cursor.active != 0u32
+        sh.core.ime_dirty = sh.core.ime_cursor.active != 0u32 || sh.core.ime_spot.active != 0u32
     }
-    if sh.core.ime_dirty && sh.set_ime_cursor(sh.core.ime_cursor) {
+    if sh.core.ime_dirty && sh.set_ime_cursor(if sh.core.ime_cursor.active != 0u32 { sh.core.ime_cursor } else { sh.core.ime_spot }) {
         sh.core.ime_dirty = false
     }
 }

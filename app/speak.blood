@@ -1,0 +1,197 @@
+/// What a screen reader is told without being asked: things that change while the focus stays
+/// where it is, such as the suggestion that an arrow key picked.
+namespace platelet.speak
+
+/// The one thing worth saying now, or "". The main loop speaks it when it changes, and only
+/// while a screen reader runs.
+pub fn now(a: platelet.state.App) -> str {
+    if a.deck.open {
+        if a.deck.at >= a.deck.items.len() { return "" }
+        let it = a.deck.items[a.deck.at]
+        return if it.note.is_empty() { it.label.clone() } else { "${it.label}, ${it.note}" }
+    }
+    if a.hint_at > 0 && a.hint_at <= a.hints.len() {
+        let h = a.hints[a.hint_at - 1]
+        let name = if h.title.is_empty() { platelet.keep.bare(h.url) } else { h.title.clone() }
+        return if h.tab > 0 { "$name, open tab" } else { "$name, ${platelet.keep.bare(h.url)}" }
+    }
+    if !a.toast.is_empty() { return a.toast.clone() }
+    ""
+}
+
+/// What was last handed over of a page, so that only what changed goes again.
+pub struct Told {
+    pub reader: bool = false
+    pub key: str = ""
+    pub gen: u64 = 0
+    pub caret: (u64, u64, u64)
+}
+
+/// A page of the light engine as a screen reader takes it: a document with one entry for each
+/// paragraph, heading, list item and picture, in reading order, and links inside of them.
+pub struct Sheet { pub nodes: Vec<ui.engine.A11yNode>, pub bytes: Vec<u8> }
+
+const LINK: u8 = 12
+const IMAGE: u8 = 13
+const LIST_ITEM: u8 = 4
+const HEADING: u8 = 5
+const PARAGRAPH: u8 = 19
+const DOCUMENT: u8 = 20
+const QUOTE: u8 = 21
+
+/// Numbers no control of the window has; every page takes new ones, so nothing is mixed up.
+fn number(gen: u64, block: u64, link: u64) -> u64 { 0x7A00_0000_0000_0000u64 | ((gen & 0xFFFF) << 40) | (block << 16) | link }
+
+/// Where the text of a block begins and ends; the same twice for one without text.
+fn reach(p: platelet.doc.Page, b: platelet.doc.Block) -> (u64, u64) {
+    if b.first >= b.end { (0, 0) } else { (p.spans[b.first].a, p.spans[b.end - 1].b) }
+}
+
+/// The block that holds a letter.
+fn block_of(p: platelet.doc.Page, at: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..p.blocks.len() { let r = reach(p, p.blocks[i]); if r.0 < r.1 && r.0 <= at { found = i; if at < r.1 { return i } } }
+    found
+}
+
+fn add(mut s: Sheet, id: u64, up: u64, role: u8, box: ui.Rect, name: str, value: str) {
+    let at = s.bytes.len().to_u32()
+    s.bytes.push_bytes(std.bytes.of_str(name))
+    s.bytes.push_bytes(std.bytes.of_str(value))
+    s.nodes.push(ui.engine.A11yNode {
+        id, parent: up, x: box.x, y: box.y, w: box.w, h: box.h, label_at: at, label_len: name.len().to_u32()
+        value_at: at + name.len().to_u32(), value_len: value.len().to_u32(), pos_in_set: 0, set_size: 0, role, flags: 0, reserved: 0, pad: 0
+    })
+}
+
+pub fn sheet(p: platelet.doc.Page, l: platelet.layout.Layout, gen: u64, title: str, view: ui.Rect, scrolled: f32) -> Sheet {
+    let s = Sheet { nodes: [], bytes: [] }
+    let root = number(gen, 0, 0)
+    add(mut s, root, 0, DOCUMENT, view, title, "")
+    // Lines and blocks run in the same order, so one walk over both finds each block's lines.
+    let i: u64 = 0
+    let y = 0.0 - scrolled
+    let left = std.num.max<f32>((view.w - l.width) / 2.0, 0.0)
+    for n in 0..p.blocks.len() {
+        let b = p.blocks[n]
+        let (a, z) = reach(p, b)
+        let starts = ""
+        let picture = b.kind is .Image { .. }
+        while i < l.lines.len() && l.lines[i].first == l.lines[i].end && !(l.lines[i].kind is .Image { .. }) { y += l.lines[i].h; i += 1 }
+        let top = y
+        while i < l.lines.len() {
+            let line = l.lines[i]
+            if picture { if line.kind is .Image { .. } { y += line.h; i += 1 }; break }
+            if line.first == line.end || l.segs[line.first].a >= z || l.segs[line.first].a < a { break }
+            if !starts.is_empty() { starts.push(" ") }
+            starts.push("${l.segs[line.first].a - a}")
+            y += line.h
+            i += 1
+        }
+        let box = ui.Rect { x: left, y: top, w: l.width, h: y - top }
+        let id = number(gen, n + 1, 0)
+        match b.kind {
+            .Rule => {}
+            .Image { ix } => {
+                let alt = p.pictures[ix.to_u64()].alt
+                add(mut s, id, root, IMAGE, box, if alt.is_empty() { "Without a description".clone() } else { alt.clone() }, "")
+            }
+            _ => {
+                if a >= z { continue }
+                let role = if b.kind is .Heading { .. } { HEADING } else if b.marker > 0 { LIST_ITEM } else if b.quote > 0 { QUOTE } else { PARAGRAPH }
+                add(mut s, id, root, role, box, p.text[a..z].clone(), starts)
+                if b.kind is .Heading { level } { let at = s.nodes.len() - 1; s.nodes[at] = ui.engine.A11yNode { pad: level.to_u32(), ..s.nodes[at] } }
+                let count: u64 = 0
+                let q = b.first
+                while q < b.end {
+                    let link = p.spans[q].link
+                    let from = p.spans[q].a
+                    let to = p.spans[q].b
+                    q += 1
+                    if link == 0 { continue }
+                    // One link may change its style half way.
+                    while q < b.end && p.spans[q].link == link { to = p.spans[q].b; q += 1 }
+                    count += 1
+                    if count > 4000 { break }
+                    add(mut s, number(gen, n + 1, count), id, LINK, ui.Rect { x: 0.0, y: 0.0, w: box.w, h: box.h }, p.text[from..to].trim().clone(), p.links[(link - 1).to_u64()])
+                    let at = s.nodes.len() - 1
+                    s.nodes[at] = ui.engine.A11yNode { pos_in_set: (from - a).to_u32(), set_size: (to - a).to_u32(), ..s.nodes[at] }
+                }
+            }
+        }
+    }
+    s
+}
+
+fn within(at: u64, from: u64, to: u64) -> u64 { std.num.min<u64>(std.num.max<u64>(at, from), to) - from }
+
+/// The entry the caret is in, with the caret and the start of what is picked counted within it.
+pub fn place(a: platelet.state.App, gen: u64) -> (u64, u64, u64) {
+    let p = a.page
+    if a.caret.picture > 0 && a.caret.picture <= a.layout.lines.len() {
+        if a.layout.lines[a.caret.picture - 1].kind is .Image { ix } {
+            for n in 0..p.blocks.len() { if p.blocks[n].kind is .Image { ix: other } && other == ix { return (number(gen, n + 1, 0), 0, 0) } }
+        }
+    }
+    let n = block_of(p, a.caret.at)
+    if n >= p.blocks.len() { return (0, 0, 0) }
+    let (from, to) = reach(p, p.blocks[n])
+    if from >= to { return (0, 0, 0) }
+    if a.caret.link {
+        // Counted as `sheet` counts them.
+        let count: u64 = 0
+        let last: u32 = 0
+        for q in p.blocks[n].first..p.blocks[n].end {
+            let s = p.spans[q]
+            if s.link > 0 && s.link != last { count += 1 }
+            last = s.link
+            if s.link > 0 && a.caret.at < s.b && count <= 4000 { return (number(gen, n + 1, count), 0, 0) }
+        }
+    }
+    (number(gen, n + 1, 0), within(if a.has_picked() { a.picked.from } else { a.caret.at }, from, to), within(a.caret.at, from, to))
+}
+
+/// Which of the window's trees an update is for, where other hosts take whether the focus moved.
+const PAGE: u64 = 2
+const CARET: u64 = 3
+
+/// Hands the page over when it is another one, and the caret when only that moved. Called in every
+/// turn of the main loop; without a screen reader it is one look at a flag.
+pub fn page(mut a: platelet.state.App, mut t: Told, host: u64, on: bool) needs { ui.WindowHost } {
+    if on != t.reader {
+        t.reader = on
+        a.caret.reader = on
+        t.key = ""
+        if !on { return }
+    }
+    if !on { return }
+    let ready = a.status is .Ready && a.page.board is .None && !a.stale
+    let tab = a.tabs[a.active]
+    let key = if ready { "${tab.id} ${tab.url} ${a.page.text.len()} ${a.page.blocks.len()} ${a.layout.lines.len()} ${a.layout.width}" } else { "none".clone() }
+    let none: [u64] = []
+    if key != t.key {
+        t.key = move key
+        t.gen += 1
+        if !ready {
+            let empty: [ui.engine.A11yNode] = []
+            let nothing: [u8] = []
+            let _ = ui.WindowHost.a11y_update(host, empty, none, nothing, 0, PAGE)
+            return
+        }
+        let unit = ui.engine.height_units(1.0).to_f32()
+        let s = sheet(a.page, a.layout, t.gen, tab.title, ui.Rect { x: a.w - a.page_w(), y: a.h - a.page_h(), w: a.page_w(), h: a.page_h() }, a.list.offset().to_f32() / unit)
+        let at = place(a, t.gen)
+        t.caret = at
+        for i in 0..s.nodes.len() { if s.nodes[i].id == at.0 { s.nodes[i] = ui.engine.A11yNode { pos_in_set: at.1.to_u32(), set_size: at.2.to_u32(), ..s.nodes[i] } } }
+        let _ = ui.WindowHost.a11y_update(host, s.nodes.view_of(), none, s.bytes.view_of(), at.0, PAGE)
+        return
+    }
+    if !ready { return }
+    let at = place(a, t.gen)
+    if at.0 == t.caret.0 && at.1 == t.caret.1 && at.2 == t.caret.2 { return }
+    t.caret = at
+    let s = Sheet { nodes: [], bytes: [] }
+    add(mut s, at.0, 0, 0, ui.Rect.zero(), "", "")
+    s.nodes[0] = ui.engine.A11yNode { pos_in_set: at.1.to_u32(), set_size: at.2.to_u32(), ..s.nodes[0] }
+    let _ = ui.WindowHost.a11y_update(host, s.nodes.view_of(), none, s.bytes.view_of(), at.0, CARET)
+}

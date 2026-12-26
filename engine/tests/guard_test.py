@@ -245,10 +245,26 @@ def warned(w):
     check('the reader can open it all the same', bool([l for l in s.seen() if 'worse' in l['host']]), s.seen())
 
 
+def calling(w):
+    # The engine for calls needs no other.
+    if KIND == 'calls': return
+    e = w.e
+    e.say(f'gpu-script {BUILT}/gpu.js')
+    said = {}
+    for way in ('looks', 'chat', 'camera', 'says'):
+        n = len(e.lines)
+        e.open(f'http://localhost:{PORT}/file/calls.html?{way}', rest=3)
+        said[way] = [l for l in e.lines[n:] if l.startswith('calls ')]
+        print('     ', way, said[way], e.js("document.getElementById('t').textContent"))
+    check('a page that is refused the camera for want of one is told of', said['camera'] == ['calls 1 localhost'], said)
+    check('so is one that says this browser cannot call', said['says'] == ['calls 1 localhost'], said)
+    check('one that only looks around, or talks of browsers, is not', not said['looks'] and not said['chat'], said)
+
+
 cookies.secure = True
 
 
-ALL = [encryption, quiet, cookies, passing, counted, traits, forgetting, sweeping, modes, warned]
+ALL = [encryption, quiet, cookies, passing, counted, traits, forgetting, sweeping, modes, warned, calling]
 for t in ALL:
     if sys.argv[2:] and t.__name__ not in sys.argv[2:]: continue
     print(t.__name__)

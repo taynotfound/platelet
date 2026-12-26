@@ -1,16 +1,17 @@
 # Written from pack/, engine/build.sh and the development setup.
 #
 # Checks and tests every push; packs the AppImage on a version tag and on demand.
-# It publishes nothing: the AppImage is only kept as an artifact of the run. Before attaching it to a
-# release, read THIRD_PARTY_NOTICES: a public AppImage brings duties of its own.
+# It publishes nothing: the AppImage is only kept as an artifact of the run. release.yml publishes it, with the
+# sources that THIRD_PARTY_NOTICES asks for.
 name: ci
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # By `release`, for a version tag.
+  workflow_call:
 
 permissions:
   contents: read
@@ -93,17 +94,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld pkg-config file curl unzip python3-cryptography python3-gi libzbar0t64 dbus-daemon \
+            clang lld pkg-config file curl unzip python3-cryptography python3-gi libzbar0t64 dbus-daemon at-spi2-core gir1.2-atspi-2.0 \
             libwebkit2gtk-4.1-dev libssl-dev libgcrypt20-dev libsqlite3-dev libsoup-3.0-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfontconfig-dev \
             libfreetype-dev libharfbuzz-dev libdbus-1-dev \
-            libglib2.0-bin xdg-dbus-proxy glib-networking \
-            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-alsa gstreamer1.0-pulseaudio gstreamer1.0-gl \
-            gstreamer1.0-fdkaac libfdk-aac2 enchant-2 libgles2
+            libglib2.0-bin xdg-dbus-proxy libgles2
 
       # A copy of WebKitGTK that can be moved: engine/build.sh puts the cage inside it, and
-      # engine/relocate.py makes the library look for its helpers beside itself.
+      # engine/relocate.py makes the library look for its helpers beside itself. The library is Debian's newer
+      # one, see pack/webkit.sh; Ubuntu's package only gives the headers, which are older and so ask for less.
       - name: Engine
         run: |
           arch=x86_64-linux-gnu
@@ -113,31 +112,29 @@ jobs:
             ln -s "/usr/include/$d" "$tree/include/$d"
           done
           ln -s "/usr/lib/$arch/glib-2.0/include" "$tree/lib/$arch/glib-2.0/include"
-          for lib in libwebkit2gtk-4.1 libjavascriptcoregtk-4.1; do
-            cp -L "/usr/lib/$arch/$lib.so.0" "$tree/lib/$arch/"
-            ln -s "$lib.so.0" "$tree/lib/$arch/$lib.so"
-          done
-          cp -r "/usr/lib/$arch/webkit2gtk-4.1" "$tree/lib/$arch/"
-          for p in libwebkit2gtk-4.1-0 libjavascriptcoregtk-4.1-0; do cp -rL "/usr/share/doc/$p" "$tree/share/doc/"; done
-          cp -L "/usr/lib/$arch/libenchant-2.so.2" "$tree/lib/$arch/"
-          cp -r "/usr/lib/$arch/enchant-2" "$tree/lib/$arch/"
-          python3 engine/relocate.py "$tree/lib/$arch/libwebkit2gtk-4.1.so.0"
-          python3 engine/relocate.py "$tree/lib/$arch/libenchant-2.so.2"
+          pack/webkit.sh "$tree" "$RUNNER_TEMP/debian"
           CC=clang WEBKIT_ROOT="$tree" engine/build.sh "$PWD/out"
           cp engine/*.js engine/*.sh out/
           mkdir -p out/media && cp engine/media/* out/media/
           ln -s "$tree" out/usr
 
+      - name: The window as a screen reader finds it
+        run: CC=clang python3 engine/tests/reader_test.py
+
       - name: Password client against the pretend server
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/webkit/lib/x86_64-linux-gnu
         run: |
           python3 engine/tests/vault_test.py out/platelet-vault
           python3 engine/tests/passkey_test.py out/platelet-vault
           python3 engine/tests/carry_test.py out/platelet-vault
 
       - name: Sync between two pretend computers, and moving in from pretend browsers
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/webkit/lib/x86_64-linux-gnu
         run: |
           python3 engine/tests/sync_test.py out/platelet-vault
-          LD_LIBRARY_PATH="$RUNNER_TEMP/webkit/lib/x86_64-linux-gnu" python3 engine/tests/move_test.py out/platelet-webkit
+          python3 engine/tests/move_test.py out/platelet-webkit
 
       - name: Security keys in software, and nonsense for what reads their answers
         run: engine/tests/run.sh 60

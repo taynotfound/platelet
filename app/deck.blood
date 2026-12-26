@@ -390,8 +390,8 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "reload" => .Reload
         "stop" => .Stop
         "home" => .Home
-        "top" => { if a.status is .Web { a.tell("key $id 65360 0"); return }; .Top }
-        "bottom" => { if a.status is .Web { a.tell("key $id 65367 0"); return }; .Bottom }
+        "top" => { if a.status is .Web { a.tell("tap $id 65360"); return }; .Top }
+        "bottom" => { if a.status is .Web { a.tell("tap $id 65367"); return }; .Bottom }
         "scroll" => { a.scroll_page(if rest.starts_with("-") { -64.0 } else { 64.0 }); return }
         "page" => { a.scroll_page(a.page_h() * if rest.starts_with("-") { -0.5 } else { 0.5 } * if rest.ends_with("1") { 1.8 } else { 1.0 }); return }
         "hint" => { a.start_hints("go", mut cmds); return }
@@ -469,7 +469,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "sync" => { a.set_shared(rest); return }
         "list-add" => { a.add_list(rest); return }
         "list-drop" => { let ix = std.num.parse_u64(rest) ?? return; if ix < a.lists.len() { let _ = a.lists.remove(ix) ?? return; a.save(); a.update_lists() }; return }
-        "quit" => { cmds.quit(); return }
+        "quit" => { a.part(); return }
         _ => { a.toast = "Platelet has no command called $name."; return }
     }
     a.update(move msg, mut cmds)

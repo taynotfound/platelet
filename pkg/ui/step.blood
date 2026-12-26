@@ -105,6 +105,8 @@ pub enum Input {
     Preedit { text: str, cursor_start: u32 = 0u32, cursor_end: u32 = 0u32 }
     /// Committed text for the focused field (`composed` is true when IME preedit preceded it).
     Commit { text: str, composed: bool = false }
+    /// A file dropped at a place: its path, or a line break after the last one.
+    Drop { x: f32, y: f32, text: str }
     /// Drop pointer capture without committing a click (blur or pointer cancellation).
     Cancel
     /// Focus or activate an enabled control in the last presented frame by stable identity.
@@ -2058,6 +2060,7 @@ priv fn clone_input(ev: ui.Input) -> ui.Input {
         ui.Input.Key { key, mods } => ui.Input.Key { key, mods }
         ui.Input.Preedit { text, cursor_start, cursor_end } => ui.Input.Preedit { text: text.clone(), cursor_start, cursor_end }
         ui.Input.Commit { text, composed } => ui.Input.Commit { text: text.clone(), composed }
+        ui.Input.Drop { x, y, text } => ui.Input.Drop { x, y, text: text.clone() }
         ui.Input.Cancel => ui.Input.Cancel
         ui.Input.Focus { id } => ui.Input.Focus { id }
         ui.Input.Activate { id } => ui.Input.Activate { id }
@@ -2953,6 +2956,13 @@ fn InputDriver.begin_input_with_meta<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: u
             let plan = ui.input_begin(mut w, ev, serial)
             let p = apply_input_plan(mut d, mut w, move plan)
             return (move d, move p)
+        }
+        ui.Input.Drop { x, y, text } => {
+            if w.pick_input_below(x, y, w.pointer_routes_len()) is .Some((p, rect, _)) {
+                let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y }, make_pos_ev(.Dropped { text: text.clone() }, x, y, rect, meta.mods, meta.time_ns))
+                return (move d, move pr)
+            }
+            return (move d, .Done)
         }
         ui.Input.Pan { x, y, dy } => {
             if w.pick_input_below(x, y, w.pointer_routes_len()) is .Some((p, rect, _)) {
@@ -4341,6 +4351,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
             (need, .Done)
         }
         ui.Input.Wheel { x, y, dy, phase, momentum_phase, precise, .. } => (on_wheel(mut w, x, y, dy, phase, momentum_phase, precise), .Done)
+        ui.Input.Drop { .. } => (ui.engine.FrameKind.Idle, .Done)
         ui.Input.Pan { x, y, dy } => (on_pan(mut w, x, y, dy), .Done)
         ui.Input.Key { key, mods } => {
             let is_escape = w.escape_keeps_pointer_focus && key is ui.KeyIn.Escape

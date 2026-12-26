@@ -9,7 +9,7 @@ pub const UNUSED: u64 = 90
 const BAD_LIST: str = "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"
 
 /// A page that was not opened. `plain` means that it knows no encryption, `danger` that it is on the list of
-/// sites that steal passwords.
+/// sites that steal passwords, and `cert:SUM` that nobody known vouches for its certificate.
 pub struct Stopped { pub why: str, pub url: str }
 
 pub struct Guard {
@@ -136,12 +136,18 @@ fn App.set_site(mut a: App, host: str, kind: str, on: bool) {
     a.allow(host, kind, on)
 }
 
+/// Whether another certificate of this host was accepted before.
+pub fn App.other_cert(a: App, host: str, kind: str) -> bool {
+    for x in a.allowed { if x.host == host && x.on && x.kind != kind && x.kind.starts_with("cert:") { return true } }
+    false
+}
+
 /// The reader goes on to a page that was stopped.
 fn App.go_on(mut a: App) {
     let s = std.mem.replace(mut a.guard.stopped, Option<Stopped>.None)
     if move s is .Some(x) {
         let host = platelet.url.host(x.url)
-        let kind = if x.why == "danger" { "danger" } else { "http" }
+        let kind = if x.why == "danger" || x.why.starts_with("cert:") { x.why.clone() } else { "http" }
         a.set_site(host, kind, true)
         a.tabs[a.active].url = x.url.clone()
         a.load(0)
@@ -265,6 +271,7 @@ pub fn App.forget_here(mut a: App) {
     a.past.visits = [v.clone() for v in a.past.visits if !within(site, platelet.url.host(v.url))]
     a.past.closed = [o.clone() for o in a.past.closed if !within(site, platelet.url.host(o.url))]
     a.past.fresh_visits = true
+    a.past.wipe = true
     a.zooms = [z.clone() for z in a.zooms if !within(site, z.0)]
     a.free = [f.clone() for f in a.free if !within(site, f)]
     a.graphics = [g.clone() for g in a.graphics if !within(site, g)]
@@ -280,6 +287,7 @@ pub fn App.forget_here(mut a: App) {
     if !(a.media is .Missing) { a.tell_media("forget-site $host") }
     a.guard.card = false
     a.save()
+    if !a.config.is_empty() { a.chore(.DropAddon { path: "${a.config}.old" }) }
     a.load(0)
     a.toast = "$site is forgotten."
 }

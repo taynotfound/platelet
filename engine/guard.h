@@ -32,7 +32,7 @@ void guard_view(WebKitWebView *web, int id, bool alone);
 void guard_asked(WebKitWebView *web, const char *url);
 // The page itself goes to URL.
 void guard_site(WebKitWebView *web, const char *url);
-void guard_dress(WebKitUserContentManager *m, bool gpc);
+void guard_dress(WebKitWebView *web, WebKitUserContentManager *m, bool gpc);
 // True when the page must not be opened. The browser has been told.
 bool guard_stops(WebKitWebView *web, const char *url);
 void guard_moved(WebKitWebView *web, WebKitLoadEvent event);

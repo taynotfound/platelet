@@ -14,17 +14,18 @@ pub fn App.wants_graphics(a: App) -> bool {
     false
 }
 
-/// A page said that it cannot go on without WebGPU. Asked once for each site and run, and never again
+/// A page cannot go on without what only the engine for calls has: `kind` is "webgpu" or "calls". Asked once for each site and run, and never again
 /// after a "never".
-fn App.gpu_wanted(mut a: App, id: u64, host: str) {
+fn App.other_wanted(mut a: App, id: u64, host: str, kind: str) {
     let t = a.tab_of(id) ?? return
     if a.tabs[t].alone || a.tabs[t].media || host.is_empty() || platelet.url.host(a.tabs[t].url) != host { return }
     // A question still open in a tab behind moves to the one that asks now.
-    for i in 0..a.questions.len() { if a.questions[i].kind == "webgpu" && a.questions[i].host == host { a.questions[i].tab = id; return } }
-    for h in a.gpu_asked { if h == host { return } }
-    for x in a.allowed { if x.host == host && x.kind == "webgpu" { return } }
-    a.gpu_asked.push(host.clone())
-    a.questions.push(Question { tab: id, seq: 0, kind: "webgpu", host: host.clone(), text: "", preset: "" })
+    for i in 0..a.questions.len() { if a.questions[i].kind == kind && a.questions[i].host == host { a.questions[i].tab = id; return } }
+    let key = "$kind $host"
+    for h in a.gpu_asked { if h == key { return } }
+    for x in a.allowed { if x.host == host && x.kind == kind { return } }
+    a.gpu_asked.push(key)
+    a.questions.push(Question { tab: id, seq: 0, kind: kind.clone(), host: host.clone(), text: "", preset: "" })
 }
 
 /// Opens the site in front with WebGPU, from now on.
@@ -50,6 +51,7 @@ fn App.restart_for_graphics(mut a: App) -> bool {
     for i in 0..a.tabs.len() {
         if i != t && a.tabs[i].live && a.tabs[i].media { a.toast = "For WebGPU, close the other tabs that use the engine for calls, then reload."; return false }
     }
+    if a.fetching(true) { a.toast = "For WebGPU, let the download end first, then reload."; return false }
     a.tabs[t].live = false
     a.tabs[t].loud = false
     a.again = a.tabs[t].id

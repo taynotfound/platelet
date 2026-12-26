@@ -319,6 +319,49 @@ fn icon_button(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key
         v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, icon, ink) }
     }
     if on { v.on_click(move msg) }
+    v.describe_as(.Button, spoken(key, icon), if on { 0u8 } else { ui.DISABLED })
+}
+
+/// What a screen reader says for an icon button. Named here by key, so that no button goes without.
+fn spoken(key: str, icon: Icon) -> str {
+    match key {
+        "back" => "Back"
+        "fwd" => "Forward"
+        "stop" => "Stop loading"
+        "reload" => "Reload"
+        "home" => "Home page"
+        "star" => if icon == .Marked { "Remove bookmark" } else { "Bookmark this page" }
+        "theme" => if icon == .Sun { "Light colours" } else { "Dark colours" }
+        "side" => "Side panel"
+        "extras" => "Settings and more"
+        "new" => "New tab"
+        "wide" => "Wide tab bar"
+        "thin" => "Narrow tab bar"
+        "loud" => if icon == .Quiet { "Turn sound on" } else { "Mute" }
+        "ai" => "Choose the assistant"
+        "flip" => "Move to the other side"
+        "prev" => "Previous match"
+        "next" => "Next match"
+        "folder" => "Show in folder"
+        _ => match icon {
+            .Close => "Close"
+            .Down => "Download"
+            .Open => "Open"
+            .Play => "Play"
+            .Star => "Bookmark"
+            .Search => "Search"
+            _ => key.clone()
+        }
+    }
+}
+
+/// A tab as screen readers know it: the whole title, however little of it is drawn.
+fn speak_tab(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, i: u64) {
+    let t = a.tabs[i]
+    let name = if t.title.is_empty() { "New tab".clone() } else { t.title.clone() }
+    if t.pinned { name.push(", pinned") }
+    if t.muted { name.push(", muted") } else if t.loud { name.push(", playing sound") }
+    v.describe_as(.Tab, name, if i == a.active { ui.SELECTED } else { 0u8 })
 }
 
 fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
@@ -356,11 +399,13 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                 if loud && each > 110.0 { icon_button(mut v, s, "loud", if a.tabs[i].muted { Icon.Quiet } else { Icon.Loud }, 26.0, true, bg, .Mute { ix: i }) }
                 if active || each > 90.0 { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }) }
             }
+            speak_tab(a, mut v, i)
             v.on_input { move e => tab_input(e, i) }
             if !a.tabs[i].pinned { v.on_drag { e => drop_tab(e, i, each + 4.0, false) } }
         }
         icon_button(mut v, s, "new", .Plus, if a.style.tight { 30.0 } else { 36.0 }, true, s.frame, .NewTab)
     }
+    v.describe_as(.TabList, "Tabs", 0u8)
 }
 
 /// The tabs down one side, from top to bottom.
@@ -406,6 +451,7 @@ fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                         if a.tabs[i].pinned { v.canvas_static("pin", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Pin, ink) } } else { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }) }
                     }
                 }
+                speak_tab(a, mut v, i)
                 v.on_input { move e => tab_input(e, i) }
                 v.on_drag { e => drop_tab(e, i, if thin { 44.0 } else { h + 4.0 }, true) }
             }
@@ -422,6 +468,7 @@ fn group_chip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
         words(mut v, "t", fit(mut v, a.group_name(a.group), w - 20.0, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)), 13.0, ui.FACE_SEMIBOLD, s.on_primary_container)
     }
     v.on_click(.Groups { mover: 0 })
+    v.describe_as(.Button, "Tab group: ${a.group_name(a.group)}", 0u8)
 }
 
 /// Middle and right clicks on a tab. The left button picks it.
@@ -506,6 +553,8 @@ fn toolbar(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 if !a.editing {
                     v.row("open", ui.Box { h: .Fixed(30.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v => {} }
                     v.on_click(.FocusBar)
+                    // The field below is what a screen reader should find here.
+                    v.decorative()
                 }
             }
             if platelet.keep.on_web(a.tabs[a.active].url) {
@@ -539,6 +588,7 @@ fn trust(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
     if t.url.starts_with("https://") && !t.mixed {
         v.row("lock", ui.Box { w: .Fixed(28.0), h: .Fixed(20.0) }) { mut v => v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Lock, s.on_surface_variant) } }
         v.on_click(.Do { text: "site" })
+        v.describe_as(.Button, "Connection is encrypted. About this site", 0u8)
         return
     }
     if platelet.url.blood(t.url) || platelet.url.local(platelet.url.host(t.url)) { return }
@@ -546,6 +596,7 @@ fn trust(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
         v.text("t", if t.mixed { "Part open" } else { "Not safe" }, v.style(ui.Style { color: .Some(s.on_error_container), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) }))
     }
     v.on_click(.Do { text: "site" })
+    v.describe_as(.Button, if t.mixed { "Only part of this page is encrypted. About this site" } else { "Connection is not safe. About this site" }, 0u8)
     v.spacer("gap", .Fixed(10.0), .Fixed(1.0))
 }
 
@@ -562,6 +613,7 @@ fn steer_chip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
         v.text("t", fit(mut v, a.steer_name(), 74.0, ui.Font.sized(13.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
     }
     v.on_click(.Do { text: "vpn" })
+    v.describe_as(.Button, "${a.steer_name()}, ${if on { "connected" } else { "not ready" }}", 0u8)
 }
 
 /// Names the engine showing the page; a click switches this site to the other one.
@@ -576,6 +628,7 @@ fn engine_chip(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, ful
         v.text("t", if media { "Calls" } else if full { "Full" } else { "Light" }, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
     }
     v.on_click(.SwitchEngine)
+    v.describe_as(.Button, if media { "Shown by the engine for calls. Switch" } else if full { "Shown by the full engine. Switch" } else { "Shown by the light engine. Switch" }, 0u8)
 }
 
 fn busy(a: platelet.state.App) -> bool { a.pending > 0 || (a.status is .Web && a.tabs[a.active].percent < 100) }
@@ -821,6 +874,7 @@ fn line_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
         match line.kind {
             .Rule => v.rect("hr", ui.Box { w: .Fixed(a.layout.width - line.x), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(s.outline_variant) }) })
             .Image { ix } => {
+                if a.caret.on() && a.caret.picture == i + 1 { v.rect("caret", ui.Box { w: .Fixed(4.0), h: .Fixed(line.h), style: v.style(ui.Style { bg: .Some(s.primary) }) }) }
                 let id = a.images[ix.to_u64()]
                 if id.is_none() {
                     let alt = a.page.pictures[ix.to_u64()].alt
@@ -845,8 +899,10 @@ fn line_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                         radius: if g.link > 0 || code { s.r(4.0) } else { 0.0 }
                     })
                     let high = std.num.min<f32>(line.text_h, g.size * 1.5)
-                    let from = std.num.max<u64>(std.num.min<u64>(a.picked.from, a.picked.to), g.a)
-                    let to = std.num.min<u64>(std.num.max<u64>(a.picked.from, a.picked.to), g.b)
+                    // What is picked, or else the letter that the caret is on.
+                    let lit_up = if a.has_picked() || !a.caret.on() { (std.num.min<u64>(a.picked.from, a.picked.to), std.num.max<u64>(a.picked.from, a.picked.to)) } else { platelet.caret.spot(a.page.text, a.caret) }
+                    let from = std.num.max<u64>(lit_up.0, g.a)
+                    let to = std.num.min<u64>(lit_up.1, g.b)
                     if from < to && a.page.text.is_char_boundary(from) && a.page.text.is_char_boundary(to) {
                         let font = ui.Font.sized(g.size, g.face)
                         let w0 = if from > g.a { v.measure_text(a.page.text[g.a..from].clone(), font) } else { 0.0 }
@@ -900,6 +956,8 @@ fn document(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
         else if a.page.board is .Some(b) { for i in at.first..at.end { thread_row(a, b, mut v, s, i, margin) } }
         else { for i in at.first..at.end { line_row(a, mut v, s, i, margin) } }
     }
+    // A screen reader gets the page whole and by paragraphs (speak.blood), not these lines.
+    if a.caret.reader && a.page.board is .None { v.decorative() }
 }
 
 /// The right button while gestures are on: it starts a drawing, and then belongs to it until let go.
@@ -999,8 +1057,13 @@ fn web_input(e: ui.InputEvent, k: f32, own: Vec<str>, h: Hands, hover: u32) -> u
             .Send(.Web { verb: "key", rest: "$sym $m" })
         }
         .Text { text } => .Send(.Web { verb: "text", rest: text.clone() })
-        .Focus => .Send(.PageFocus { on: true })
-        .Blur => .Send(.PageFocus { on: false })
+        .KeyUp { key } => { let sym = platelet.web.keysym(key); if sym == 0 { .Pass } else { .Send(.Web { verb: "key-up", rest: "$sym $m" }) } }
+        .Mods => .Send(.Web { verb: "mods", rest: "$m" })
+        .Composing { text, caret } => .Send(.Compose { line: "$caret $text", x: e.rect.x, y: e.rect.y })
+        // One message for each file, and one that lets go of them all.
+        .Dropped { text } => if text == "\n" { .Send(.Web { verb: "drop", rest: "$x $y" }) } else { .Send(.Web { verb: "drop-file", rest: text.clone() }) }
+        .Focus => .Send(.PageFocus { on: true, x: e.rect.x, y: e.rect.y })
+        .Blur => .Send(.PageFocus { on: false, x: 0.0, y: 0.0 })
         _ => .Pass
     }
 }
@@ -1037,6 +1100,7 @@ fn web_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                             v.text("t", it.label, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(14.0, ui.FACE_REGULAR) }))
                         }
                         if it.on { v.on_click(.Choose { ix: it.ix.to_i32() }) }
+                        v.describe_as(.MenuItem, it.label, (if it.picked { ui.SELECTED } else { 0u8 }) | (if it.on { 0u8 } else { ui.DISABLED }))
                     }
                 }
             }
@@ -1067,6 +1131,8 @@ fn setting(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key: st
         }
     }
     v.on_click(move msg)
+    // In full, as the drawn words may be cut short.
+    v.describe_as(.Switch, if note.is_empty() { title.clone() } else { "$title. $note" }, if on { ui.CHECKED } else { 0u8 })
 }
 
 /// The one button that matters most in its place.
@@ -1118,7 +1184,10 @@ fn vault(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
                 let st = v.style(ui.Style { bg: .Some(s.surface_container_highest), radius: s.r(16.0) })
                 v.row("password", ui.Box { h: .Fixed(56.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: st }) { mut v =>
                     v.text("t", dots, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+                    v.decorative()
                 }
+                // Its name only: neither what is typed nor how long it is reaches a screen reader.
+                v.describe_as(.Password, "Master password", 0u8)
                 v.on_input { move e => match e.kind {
                     .Down { .. } => ui.Reply<platelet.state.Msg>.Take
                     .Text { text } => .Send(.VaultKey { text: text.clone() })
@@ -1147,11 +1216,15 @@ fn vault(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
                     let l = a.vault.found[i]
                     let bg = s.surface_container
                     let st = v.style(ui.Style { bg: .Some(bg), radius: s.r(12.0), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) })
-                    v.col_ix(i, ui.Box { h: .Fixed(56.0), justify: .Center, gap: 2.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
-                        v.text("n", fit(mut v, l.name, 280.0, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
-                        v.text("u", fit(mut v, l.user, 280.0, ui.Font.sized(12.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface_variant), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+                    let wide = if l.code { 204.0 } else { 280.0 }
+                    v.row_ix(i, ui.Box { h: .Fixed(56.0), gap: 8.0, align: .Center }) { mut v =>
+                        v.col("fill", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+                            v.text("n", fit(mut v, l.name, wide, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+                            v.text("u", fit(mut v, l.user, wide, ui.Font.sized(12.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface_variant), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+                        }
+                        v.on_click(.Fill { ix: i })
+                        if l.code { tonal(mut v, s, "code", "Code", 72.0, .OneTime { ix: i }) }
                     }
-                    v.on_click(.Fill { ix: i })
                 }
                 tonal(mut v, s, "lock", "Lock", 80.0, .VaultLock)
             }
@@ -1199,7 +1272,7 @@ fn this_site(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
 }
 
 fn extra_row(s: platelet.theme.Scheme, i: u64, icon: Icon, petals: u64, wide: bool) -> Row {
-    Row { icon: if wide { .Some(icon) } else { .None }, petals, radii: .Some(joined(s, i, 6)), room: if wide { 380.0 } else { 220.0 } }
+    Row { icon: if wide { .Some(icon) } else { .None }, petals, radii: .Some(joined(s, i, 7)), room: if wide { 380.0 } else { 220.0 } }
 }
 
 fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, wide: bool) {
@@ -1222,6 +1295,7 @@ fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
             }
         }
         setting(mut v, s, "news", "Hacker News reader", "Story cards, and threads that fold", x.news, extra_row(s, 5, .Chat, 4, wide), .News)
+        setting(mut v, s, "card", "Video on the graphics card", "Less work, but videos reach its driver", x.card, extra_row(s, 6, .Play, 6, wide), .CardVideo)
         if x.block && !x.updating {
             v.row("lists", ui.Box { pad: ui.Insets.xy(0.0, 8.0) }) { mut v => tonal(mut v, s, "update", "Update filter lists", 168.0, .UpdateLists) }
         }
@@ -1368,8 +1442,12 @@ fn addons(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
     }
 }
 
+/// Names for the row of colours, two to each, from red around the wheel.
+const HUES: [str; 9] = ["red", "orange", "yellow", "green", "green", "turquoise", "blue", "purple", "pink"]
+
 fn heading(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key: str, text: str) {
     v.text(key, text, v.style(ui.Style { color: .Some(s.primary), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), pad: ui.Insets { left: 16.0, top: 18.0, right: 16.0, bottom: 8.0 } }))
+    v.describe_heading()
 }
 
 const PLACES: [str; 18] = ["settings", "Settings", "look", "Look", "search", "Search", "extensions", "Extensions", "bookmarks", "Bookmarks", "history", "History", "downloads", "Downloads", "vault", "Passwords", "about", "About"]
@@ -1394,6 +1472,7 @@ fn places(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, page: st
                 if !tiny || here { v.text("t", PLACES[i * 2 + 1], v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) })) }
             }
             v.on_click(.Open { url: "platelet://${PLACES[i * 2]}" })
+            v.describe_as(.Tab, PLACES[i * 2 + 1], if here { ui.SELECTED } else { 0u8 })
         }
     }
 }
@@ -1523,7 +1602,7 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                 let half = (width - 12.0) / 2.0
                 v.row("engines", ui.Box { gap: 12.0 }) { mut v =>
                     engine_card(mut v, s, "light", half, .Leaf, s.tertiary_container, s.on_tertiary_container, "Light", "Platelet's own, for simple pages.", "Text, links and pictures. No scripts.")
-                    engine_card(mut v, s, "full", half, .Globe, s.secondary_container, s.on_secondary_container, "Full", if a.helper is .Missing { "WebKitGTK. Not installed." } else { "WebKitGTK, for everything else." }, "Started only when a page needs it.")
+                    engine_card(mut v, s, "full", half, .Globe, s.secondary_container, s.on_secondary_container, "Full", if a.helper is .Missing { "WebKitGTK. Not installed." } else { "WebKitGTK${if a.webkit.is_empty() { "" } else { " ${a.webkit}" }}, for everything else." }, "Started only when a page needs it.")
                 }
                 v.spacer("air", .Fixed(1.0), .Fixed(6.0))
                 v.row("third", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.all(20.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(28.0) }) }) { mut v =>
@@ -1531,6 +1610,7 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                     v.col("w", ui.Box { w: .Fixed(width - 240.0), gap: 2.0 }) { mut v =>
                         v.text("t", "Calls", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
                         note(mut v, s, "n", if a.media is .Missing { "Chromium, for calls and films. Not fetched." } else { "Chromium, for calls and protected films." })
+                        if !a.media_version.is_empty() { note(mut v, s, "v", "Electron ${a.media_version.split("+")[0]}${match a.media_new { .No => "", .Old => ". A newer one did not come yet.", .Coming => ". A newer one is on its way.", .Next => ". A newer one takes over when Platelet starts again." }}") }
                     }
                     v.space()
                     if a.media is .Missing { tonal(mut v, s, "get", "Get it", 96.0, .GetMedia) }
@@ -1564,6 +1644,7 @@ fn choice(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key: str
         hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)), pressed_bg: .Some(platelet.theme.state(bg, ink, 0.12)), font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center)
     })
     v.button_box(key, label, .Fixed(w), .Fixed(40.0), st, move msg)
+    v.describe_as(.Button, label, if here { ui.SELECTED } else { 0u8 })
 }
 
 /// Where the tabs are, and how round things are.
@@ -1610,6 +1691,7 @@ fn skin_card(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
         v.text("w", fit(mut v, platelet.look.SKINS[i * 4 + 2], w - 32.0, ui.Font.sized(12.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(ink.with_alpha(0.8)), font: ui.Font.sized(12.0, ui.FACE_REGULAR), pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }))
     }
     v.on_click(.UseSkin { ix: i })
+    v.describe_as(.Button, "${platelet.look.SKINS[i * 4 + 1]}. ${platelet.look.SKINS[i * 4 + 2]}", 0u8)
 }
 
 /// Cards in rows of as many as fit.
@@ -1642,6 +1724,7 @@ fn themes(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
                         v.text("t", fit(mut v, t.name, w - 60.0, ui.Font.sized(14.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }))
                     }
                     v.on_click(.UseTheme { key: t.key.clone() })
+                    v.describe_as(.Button, t.name, if here { ui.SELECTED } else { 0u8 })
                 }
             }
         }
@@ -1673,6 +1756,7 @@ fn look_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                 let rgb = platelet.theme.hue(i.to_f32() / 18.0)
                 v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(36.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)), radius: s.r(8.0), hover_bg: .Some(platelet.theme.state(ui.Color.from_rgb(rgb, 1.0), s.on_surface, 0.2)) }) }) { mut v => {} }
                 v.on_click(.Seed { rgb })
+                v.describe_as(.Button, "Colour ${i + 1} of 18, ${HUES[i / 2]}", 0u8)
             }
         }
         v.row("hex", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -1774,6 +1858,7 @@ fn engines(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 v.text("k", "@${e.key}", v.style(ui.Style { color: .Some(ink.with_alpha(0.8)), font: ui.Font.sized(13.0, ui.FACE_MONO) }))
                 if own { icon_button(mut v, s, "x", .Close, 36.0, true, bg, .DropEngine { key: e.key.clone() }) }
             }
+            v.describe_as(.Button, e.name, if here { ui.SELECTED } else { 0u8 })
         }
     }
 }
@@ -1980,7 +2065,7 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
                     .Ready => document(a, mut v, s)
                     .Web => if a.pip_in_front() { pip_page(a, mut v, s) } else { web_page(a, mut v, s) }
                     .Site => blood_site(a, mut v, s)
-                    .Failed { why } => if a.guard.stopped is .Some(x) { stopped_page(mut v, s, x, a.page_w()) } else { notice(mut v, s, "This page did not load", why, if a.steer_waits() { a.steer_name() } else { "" }) }
+                    .Failed { why } => if a.guard.stopped is .Some(x) { stopped_page(a, mut v, s, x, a.page_w()) } else { notice(mut v, s, "This page did not load", why, if a.steer_waits() { a.steer_name() } else { "" }) }
                 }
             } }
             let scrolls = a.status is .Ready
@@ -2045,6 +2130,7 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
         for ch in chars(['n', 'N']) { v.key(.Char { ch }, more, .NewPrivate) }
         for ch in chars(['p', 'P']) { v.key(.Char { ch }, more, .Do { text: "palette" }) }
         for ch in chars(['e', 'E']) { v.key(.Char { ch }, more, .Groups { mover: 0 }) }
+        for ch in chars(['s', 'S']) { v.key(.Char { ch }, more, .Do { text: "restyle" }) }
         let both = ui.Mods { cmd: true, opt: true }
         v.key(.PageDown, both, .Do { text: "group-next" })
         v.key(.PageUp, both, .Do { text: "group-previous" })
@@ -2067,18 +2153,43 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
         v.key(.Right, alt, .Forward)
         for ch in chars(['p', 'P']) { v.key(.Char { ch }, alt, .Do { text: "pip" }) }
         v.key(.Escape, none, .Stop)
-        v.key(.Down, none, .Scroll { dy: 60.0 })
-        v.key(.Up, none, .Scroll { dy: -60.0 })
+        v.key(.F { n: 7 }, none, .CaretKey)
+        let caret = a.caret.on() && a.status is .Ready && a.page.board is .None
+        if caret { caret_keys(a, mut v) } else {
+            v.key(.Down, none, .Scroll { dy: 60.0 })
+            v.key(.Up, none, .Scroll { dy: -60.0 })
+            v.key(.Home, none, .Top)
+            v.key(.End, none, .Bottom)
+        }
         v.key(.PageDown, none, .Scroll { dy: a.h - 180.0 })
         v.key(.PageUp, none, .Scroll { dy: 180.0 - a.h })
         v.key(.Space, none, .Scroll { dy: a.h - 180.0 })
-        v.key(.Home, none, .Top)
-        v.key(.End, none, .Bottom)
     }
     over(a, mut v, s)
     if a.trail.held && a.trail.moved { trail_shows(a, mut v, s) }
     if a.swipe.reach() > 0.0 || a.auto.on && !a.auto.ending { motion_shows(a, mut v, s) }
     }
+}
+
+/// Keys that move the caret in a page of the light engine, as in any text; `h` and `k` go to the
+/// next heading and link, and with shift to the one before.
+fn caret_keys(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
+    for pick in [false, true] {
+        let bare = ui.Mods { shift: pick }
+        let held = ui.Mods { cmd: true, shift: pick }
+        for on in [false, true] {
+            v.key(if on { .Right } else { .Left }, bare, .CaretStep { step: .Letter, on, pick })
+            v.key(if on { .Right } else { .Left }, held, .CaretStep { step: .Word, on, pick })
+            v.key(if on { .Down } else { .Up }, bare, .CaretStep { step: .Line, on, pick })
+            v.key(if on { .End } else { .Home }, bare, .CaretStep { step: .Edge, on, pick })
+            v.key(if on { .End } else { .Home }, held, .CaretStep { step: .Page, on, pick })
+        }
+        if !a.letters {
+            v.key(.Char { ch: if pick { 'H' } else { 'h' } }, bare, .CaretStep { step: .Heading, on: !pick, pick: false })
+            v.key(.Char { ch: if pick { 'K' } else { 'k' } }, bare, .CaretStep { step: .Link, on: !pick, pick: false })
+        }
+    }
+    if platelet.caret.link(a.layout, a.caret) > 0 { v.key(.Enter, ui.Mods {}, .CaretFollow) }
 }
 
 /// Stands where the page was while its video is in the small window.

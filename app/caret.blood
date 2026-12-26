@@ -1,0 +1,238 @@
+/// The text caret in pages of the light engine: keys move it from letter to letter, line to line
+/// and heading to heading, and a screen reader reads along. It is on while a screen reader runs,
+/// and F7 turns it on for anyone. It stands on a letter, or on a picture as a whole.
+namespace platelet.caret
+
+@derive(Copy, Eq, Show)
+pub enum Step { Letter, Word, Line, Edge, Page, Heading, Link }
+
+@derive(Copy)
+pub struct Caret {
+    /// F7, and a running screen reader.
+    pub wanted: bool = false
+    pub reader: bool = false
+    /// The letter in the page's text.
+    pub at: u64 = 0
+    /// 1 + the layout's line of the picture it is on, or 0.
+    pub picture: u64 = 0
+    /// Where up and down want to stay, across the page.
+    pub goal: f32 = -1.0
+    /// It came to a link by the key for links, so the link itself is what a reader should hear.
+    pub link: bool = false
+}
+
+pub fn Caret.on(c: Caret) -> bool { c.wanted || c.reader }
+
+/// The piece of a line that holds letter `at`, or the last one before it.
+pub fn seg_of(l: platelet.layout.Layout, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = l.segs.len()
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if l.segs[mid].a <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+pub fn line_of(l: platelet.layout.Layout, seg: u64) -> u64 {
+    for i in 0..l.lines.len() { if seg >= l.lines[i].first && seg < l.lines[i].end { return i } }
+    0
+}
+
+/// The line the caret is on.
+pub fn line(l: platelet.layout.Layout, c: Caret) -> u64 {
+    if c.picture > 0 && c.picture <= l.lines.len() { c.picture - 1 } else if l.segs.is_empty() { 0 } else { line_of(l, seg_of(l, c.at)) }
+}
+
+fn next_letter(text: str, at: u64) -> u64 {
+    let to = at + 1
+    while to < text.len() && !text.is_char_boundary(to) { to += 1 }
+    to
+}
+
+fn letter_before(text: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let to = at - 1
+    while to > 0 && !text.is_char_boundary(to) { to -= 1 }
+    to
+}
+
+fn blank(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' }
+
+/// One letter on or back, over the ends of lines; `at` itself where the page ends.
+fn beside(l: platelet.layout.Layout, text: str, at: u64, on: bool) -> u64 {
+    let j = seg_of(l, at)
+    let g = l.segs[j]
+    if on {
+        let to = next_letter(text, at)
+        if to < g.b { return to }
+        for k in j + 1..l.segs.len() { if l.segs[k].a < l.segs[k].b { return l.segs[k].a } }
+        return at
+    }
+    if at > g.a { return letter_before(text, at) }
+    let k = j
+    while k > 0 { k -= 1; if l.segs[k].a < l.segs[k].b { return letter_before(text, l.segs[k].b) } }
+    at
+}
+
+/// The first letter of a piece that is not a space: the space before a word is laid out with it.
+fn face_of(g: platelet.layout.Seg, text: str) -> u64 {
+    let at = g.a
+    while at + 1 < g.b && blank(text.byte(at)) { at += 1 }
+    at
+}
+
+/// Whether two letters beside each other stand on different lines, where a word ends too.
+fn parted(l: platelet.layout.Layout, a: u64, b: u64) -> bool {
+    let i = seg_of(l, a)
+    let j = seg_of(l, b)
+    i != j && line_of(l, i) != line_of(l, j)
+}
+
+fn word(l: platelet.layout.Layout, text: str, at: u64, on: bool) -> u64 {
+    let now = at
+    if on {
+        // Over the rest of this word, then over what parts it from the next.
+        let gap = blank(text.byte(now))
+        loop {
+            let to = beside(l, text, now, true)
+            if to == now { return now }
+            let apart = parted(l, now, to)
+            now = to
+            let b = blank(text.byte(now))
+            if (gap || apart) && !b { return now }
+            if b { gap = true }
+        }
+    }
+    let inside = false
+    loop {
+        let to = beside(l, text, now, false)
+        if to == now { return now }
+        let apart = parted(l, to, now)
+        if inside && (apart || blank(text.byte(to))) { return now }
+        now = to
+        if !blank(text.byte(now)) { inside = true }
+    }
+}
+
+/// How far across the page letter `at` is. Letters in a piece count as equally wide: near enough.
+fn across(l: platelet.layout.Layout, at: u64) -> f32 {
+    let g = l.segs[seg_of(l, at)]
+    if g.b <= g.a { return g.x }
+    g.x + g.w * std.num.min<f32>((at - std.num.min<u64>(g.a, at)).to_f32() / (g.b - g.a).to_f32(), 1.0)
+}
+
+/// The letter of line `i` that lies nearest to `x`.
+fn letter_near(l: platelet.layout.Layout, text: str, i: u64, x: f32) -> u64 {
+    let line = l.lines[i]
+    for j in line.first..line.end {
+        let g = l.segs[j]
+        if j + 1 < line.end && x >= l.segs[j + 1].x { continue }
+        let share = if g.w > 0.0 { std.num.max<f32>(x - g.x, 0.0) / g.w } else { 0.0 }
+        let at = g.a + (share * (g.b - g.a).to_f32()).to_u64()
+        if at >= g.b { return letter_before(text, g.b) }
+        while at > g.a && !text.is_char_boundary(at) { at -= 1 }
+        return at
+    }
+    l.segs[line.first].a
+}
+
+fn stops(l: platelet.layout.Layout, i: u64) -> bool { l.lines[i].first < l.lines[i].end || l.lines[i].kind is .Image { .. } }
+
+/// Puts the caret on line `i`, near `x`.
+fn land(l: platelet.layout.Layout, text: str, c: Caret, i: u64, x: f32) -> Caret {
+    if l.lines[i].first < l.lines[i].end { Caret { at: letter_near(l, text, i, x), picture: 0, ..c } } else { Caret { picture: i + 1, ..c } }
+}
+
+pub fn moved(l: platelet.layout.Layout, page: platelet.doc.Page, c: Caret, step: Step, on: bool) -> Caret {
+    if l.lines.is_empty() || l.segs.is_empty() { return c }
+    let text = page.text
+    let start = std.num.min<u64>(c.at, l.segs[l.segs.len() - 1].b)
+    let still = Caret { at: start, goal: -1.0, link: false, ..c }
+    let here = line(l, still)
+    match step {
+        .Line => {
+            let goal = if c.goal >= 0.0 { c.goal } else if c.picture > 0 { 0.0 } else { across(l, start) }
+            let i = here
+            loop {
+                if on { if i + 1 >= l.lines.len() { return c }; i += 1 } else { if i == 0 { return c }; i -= 1 }
+                if stops(l, i) { return Caret { goal, ..land(l, text, still, i, goal) } }
+            }
+        }
+        .Letter | .Word => {
+            if c.picture > 0 {
+                let i = here
+                loop {
+                    if on { if i + 1 >= l.lines.len() { return c }; i += 1 } else { if i == 0 { return c }; i -= 1 }
+                    if stops(l, i) { return land(l, text, still, i, if on { 0.0 } else { 100000.0 }) }
+                }
+            }
+            Caret { at: if step == .Word { word(l, text, start, on) } else { beside(l, text, start, on) }, ..still }
+        }
+        .Edge => {
+            if c.picture > 0 { return c }
+            let row = l.lines[here]
+            Caret { at: if on { letter_before(text, l.segs[row.end - 1].b) } else { l.segs[row.first].a }, ..still }
+        }
+        .Page => {
+            if on { let j = l.segs.len() - 1; return Caret { at: std.num.max<u64>(letter_before(text, l.segs[j].b), l.segs[j].a), picture: 0, ..still } }
+            Caret { at: l.segs[0].a, picture: 0, ..still }
+        }
+        .Heading => {
+            let found = c
+            for i in 0..l.lines.len() {
+                if !(l.lines[i].kind is .Heading { .. }) || l.lines[i].first >= l.lines[i].end { continue }
+                // Only the first line of a heading that takes several.
+                if i > 0 && l.lines[i - 1].kind is .Heading { .. } && l.lines[i - 1].first < l.lines[i - 1].end { continue }
+                if on && i > here { return Caret { at: l.segs[l.lines[i].first].a, picture: 0, ..still } }
+                if !on && i < here { found = Caret { at: l.segs[l.lines[i].first].a, picture: 0, ..still } }
+            }
+            found
+        }
+        .Link => {
+            let found = c
+            let j = seg_of(l, start)
+            let skip = l.segs[j].link
+            for k in 0..l.segs.len() {
+                let g = l.segs[k]
+                if g.link == 0 || (g.link == skip) || (k > 0 && l.segs[k - 1].link == g.link) { continue }
+                if on && k > j { return Caret { at: face_of(g, text), picture: 0, link: true, ..still } }
+                if !on && k < j { found = Caret { at: face_of(g, text), picture: 0, link: true, ..still } }
+            }
+            found
+        }
+    }
+}
+
+/// The link under the caret, as `Follow` takes it, or 0.
+pub fn link(l: platelet.layout.Layout, c: Caret) -> u32 {
+    if c.picture > 0 || l.segs.is_empty() { 0 } else { l.segs[seg_of(l, c.at)].link }
+}
+
+/// The letter to draw it on: from and to.
+pub fn spot(text: str, c: Caret) -> (u64, u64) { if c.picture > 0 || c.at >= text.len() { (0, 0) } else { (c.at, next_letter(text, c.at)) } }
+
+namespace platelet.state
+
+/// Moves the caret, with `pick` marking what it goes over, and scrolls so that it is seen.
+pub fn App.caret_step(mut a: App, step: platelet.caret.Step, on: bool, pick: bool) {
+    if !(a.status is .Ready) { return }
+    let was = a.caret.at
+    a.caret = platelet.caret.moved(a.layout, a.page, a.caret, step, on)
+    a.picked = if pick { Span { from: if a.has_picked() { a.picked.from } else { was }, to: a.caret.at } } else { Span {} }
+    a.caret_show()
+}
+
+pub fn App.caret_show(mut a: App) {
+    if a.layout.lines.is_empty() { return }
+    let at = platelet.caret.line(a.layout, a.caret)
+    let top: i64 = 0
+    for i in 0..at { top += ui.engine.height_units(a.layout.lines[i].h) }
+    let tall = ui.engine.height_units(a.layout.lines[at].h)
+    let view = ui.engine.height_units(a.page_h())
+    let now = a.list.offset()
+    // A little room, so that the line before and after is seen as well.
+    let room = ui.engine.height_units(48.0)
+    if top - room < now { let _ = a.list.scroll_to(std.num.max<i64>(top - room, 0)) }
+    else if top + tall + room > now + view { let _ = a.list.scroll_to(top + tall + room - view) }
+}

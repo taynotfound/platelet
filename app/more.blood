@@ -16,7 +16,13 @@ pub enum MediaOffer { None, Open, Busy, Failed { why: str }, Refused }
 pub struct Finder { pub open: bool = false, pub field: ui.TextField = ui.TextField {}, pub count: Option<u64> = Option.None }
 
 pub enum FetchState { Going, Done, Failed { why: str } }
-pub struct Fetch { pub seq: u64, pub path: str, pub got: u64 = 0, pub total: u64 = 0, pub state: FetchState = FetchState.Going }
+/// `from` is the address to try again with, "" if asking anew would not bring the same file.
+/// `seq` is 0 once the engine that gave it the number is gone.
+pub struct Fetch { pub seq: u64, pub path: str, pub got: u64 = 0, pub total: u64 = 0, pub state: FetchState = FetchState.Going, pub from: str = "", pub alone: bool = false, pub media: bool = false }
+
+/// Whether Platelet ends: a download that runs is asked about first.
+@derive(Copy, Eq)
+pub enum Parting { No, Asked, Later, Now }
 
 /// What is kept between runs, and whether it is.
 pub struct Past {
@@ -35,6 +41,8 @@ pub struct Past {
     /// Changes may be waiting to be written.
     pub waiting: bool = false
     pub fresh_visits: bool = false
+    /// Something was taken out that the copies of these files must not keep either.
+    pub wipe: bool = false
     /// Bring new entries over from other browsers at each start.
     pub follow: bool = false
     /// Older visits of theirs are left alone, and so are bookmarks removed here.
@@ -152,6 +160,13 @@ pub fn App.media_count(a: App) -> u64 {
     n
 }
 
+/// Fetches the engine for calls anew when it is not the one that belongs to this Platelet.
+pub fn App.want_media(mut a: App) {
+    if a.media_new != .Old || a.little || a.media_folder.is_empty() { return }
+    a.media_new = .Coming
+    a.chore(.NewMedia { to: a.media_folder.clone() })
+}
+
 fn App.load_verb(a: App, t: u64) -> str { if a.tabs[t].alone { "load-private" } else if a.tabs[t].jar > 0 { "load-c${a.tabs[t].jar}" } else { "load" } }
 
 /// The sign-ins have arrived, or never will: loads the page that waited for them.
@@ -169,6 +184,37 @@ fn App.settle_engine(mut a: App, media: bool) {
     a.tabs[t].media = media
 }
 
+/// Whether an engine still fetches something. It must not be sent away then.
+pub fn App.fetching(a: App, media: bool) -> bool {
+    for f in a.fetches { if f.media == media && f.state is .Going { return true } }
+    false
+}
+
+/// Notes that downloads were cut, as their engine has ended. The next one counts from one again.
+fn App.cut_fetches(mut a: App, media: bool) {
+    for i in 0..a.fetches.len() {
+        if a.fetches[i].media != media { continue }
+        a.fetches[i].seq = 0
+        if a.fetches[i].state is .Going { a.fetches[i].state = .Failed { why: "The engine stopped before it was done." } }
+    }
+}
+
+/// Fetches a file again that did not come whole.
+fn App.fetch_again(mut a: App, ix: u64) {
+    if ix >= a.fetches.len() || a.fetches[ix].from.is_empty() || a.fetches[ix].state is .Going { return }
+    let f = a.fetches.remove(ix) ?? return
+    let line = "dl-again ${if f.alone { "alone" } else { "kept" }} ${f.from}"
+    if f.media { a.tell_media(line) } else { a.tell(line) }
+}
+
+/// Ends Platelet, unless a download runs: then the reader is asked. Asking twice is an answer too.
+fn App.part(mut a: App) {
+    a.parting = if a.parting == .Asked || !a.fetching(false) && !a.fetching(true) { .Now } else { .Asked }
+}
+
+/// Whether the time has come.
+pub fn App.parted(a: App) -> bool { a.parting == .Now || a.parting == .Later && !a.fetching(false) && !a.fetching(true) }
+
 /// The engine for calls ended, by request or not.
 pub fn App.media_gone(mut a: App) {
     let shown = a.status is .Web && a.tabs[a.active].media
@@ -176,12 +222,12 @@ pub fn App.media_gone(mut a: App) {
     if !(a.media is .Missing) { a.media = .Off }
     a.media_out = []
     a.graphics_on = false
+    a.cut_fetches(true)
     a.passkeys_gone(true)
     a.drop_orphans()
     let again = std.mem.replace(mut a.again, 0)
     // The state says nothing here: a last picture of the ending engine may have come in after the order to end.
     if again > 0 && again == a.tabs[a.active].id && a.tabs[a.active].media { a.load(0); return }
-    for i in 0..a.fetches.len() { if a.fetches[i].seq >= MEDIA_NUMBERS && a.fetches[i].state is .Going { a.fetches[i].state = .Failed { why: "The engine stopped." } } }
     if shown { a.framed = false; a.menu = .None; a.page_full = false; a.status = .Failed { why: "The engine for calls and video stopped." } }
 }
 
@@ -357,6 +403,8 @@ pub fn App.remember(mut a: App) {
         if text != a.past.told { a.past.told = text.clone(); a.write("tabs", move text) }
     }
     if a.past.fresh_visits { a.past.fresh_visits = false; let text = platelet.keep.write_visits(a.past.visits); a.write("history", move text) }
+    // After the writing, as that makes the copy.
+    if a.past.wipe { a.past.wipe = false; for n in ["tabs", "history"] { a.chore(.DropAddon { path: "${a.past.folder}/$n.old" }) } }
 }
 
 /// Opens the tabs of the last run. Only the one in front loads.
@@ -505,11 +553,13 @@ fn App.leave_full(mut a: App) {
 }
 
 fn App.fetched(mut a: App, seq: u64, what: str, rest: str) {
-    if what == "start" { a.fetches.insert(0, Fetch { seq, path: rest.clone() }) catch { _ => {} }; a.toast = "Saving to $rest"; return }
+    if what == "start" { a.fetches.insert(0, Fetch { seq, path: rest.clone(), media: seq >= MEDIA_NUMBERS }) catch { _ => {} }; a.toast = "Saving to $rest"; return }
     for i in 0..a.fetches.len() {
         if a.fetches[i].seq != seq { continue }
         match what {
             "got" => { let p = rest.split(" "); a.fetches[i].got = std.num.parse_u64(p[0]) ?? 0; if p.len() > 1 { a.fetches[i].total = std.num.parse_u64(p[1]) ?? 0 } }
+            // `from alone URL`, or `kept` for one that is not from a private tab.
+            "from" => { let gap = rest.find(" ") ?? return; a.fetches[i].alone = rest[0..gap] == "alone"; a.fetches[i].from = rest[gap + 1..rest.len()].clone() }
             "done" => { a.fetches[i].state = .Done; a.fetches[i].got = std.num.parse_u64(rest) ?? a.fetches[i].got; a.toast = "Saved ${platelet.keep.name_of(a.fetches[i].path)}" }
             "fail" => { a.fetches[i].state = .Failed { why: rest.clone() }; a.toast = "Not saved. $rest" }
             _ => {}
@@ -618,6 +668,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let i: u64 = 0
             while i < a.past.visits.len() { if a.past.visits[i].url == url { let _ = a.past.visits.remove(i) ?? return } else { i += 1 } }
             a.past.fresh_visits = true
+            a.past.wipe = true
         }
         .Import => {
             // Reached from the last step of the setup, which is done with then.
@@ -626,10 +677,13 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Move { act } => a.move_act(act)
         .Sync { act } => a.sync_act(act)
-        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.old = []; a.save_old(); a.past.fresh_visits = true; a.toast = "History cleared." }
+        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.old = []; a.save_old(); a.past.fresh_visits = true; a.past.wipe = true; a.toast = "History cleared." }
         .ClearData => a.clear_sites()
         .ForgetData => a.forget_here()
         .StopFetch { seq } => a.tell("dl-stop $seq")
+        .FetchAgain { ix } => a.fetch_again(ix)
+        .Part => a.part()
+        .PartWhen { how } => a.parting = how
         .OpenFile { path } => a.chore(.Outside { what: path.clone() })
         .ClearFetches => { let i: u64 = 0; while i < a.fetches.len() { if a.fetches[i].state is .Going { i += 1 } else { let _ = a.fetches.remove(i) ?? return } } }
         .Print => { if a.status is .Web { a.tell("print ${a.tabs[a.active].id}") } else { a.toast = "Switch this page to Full to print it." } }

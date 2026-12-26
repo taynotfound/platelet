@@ -339,3 +339,113 @@ test "pages that had to stay are not without end" {
     a.accept_event(.Napped { id: 2, asleep: true })
     assert naps(a) == "nap 1 must;nap 2 must;" && a.live_count() == 12
 }
+
+test "an engine that fetches is not sent away, and cut downloads can be tried again" {
+    let a = App { helper: .On, media: .On }
+    a.accept_event(.Fetch { seq: 1, what: "start", rest: "/d/a.zip" })
+    a.accept_event(.Fetch { seq: 1, what: "from", rest: "kept https://a.org/a.zip" })
+    a.accept_event(.Fetch { seq: 1_000_000_001, what: "start", rest: "/d/b.zip" })
+    a.out = []
+    a.media_out = []
+    send(mut a, .Idle)
+    assert a.out.is_empty() && a.media_out.is_empty()
+    a.engine_gone(false)
+    assert a.fetches[1].state is .Failed { .. } && a.fetches[0].state is .Going
+    a.media_gone()
+    // Nothing says where that one came from, so there is no trying again.
+    assert a.fetches[0].state is .Failed { .. } && a.fetches[0].from.is_empty()
+    send(mut a, .FetchAgain { ix: 1 })
+    assert a.fetches.len() == 1 && a.helper is .Starting && sent(a, "dl-again kept https://a.org/a.zip")
+    // The new engine counts from one again.
+    a.helper = .On
+    a.accept_event(.Fetch { seq: 1, what: "start", rest: "/d/a.zip" })
+    a.accept_event(.Fetch { seq: 1, what: "done", rest: "9" })
+    assert a.fetches[0].state is .Done && a.fetches[1].state is .Failed { .. }
+    a.out = []
+    send(mut a, .Idle)
+    assert sent(a, "quit")
+}
+
+test "closing asks while a download runs" {
+    let a = App { helper: .On }
+    a.accept_event(.Fetch { seq: 1, what: "start", rest: "/d/a.zip" })
+    send(mut a, .CloseActive)
+    assert a.parting == .Asked && !a.parted()
+    send(mut a, .PartWhen { how: .Later })
+    assert !a.parted()
+    a.accept_event(.Fetch { seq: 1, what: "done", rest: "9" })
+    assert a.parted()
+    let b = App {}
+    send(mut b, .CloseActive)
+    assert b.parted()
+}
+
+test "a stopped engine is started again with its page, but not without end" {
+    let a = App { now: 1000, helper: .On, status: .Web }
+    a.tabs = []
+    for i in 1..5u64 { a.tabs.push(Tab { id: i, url: "https://a$i.example/", full: true, live: i != 2, pinned: i < 3, used: i }) }
+    a.tabs[3].url = "https://github.com/"
+    a.active = 3
+    a.engine_gone(false)
+    // The one in front and the pinned one that ran; the other comes when it is looked at.
+    assert a.status is .Web && a.helper is .Starting && sent(a, "load 4 https://github.com/") && sent(a, "show 4")
+    assert sent(a, "load 1 https://a1.example/") && a.tabs[0].live && !a.tabs[1].live && !a.tabs[2].live
+    for _ in 0..2 { a.helper = .On; a.engine_gone(false); assert a.status is .Web }
+    a.helper = .On
+    a.engine_gone(false)
+    assert a.status is .Failed { .. } && a.helper is .Off && a.live_count() == 0
+    // The reader may try, and later it goes by itself again.
+    send(mut a, .Reload)
+    assert a.status is .Web && a.helper is .Starting
+    a.now = 2000
+    a.helper = .On
+    a.engine_gone(false)
+    assert a.status is .Web
+}
+
+test "an older engine for calls is replaced in the background, once" {
+    let a = App { media: .Off, media_folder: "/m", media_new: .Old, media_version: "1.0.0" }
+    a.want_media()
+    a.want_media()
+    assert a.chores.len() == 1 && a.chores[0] is .NewMedia { .. } && a.media is .Off
+    a.accept_done(.MediaNext { ok: false })
+    assert a.media_new == .Old && a.offer is .None && a.toast.is_empty()
+    let b = App { media: .Off, media_folder: "/m" }
+    b.want_media()
+    assert b.chores.is_empty()
+}
+
+test "the version of WebKit is remembered, and nothing else passes for one" {
+    let a = App { config: "/x/settings" }
+    a.accept_event(platelet.web.parse("version 2.52.6"))
+    a.accept_event(platelet.web.parse("version 1\tproxy x"))
+    assert a.webkit == "2.52.6" && a.settings_text().contains("\nwebkit 2.52.6\n")
+}
+
+test "a one-time code is offered after filling, copied, and taken off the clipboard again" {
+    let a = App { helper: .On, now: 100 }
+    let c = ui.Cmds.new<Msg>()
+    a.vault.state = .Open
+    a.vault.host = "x.example"
+    a.vault.found.push(platelet.chores.Login { name: "x", user: "me", pass: "p", code: true })
+    a.status = .Web
+    a.update(.Fill { ix: 0 }, mut c)
+    assert a.code_offered()
+    a.now = 100 + CODE_OFFERED
+    assert !a.code_offered()
+    a.now = 110
+    a.update(.OneTimeNow { yes: true }, mut c)
+    assert !a.code_offered() && a.asks.len() == 1
+    a.accept_done(.OneTime { code: "123456" })
+    assert a.copy is .Some(x) && x == "123456" && a.lent_until == 110 + CODE_STAYS
+    assert a.take_back("123456") && a.lent_until == 0 && a.lent.is_empty()
+    // What was copied since then is the reader's.
+    a.update(.OneTime { ix: 0 }, mut c)
+    a.accept_done(.OneTime { code: "654321" })
+    assert !a.take_back("a recipe") && a.lent_until == 0
+    // A locked vault gives nothing away any more.
+    a.copy = .None
+    a.vault.state = .SignedOut
+    a.accept_done(.OneTime { code: "111111" })
+    assert a.copy is .None
+}
