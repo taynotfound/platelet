@@ -295,6 +295,8 @@ function adopt(id, win, alone, jar) {
     wc.setWebRTCIPHandlingPolicy(guard.calls(proxy));
     guard.adopt(v);
     wc.on('paint', (e, dirty, image) => { const s = screen_of(v); if (s) { s.fresh = image; send(s); } });
+    // Ctrl and the wheel, where the page has no use of its own for them.
+    wc.on('zoom-changed', (e, way) => say(`zoom-wheel ${id} ${way === 'in' ? -1000 : 1000}`));
     wc.on('page-title-updated', (e, title) => say(`title ${id} ${title}`));
     const moved = url => { say(`url ${id} ${url}`); say(`history ${id} ${+wc.navigationHistory.canGoBack()} ${+wc.navigationHistory.canGoForward()}`); };
     wc.on('did-navigate', (e, url) => { v.hushed = false; whereabouts.drop(wc); hush(); wc.setZoomFactor(zoom); moved(url); });

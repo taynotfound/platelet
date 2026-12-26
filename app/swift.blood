@@ -10,6 +10,9 @@ pub struct Swift {
     pub out: Vec<str> = []
     pub wake: i32 = -1
     pub ready: bool = false
+    /// It has not got the cookies of the full engine yet, which lie in this file. Nothing is loaded before that.
+    pub bare: bool = false
+    pub jar: str = ""
     /// The settings as it knows them.
     told: Vec<str> = []
     /// When it stopped of itself lately.
@@ -32,6 +35,53 @@ fn App.for_swift(a: App, line: str) -> bool {
     a.tabs.any({ t => t.id == n && t.swift })
 }
 
+/// Whether a link or a redirect led out of what the engine for ordinary pages is for. A window that a page opened
+/// stays where it is, as the two talk to each other.
+fn App.outgrows_swift(a: App, t: u64) -> bool {
+    if !a.tabs[t].swift || a.tabs[t].id >= SWIFT_NUMBERS || a.helper is .Missing { return false }
+    let url = a.tabs[t].url.clone()
+    platelet.engine.before_swift(url, platelet.url.host(url), [x.clone() for x in a.sites if x.mine]) is .Some(.Full)
+}
+
+/// Asks for the cookies of the full engine, if it still lacks them.
+pub fn App.fill_swift(mut a: App) {
+    if a.swift.bare && !(a.swift.state is .Missing | .Off) { a.chore(.Jar { file: a.swift.jar.clone(), cache: a.cache.clone() }) }
+}
+
+/// They are here. Pages may load from now on.
+pub fn App.swift_filled(mut a: App, text: str) {
+    a.swift.bare = false
+    if !text.is_empty() { a.swift.out.insert(0, "cookies 0 ${platelet.web.escape(text)}") catch { _ => {} } }
+}
+
+/// Which engine may know the sign-ins of the active tab's page, when that is about to load for the first time in another.
+fn App.asks_for_cookies(mut a: App) -> bool {
+    let t = a.active
+    if a.tabs[t].alone { return false }
+    // Page storage costs the full engine a page of its own, so it only comes along when somebody switches.
+    let line = "${if a.moving_over { "move-all" } else { "move-cookies" }} ${a.tabs[t].jar} ${a.tabs[t].url}"
+    if a.tabs[t].came_swift || (!a.tabs[t].swift && !a.tabs[t].media && a.tabs[t].jar == 0) {
+        if !(a.swift.state is .On) || a.tabs[t].swift || a.tabs[t].jar > 0 { return false }
+        a.swift.out.push(line)
+        return true
+    }
+    if !(a.helper is .On) || !(a.tabs[t].swift || a.tabs[t].media) { return false }
+    a.out.push(line)
+    true
+}
+
+/// The cookies of a site from one engine, for the one that waits for them.
+fn App.pass_cookies(mut a: App, jar: u64, text: str) {
+    let over = std.mem.replace(mut a.moving_over, false)
+    let line = "${if over { "cookies-over" } else { "cookies" }} $jar $text"
+    let ix = a.tab_at(a.moving) ?? { a.moving = 0; return }
+    if a.tabs[ix].media { a.media_out.push("cookies $jar $text") }
+    else if text.is_empty() {}
+    else if a.tabs[ix].swift { a.swift.out.push(line) }
+    else { a.out.push(line) }
+    if !a.moving_shelf { a.moved() }
+}
+
 fn App.tell_swift(mut a: App, line: str) {
     if a.swift.state is .Missing { return }
     if a.swift.state is .Off {
@@ -40,6 +90,7 @@ fn App.tell_swift(mut a: App, line: str) {
         a.swift.told = []
         if !a.scripts.is_empty() { a.swift.out.push("ads-script ${a.scripts}/ads.js"); a.swift.out.push("typed-script ${a.scripts}/typed.js") }
         a.swift_settings()
+        a.fill_swift()
     }
     if line.starts_with("print ") || line.starts_with("inspect ") { a.toast = "That takes the full engine: click the engine's name beside the address first."; return }
     a.swift.out.push(line.clone())
@@ -61,6 +112,7 @@ pub fn App.swift_settings(mut a: App) {
 
 /// Gives a tab to this engine, or takes it away. Whoever had it lets go of it.
 fn App.settle_swift(mut a: App, ix: u64, on: bool) {
+    a.tabs[ix].came_swift = a.tabs[ix].swift && !on
     if a.tabs[ix].swift == on { return }
     if a.tabs[ix].live {
         a.tell("close ${a.tabs[ix].id}")

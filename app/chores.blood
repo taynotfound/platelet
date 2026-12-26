@@ -84,6 +84,9 @@ pub enum Chore {
     Outside { what: str }
     /// Which other browsers are there.
     Around { home: str, config: str, cache: str }
+    AskFile
+    /// The cookies in that file of the full engine.
+    Jar { file: str, cache: str }
     /// Reads the things named by the letters in `what` from the profile at `path`, or from all with "*".
     /// Without letters, `path` is a file.
     Bring { home: str, config: str, cache: str, path: str, what: str, quiet: bool }
@@ -121,6 +124,9 @@ pub enum Done {
     /// Empty `why`: the new one is in place.
     Updated { release: platelet.update.Release, why: str }
     Around { found: platelet.borrow.Found }
+    Jar { text: str }
+    /// A path, or nothing when the user changed their mind.
+    FileChosen { path: str }
     Carried { lines: Vec<str> }
     /// Files were written, or not if `paths` is empty.
     Given { what: str, paths: Vec<str> }
@@ -798,6 +804,17 @@ fn app_entry(program: str, profile: str, data: str, title: str, url: str, has_ic
     .Said { text: "${platelet.url.host(url)} is in your menu now, as an app." }
 }
 
+/// Asks with the desktop's own dialog for a page to open.
+fn choose_file() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push("case \"$$XDG_CURRENT_DESKTOP\" in *KDE*) set -- kdialog zenity;; *) set -- zenity kdialog;; esac; command -v $$1 >/dev/null || shift; case $$1 in kdialog) exec kdialog --title 'Open file' --getopenfilename \"$$HOME\" 'Web pages, pictures and documents (*.html *.htm *.xhtml *.mhtml *.svg *.pdf *.txt *.md *.png *.jpg *.jpeg *.gif *.webp *.avif *.mp4 *.webm *.mp3 *.ogg)|All files (*)';; *) exec zenity --file-selection --title='Open file';; esac")
+    cmd.stderr = .Null
+    let text = ""
+    try { text = platelet.doc.decode(std.sys.Process.run(cmd)?.stdout) } catch { _ => {} }
+    text.trim().clone()
+}
+
 /// Makes a menu entry for this copy and asks the desktop to use it for links.
 fn at_home(helper: str, what: str) -> Done needs { std.sys.Process } {
     let cmd = std.sys.command("${platelet.url.folder(helper)}/default.sh")
@@ -994,6 +1011,13 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         .GetMedia { to } => get_media(helper, to, way)
         .NewMedia { to } => new_media(helper, to, way)
         .Outside { what } => { if go("xdg-open", [what.clone()]) { Done.Nothing } else { .Said { text: "No program on this computer opens that." } } }
+        .AskFile => .FileChosen { path: choose_file() }
+        .Jar { file, cache } => {
+            let text = if std.sys.Fs.exists(file) catch { _ => false } { moved(helper, cache, ["jar", file.clone(), "-"]) } else { "" }
+            // Once is enough. What is signed out there later must not come back.
+            std.sys.Fs.write(file.replace("webkit/cookies.sqlite", "swift-in"), std.bytes.of_str("")) catch { _ => {} }
+            .Jar { text }
+        }
         .Around { home, config, cache } => .Around { found: platelet.borrow.read_found(moved(helper, cache, ["find", home.clone(), config.clone()])) }
         .Bring { home, config, cache, path, what, quiet } => {
             let text = if what.is_empty() { moved(helper, cache, ["file", home.clone(), path.clone()]) } else { moved(helper, cache, ["bring", home.clone(), config.clone(), path.clone(), what.clone()]) }

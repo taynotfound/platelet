@@ -1029,6 +1029,10 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
     } else if (strcmp(iface, wp_viewporter_interface.name) == 0 && !s->port_mgr) {
         s->port_mgr = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
+    } else if (strcmp(iface, xdg_toplevel_icon_manager_v1_interface.name) == 0 && !s->icon_mgr) {
+        s->icon_mgr = wl_registry_bind(reg, name, &xdg_toplevel_icon_manager_v1_interface, 1);
+    } else if (strcmp(iface, wl_shm_interface.name) == 0 && !s->shm) {
+        s->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
     } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0 && !s->frac_mgr) {
         s->frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
 #if UI_LINUX_HAS_TEXT_INPUT
@@ -1096,8 +1100,10 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
 static const struct wl_registry_listener reg_l = { .global = reg_global, .global_remove = reg_remove };
 
 // The lowercase, dash-joined title as the window's app id.
+// "Page - Program" is the program's window: the desktop finds its picture by this name.
 static void app_id_of(const char *title, char *out, size_t cap) {
     size_t o = 0;
+    for (const char *dash; (dash = strstr(title, " - ")) != NULL;) title = dash + 3;
     for (size_t i = 0; title[i] && o + 1 < cap; i++) {
         char c = title[i];
         if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
@@ -1116,6 +1122,33 @@ static void destroy_toplevel(LinuxShell *s) {
     s->acked_full = false;
 }
 
+// Hands the desktop the picture for this window. Without it only an installed menu entry of the same name gives it one.
+static void give_icon(LinuxShell *s) {
+    if (!s->icon_mgr || !s->shm) return;
+    char name[64];
+    snprintf(name, sizeof name, "/platelet-icon-%ld", (long)getpid());
+    int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    shm_unlink(name);
+    uint32_t *dots = ftruncate(fd, sizeof app_icon) ? MAP_FAILED : mmap(NULL, sizeof app_icon, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (dots != MAP_FAILED) {
+        for (int i = 0; i < APP_ICON_SIZE * APP_ICON_SIZE; i++) {
+            uint32_t c = app_icon[i], a = c >> 24;
+            dots[i] = a << 24 | ((c >> 16 & 255) * a / 255) << 16 | ((c >> 8 & 255) * a / 255) << 8 | (c & 255) * a / 255;
+        }
+        munmap(dots, sizeof app_icon);
+        struct wl_shm_pool *pool = wl_shm_create_pool(s->shm, fd, sizeof app_icon);
+        struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, APP_ICON_SIZE, APP_ICON_SIZE, APP_ICON_SIZE * 4, WL_SHM_FORMAT_ARGB8888);
+        struct xdg_toplevel_icon_v1 *icon = xdg_toplevel_icon_manager_v1_create_icon(s->icon_mgr);
+        xdg_toplevel_icon_v1_add_buffer(icon, buffer, 1);
+        xdg_toplevel_icon_manager_v1_set_icon(s->icon_mgr, s->xdg_top, icon);
+        xdg_toplevel_icon_v1_destroy(icon);
+        wl_buffer_destroy(buffer);
+        wl_shm_pool_destroy(pool);
+    }
+    close(fd);
+}
+
 // Gives the surface its xdg-shell window; the caller commits. On false, destroy_toplevel cleans up.
 static bool create_toplevel(LinuxShell *s, const char *app_id) {
     s->xdg_surf = xdg_wm_base_get_xdg_surface(s->xdg_base, s->wl_surf);
@@ -1126,6 +1159,7 @@ static bool create_toplevel(LinuxShell *s, const char *app_id) {
     xdg_toplevel_add_listener(s->xdg_top, &top_l, s);
     xdg_toplevel_set_title(s->xdg_top, s->title);
     xdg_toplevel_set_app_id(s->xdg_top, app_id);
+    give_icon(s);
     toplevel_min_size(s);
     if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
     if (s->deco_mgr) {
@@ -1163,6 +1197,8 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     if (s->wl_surf) { wl_surface_destroy(s->wl_surf); s->wl_surf = NULL; }
     if (s->frac_mgr) { wp_fractional_scale_manager_v1_destroy(s->frac_mgr); s->frac_mgr = NULL; }
     if (s->port_mgr) { wp_viewporter_destroy(s->port_mgr); s->port_mgr = NULL; }
+    if (s->icon_mgr) { xdg_toplevel_icon_manager_v1_destroy(s->icon_mgr); s->icon_mgr = NULL; }
+    if (s->shm) { wl_shm_destroy(s->shm); s->shm = NULL; }
     release_wl_keyboard(s);
     release_wl_touch(s);
     release_wl_pointer(s);

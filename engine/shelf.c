@@ -234,7 +234,7 @@ GPtrArray *shelf_read(const Place *place, char **sites, const char *(*site_of)(c
 
 // ---- into this browser
 
-typedef struct { GtkWidget *window; char *script; void (*done)(gpointer); gpointer u; bool ran; guint late; } Put;
+typedef struct { GtkWidget *window; char *script, *flat; void (*done)(gpointer); void (*got)(const char *, gpointer); gpointer u; bool ran; guint late; } Put;
 
 static gboolean put_away(gpointer u) {
     Put *p = u;
@@ -242,12 +242,14 @@ static gboolean put_away(gpointer u) {
     g_signal_handlers_disconnect_by_data(gtk_bin_get_child(GTK_BIN(p->window)), p);
     gtk_widget_destroy(p->window);
     wipe(p->script);
-    p->done(p->u);
+    if (p->got) p->got(p->flat, p->u); else p->done(p->u);
+    wipe(p->flat);
     g_free(p);
     return G_SOURCE_REMOVE;
 }
 static void on_ran(GObject *o, GAsyncResult *r, gpointer u) {
     JSCValue *v = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
+    if (v && jsc_value_is_string(v)) ((Put *)u)->flat = jsc_value_to_string(v);
     if (v) g_object_unref(v);
     g_idle_add(put_away, u);
 }
@@ -274,21 +276,35 @@ static void quote(GString *to, const char *s) {
     g_string_append_c(to, '"');
 }
 
-void shelf_put(WebKitWebContext *to, const Shelf *s, void (*done)(gpointer), gpointer u) {
-    GString *js = g_string_new("{ const a = [");
-    for (guint i = 0; i < s->pairs->len; i++) { if (i) g_string_append_c(js, ','); quote(js, s->pairs->pdata[i]); }
-    g_string_append(js, "]; for (let i = 0; i < a.length; i += 2) try { if (localStorage.getItem(a[i]) === null) localStorage.setItem(a[i], a[i + 1]); } catch { } }");
-    Put *p = g_new0(Put, 1);
-    p->script = g_string_free(js, FALSE);
-    p->done = done;
-    p->u = u;
-    // An empty page in the site's name. It is handed over as text, so nothing is asked of the site.
+// An empty page in the site's name, for a script to run there. It is handed over as text, so nothing is asked of the site.
+static void in_its_name(WebKitWebContext *to, const char *origin, Put *p) {
     WebKitWebView *web = g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", to, NULL);
     p->window = gtk_offscreen_window_new();
     gtk_container_add(GTK_CONTAINER(p->window), GTK_WIDGET(web));
     g_signal_connect(web, "load-changed", G_CALLBACK(on_load), p);
     p->late = g_timeout_add_seconds(15, on_late, p);
-    char *at = g_strconcat(s->origin, "/", NULL);
+    char *at = g_strconcat(origin, "/", NULL);
     webkit_web_view_load_html(web, "<!doctype html>", at);
     g_free(at);
+}
+
+void shelf_get(WebKitWebContext *from, const char *origin, void (*got)(const char *, gpointer), gpointer u) {
+    Put *p = g_new0(Put, 1);
+    p->script = g_strdup("(() => { const t = Array.from(localStorage, (_, i) => localStorage.key(i)).flatMap(k => [k, localStorage.getItem(k)]).map(s => s.replace(/\\\\/g, '\\\\\\\\').replace(/\\n/g, '\\\\n').replace(/\\r/g, '\\\\r').replace(/\\t/g, '\\\\t')).join('\\t'); return t.length > 4e6 ? '' : t; })()");
+    p->got = got;
+    p->u = u;
+    in_its_name(from, origin, p);
+}
+
+void shelf_put(WebKitWebContext *to, const Shelf *s, void (*done)(gpointer), gpointer u) {
+    GString *js = g_string_new("{ const a = [");
+    for (guint i = 0; i < s->pairs->len; i++) { if (i) g_string_append_c(js, ','); quote(js, s->pairs->pdata[i]); }
+    g_string_append(js, "];");
+    if (s->over) g_string_append(js, " localStorage.clear();");
+    g_string_append(js, " for (let i = 0; i < a.length; i += 2) try { if (localStorage.getItem(a[i]) === null) localStorage.setItem(a[i], a[i + 1]); } catch { } }");
+    Put *p = g_new0(Put, 1);
+    p->script = g_string_free(js, FALSE);
+    p->done = done;
+    p->u = u;
+    in_its_name(to, s->origin, p);
 }

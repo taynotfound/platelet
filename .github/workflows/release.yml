@@ -55,6 +55,8 @@ jobs:
           chmod +x packed/*.AppImage
           (cd packed && ./Platelet-x86_64.AppImage --appimage-extract 'licences/*' > /dev/null)
           pack/sources.sh packed/squashfs-root/licences/SOURCES.txt sources
+          # The GPL asks for the source of exactly this Hemoglobin.
+          pack/hemoglobin.sh --source sources
           tar -cf library-sources.tar sources
           ls -lh library-sources.tar
       - uses: actions/upload-artifact@v7.0.2

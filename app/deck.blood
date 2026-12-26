@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 312] = [
+pub const COMMANDS: [str; 315] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -58,6 +58,7 @@ pub const COMMANDS: [str; 312] = [
     "bookmarks", "Bookmarks", "ctrl+b"
     "history", "History", "ctrl+h"
     "downloads", "Downloads", "ctrl+j"
+    "open-file", "Open a file of this computer", "ctrl+o"
     "print", "Print", "ctrl+p"
     "pdf", "Save the page as PDF", ""
     "inspect", "Inspect the page", "f12"
@@ -427,6 +428,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "bookmark" => .Mark
         "move" => .Import
         "bookmarks" | "history" | "downloads" | "settings" | "shortcuts" => .Open { url: "platelet://$name" }
+        "open-file" => .AskFile
         "print" => .Print
         "pdf" => { if a.in_full() { a.tell("pdf $id") }; return }
         "inspect" => .Inspect
@@ -612,6 +614,13 @@ fn App.use_zoom(mut a: App) {
     if k == a.zoom { return }
     a.zoom = k
     a.push_size()
+}
+
+/// Larger or smaller by that much; 0 is the usual size.
+fn App.step_zoom(mut a: App, by: f32) {
+    let k = if by == 0.0 { 1.0 } else { std.num.min<f32>(std.num.max<f32>(a.zoom + by, 0.5), 3.0) }
+    // Adding tenths again and again drifts off them.
+    a.set_zoom((k * 10.0 + 0.5).to_u32().to_f32() / 10.0)
 }
 
 fn App.set_zoom(mut a: App, k: f32) {

@@ -69,3 +69,76 @@ test "when it keeps stopping, pages open in the full engine" {
     assert a.swift.state is .Missing
     assert !a.tabs[a.active].swift
 }
+
+test "GitHub is an ordinary page there, and Google's documents are not" {
+    assert platelet.engine.before_swift("https://github.com/a", "github.com", []) is .None
+    assert platelet.engine.before_swift("https://docs.google.com/", "docs.google.com", []) is .Some(.Full)
+    assert platelet.engine.before_swift("https://www.youtube.com/watch?v=a", "www.youtube.com", []) is .Some(.Full)
+    let mine = platelet.engine.Site { host: "github.com", engine: .Full, mine: true }
+    assert platelet.engine.before_swift("https://github.com/a", "github.com", [mine]) is .Some(.Full)
+}
+
+test "whoever switches the engine stays signed in" {
+    let a = with_swift()
+    a.load(0)
+    let id = a.tabs[a.active].id
+    a.swift.state = .On
+    a.helper = .On
+    a.swift.out = []
+    a.out = []
+    let c = ui.Cmds.new<Msg>()
+    a.update(.SwitchEngine, mut c)
+    assert says(a.swift.out, "move-all 0 https://a.example/")
+    a.accept_event(.Cookies { jar: 0, text: "a.example" })
+    let cookies = a.out.find_index({ l => l == "cookies-over 0 a.example" }) ?? 99
+    let load = 0u64
+    for i in 0..a.out.len() { if a.out[i].starts_with("load $id ") { load = i } }
+    assert cookies < load
+}
+
+test "nothing loads there before it has the cookies" {
+    let a = with_swift()
+    a.swift.bare = true
+    a.load(0)
+    assert a.chores.any({ c => c is .Jar { .. } })
+    a.swift_filled("x")
+    assert !a.swift.bare && a.swift.out[0] == "cookies 0 x"
+}
+
+test "heavy web apps are only darkened when asked for" {
+    let a = with_swift()
+    assert a.undark_line().contains("docs.google.com") && !a.undark_line().contains("github.com")
+    let c = ui.Cmds.new<Msg>()
+    a.update(.DarkApps, mut c)
+    assert a.undark_line() == "undark "
+}
+
+test "a link out of ordinary pages changes the engine, and back still works" {
+    let a = with_swift()
+    a.load(0)
+    let id = a.tabs[a.active].id
+    a.status = .Web
+    a.accept_event(.Url { id, url: "https://a.example/" })
+    assert a.tabs[a.active].swift
+    a.accept_event(.Url { id, url: "https://b.example/" })
+    assert a.tabs[a.active].swift && a.tabs[a.active].back.is_empty()
+    a.accept_event(.Url { id, url: "https://www.youtube.com/watch?v=a" })
+    assert !a.tabs[a.active].swift
+    assert says(a.out, "load $id https://www.youtube.com/") || says(a.swift.out, "move-cookies 0 https://www.youtube.com/")
+    assert a.tabs[a.active].back.len() == 1 && a.tabs[a.active].back[0] == "https://b.example/"
+}
+
+test "Ctrl and the wheel change the size one notch at a time" {
+    let a = with_swift()
+    a.load(0)
+    let id = a.tabs[a.active].id
+    a.status = .Web
+    a.accept_event(.ZoomWheel { id, by: -1000 })
+    assert a.zoom > 1.05 && a.zoom < 1.15
+    a.accept_event(.ZoomWheel { id, by: 500 })
+    assert a.zoom > 1.05
+    a.accept_event(.ZoomWheel { id, by: 500 })
+    assert a.zoom == 1.0
+    a.accept_event(.ZoomWheel { id: id + 7, by: 1000 })
+    assert a.zoom == 1.0
+}

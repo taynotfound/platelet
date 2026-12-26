@@ -134,7 +134,7 @@ fn App.unpack(mut a: App, move files: Vec<platelet.keep.Kept>) {
     }
     a.first = false
     a.restyle()
-    if a.helper is .On { a.out.push("block ${bit(a.extras.block)}"); a.out.push("dark ${bit(a.extras.dark)}"); a.out.push("sponsor ${bit(a.extras.sponsor)}"); a.out.push(a.tube_line()); a.out.push(a.free_line()); a.out.push("vim ${bit(a.letters)}") }
+    if a.helper is .On { a.out.push("block ${bit(a.extras.block)}"); a.out.push(a.undark_line()); a.out.push("dark ${bit(a.extras.dark)}"); a.out.push("sponsor ${bit(a.extras.sponsor)}"); a.out.push(a.tube_line()); a.out.push(a.free_line()); a.out.push("vim ${bit(a.letters)}") }
     a.toast = if n > 0 { "Your settings are here. Extensions have to be added again." } else { "There was nothing in that file." }
 }
 
@@ -267,7 +267,7 @@ pub enum Over { Nothing, List, Menu, Ask }
 pub fn App.over(a: App) -> Over {
     if a.question() is .Some(ix) { let k = a.questions[ix].kind.clone(); if k == "alert" || k == "confirm" { return .Ask } }
     if a.menu is .Some(_) && !a.aside.menu { return .List }
-    if a.spot is .Some(_) || a.tab_menu is .Some(_) { return .Menu }
+    if a.spot is .Some(_) || a.tab_menu is .Some(_) || a.main_menu { return .Menu }
     .Nothing
 }
 

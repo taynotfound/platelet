@@ -389,6 +389,8 @@ static void x11_set_identity(LinuxShell *s) {
         exe_path[n] = '\0';
         const char *slash = strrchr(exe_path, '/');
         const char *base = slash ? slash + 1 : exe_path;
+        // A bundle is started through the system's loader, which is not the program's name.
+        if (!strncmp(base, "ld-linux", 8)) base = "platelet";
         if (base[0] != '\0') inst = base;
     }
     // ICCCM WM_CLASS: two consecutive NUL-terminated STRINGs (instance\0Class\0) derived from the
@@ -396,6 +398,12 @@ static void x11_set_identity(LinuxShell *s) {
     char buf[512];
     size_t pos = x11_format_wm_class(inst, buf);
     xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8u, (uint32_t)pos, buf);
+    // The picture for its title bar and the list of windows.
+    static uint32_t picture[2 + APP_ICON_SIZE * APP_ICON_SIZE] = { APP_ICON_SIZE, APP_ICON_SIZE };
+    memcpy(picture + 2, app_icon, sizeof app_icon);
+    xcb_intern_atom_reply_t *a = xcb_intern_atom_reply(s->xcb, xcb_intern_atom(s->xcb, 0, 12, "_NET_WM_ICON"), NULL);
+    if (a) xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, a->atom, XCB_ATOM_CARDINAL, 32u, 2 + APP_ICON_SIZE * APP_ICON_SIZE, picture);
+    free(a);
 }
 
 // Pure X11 core keyboard-mapping lookup (X11 protocol section 5 + negotiated XKB group bits in

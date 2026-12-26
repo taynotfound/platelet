@@ -23,3 +23,17 @@ test "a tab pressed and let go is picked, one carried away is moved" {
     assert drop_tab(let_go(60.0, 60.0, .Start), 3, 224.0, false) is .None
     assert drop_tab(let_go(60.0, 60.0, .Cancel), 3, 224.0, false) is .None
 }
+
+fn part(u: str) -> str {
+    let (from, to) = owner_in(u)
+    u[from..to].clone()
+}
+
+test "the part of an address that somebody registered stands out" {
+    assert part("https://en.wikipedia.org/wiki/Blood") == "wikipedia.org"
+    assert part("https://accounts.google.com.evil.example/google.com") == "evil.example"
+    assert part("https://google.com@evil.example/") == "evil.example"
+    assert part("https://google.com:pass@www.evil.example?a=google.com/") == "evil.example"
+    assert part("http://127.0.0.1:8080/x") == "127.0.0.1"
+    assert part("https://example.com") == "example.com"
+}

@@ -61,6 +61,8 @@ pub enum Event {
     Parts { id: u64, text: str }
     /// A sign-in was sent: site, name and password, with tabs between them.
     Typed { id: u64, line: str }
+    /// The wheel turned with Ctrl, in thousandths of a notch, and the page had no use for it.
+    ZoomWheel { id: u64, by: i64 }
     /// A page wants a passkey, or has given up on one.
     Passkey { id: u64, line: str }
     /// The site's own search: its name and address, or "".
@@ -79,6 +81,9 @@ pub enum Event {
     /// The sign-ins of a site, for the other engine.
     /// The cookies of a site, from container `jar` or from none.
     Cookies { jar: u64, text: str }
+    /// What the pages of a site keep, on its way to another engine.
+    Shelf { text: str }
+    ShelfIn
     /// Sites with sign-ins in another browser, each with the count of its cookies.
     Signins { text: str }
     SigninsBad { why: str }
@@ -232,6 +237,7 @@ pub fn parse(line: str) -> Event {
         "hinted" => .Hinted { id, what: move rest }
         "article" => .Article { id, html: unescape(rest) }
         "typed" => .Typed { id, line: rest.clone() }
+        "zoom-wheel" => .ZoomWheel { id, by: std.num.parse_i64(rest) ?? 0 }
         "passkey" => .Passkey { id, line: rest.clone() }
         "own-search" => .OwnSearch { id, text: unescape(rest) }
         "part" => .Parts { id, text: unescape(rest) }
@@ -241,6 +247,8 @@ pub fn parse(line: str) -> Event {
         "calls" => .WantsCalls { id, host: word(mut rest) }
         "pdf" => .Pdf { path: unescape(rest) }
         "cookies" => .Cookies { jar: id, text: move rest }
+        "shelf" => .Shelf { text: move rest }
+        "shelf-in" => .ShelfIn
         "signins" => .Signins { text: move rest }
         "signins-bad" => .SigninsBad { why: move rest }
         "signins-in" => .SigninsIn { count: num(mut rest) }
@@ -318,7 +326,7 @@ pub fn keysym(k: ui.KeyIn) -> u32 {
 }
 
 /// Letters that are the browser's with Ctrl, and with Ctrl and Shift.
-const PLAIN: [u32; 26] = ['l', 'n', 'u', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
+const PLAIN: [u32; 27] = ['o', 'l', 'n', 'u', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
 const SHIFTED: [u32; 11] = ['r', 't', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's']
 
 /// The side buttons of a mouse, and the keys some keyboards have for back and forward.

@@ -4,7 +4,7 @@
 
 # Platelet
 
-### The browser that only starts a web engine when a page needs one
+### The browser that keeps the heavy web engine for the sites that need it
 
 A lightweight browser for Linux, written in [Blood](https://blood-lang.org/). It draws articles, documentation and Hacker News
 itself, brings in WebKit for real web apps, and Chromium for calls and protected video.
@@ -68,12 +68,19 @@ Things we could not try ourselves, so your report helps most here:
 
 | Engine | Used for | When it runs |
 |---|---|---|
-| Light (Platelet's own) | articles, documentation, simple pages | always, it is part of the browser |
-| Full (WebKitGTK) | anything with scripts, logins or normal video | while a tab needs it |
+| Light ([Hemoglobin](https://github.com/G-man3207/Hemoglobin)) | ordinary pages, with their scripts and logins | while a tab needs it |
+| Full (WebKitGTK) | web apps such as Google Docs or Discord, YouTube, private tabs, containers | while a tab needs it |
 | Calls (castLabs Electron with Widevine) | protected video and music, calls, WebGPU, web push | while a tab needs it. It is a separate 124 MB download and Platelet asks first |
 
-Platelet picks the engine for each page, and uses WebKit if it is unsure. The button in the address bar shows which one is
-active. You can also set the engine for a site yourself.
+Platelet picks the engine for each page. The button in the address bar shows which one is active, and a click on it changes
+to the other: do that when a page looks wrong. Platelet remembers your choice for the site. Cookies and what a page has
+stored come along, so you stay signed in.
+
+Hemoglobin is a separate program by Gustaf Ekfeldt, written in Blood from scratch. Platelet carries [a modified
+version](https://github.com/taynotfound/Hemoglobin) of it. It is young. Each page runs in a process of its own, which
+the kernel keeps from files, the network and other programs. Private tabs, containers, your own DNS server and a proxy
+always use WebKit, and so do printing, link letters, split view and reading a page in the AI side panel. Where
+Hemoglobin is missing, Platelet draws text pages itself and leaves the rest to WebKit.
 
 <table>
 <tr>
@@ -88,8 +95,7 @@ active. You can also set the engine for a site yourself.
 
 ## Memory
 
-Reading a text page or Hacker News starts no web engine at all. If you do open heavier sites, their engine is stopped again
-once no tab uses it.
+Ordinary pages stay out of WebKit, which needs about twice the memory for them. Each engine is stopped again once no tab uses it.
 
 Background tabs are put to sleep after about half a minute and keep their history and scroll position. Pinned tabs, tabs that
 play sound and sites that may send you notifications stay awake.
@@ -607,7 +613,8 @@ nothing about you.
 
 ## Known problems
 
-- The light engine shows much less of a page's design than a normal browser.
+- The light engine is young. Some pages look or work differently there; the button in the address bar opens them in WebKit.
+- Dark mode for every site costs time in heavy web apps, so it is off there unless you turn it on in the settings.
 - Extensions do not work if they block requests or need a program outside the browser.
 - The calls engine has no extensions.
 - With a proxy, pages that would use the light engine open in WebKit, and `blood://` sites do not load.

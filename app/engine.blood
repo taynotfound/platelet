@@ -81,6 +81,31 @@ pub fn one_time(url: str) -> bool {
     false
 }
 
+// Films play on the graphics card in the full engine. The other has only the processor for them.
+const FILMS: [str; 2] = ["youtube.com", "youtu.be"]
+
+/// What the engine for ordinary pages leaves to the full one: programs that live in a page, and films that need a key.
+const HEAVY: [str; 26] = [
+    "docs.google.com", "drive.google.com", "mail.google.com", "calendar.google.com", "maps.google.com", "photos.google.com", "gmail.com",
+    "discord.com", "x.com", "twitter.com", "instagram.com", "facebook.com", "twitch.tv", "netflix.com", "spotify.com", "tiktok.com",
+    "whatsapp.com", "telegram.org", "figma.com", "notion.so", "claude.ai", "chatgpt.com", "office.com", "microsoft.com", "bitwarden.com", "earth.google.com",
+]
+
+/// The same list as the full engine takes it.
+pub fn heavy_sites() -> str {
+    let all = ""
+    for h in HEAVY { all.push(h); all.push(" ") }
+    all.trim().clone()
+}
+
+/// The same as `before`, for the engine for ordinary pages.
+pub fn before_swift(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
+    let was = before(url, host, sites)
+    for s in sites { if s.host == host && s.mine { return was } }
+    if !(was is .Some(.Full)) || !APPS.any({ a => same_site(host, a) }) { return was }
+    if HEAVY.any({ h => same_site(host, h) }) || FILMS.any({ h => same_site(host, h) }) { was } else { .None }
+}
+
 /// The engine for `url` as far as it can be known without fetching it.
 pub fn before(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
     if url.starts_with("platelet-ext://") || std.text.ascii_lower_str(url[0..std.num.min<u64>(url.len(), 5)].clone()) == "file:" { return .Some(.Full) }

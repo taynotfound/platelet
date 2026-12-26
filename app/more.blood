@@ -178,7 +178,8 @@ fn App.load_verb(a: App, t: u64) -> str { if a.tabs[t].alone { "load-private" } 
 fn App.moved(mut a: App) {
     let ix = a.tab_at(a.moving) ?? { a.moving = 0; return }
     a.moving = 0
-    if a.tabs[ix].live && a.tabs[ix].media { a.tell("${a.load_verb(ix)} ${a.tabs[ix].id} ${a.tabs[ix].url}"); if ix == a.active && a.status is .Web { a.tell("show ${a.tabs[ix].id}") } }
+    a.moving_shelf = false
+    if a.tabs[ix].live { a.tell("${a.load_verb(ix)} ${a.tabs[ix].id} ${a.tabs[ix].url}"); if ix == a.active && a.status is .Web { a.tell("show ${a.tabs[ix].id}") } }
 }
 
 /// Gives the active tab to one engine, taking it from the other.

@@ -47,6 +47,7 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     if a.jarring { jar_sheet(a, mut v, s, top, left); return }
     if a.tab_menu is .Some(m) { tab_menu(a, m, mut v, s) }
     if a.spot is .Some(m) { spot_menu(a, m, mut v, s) }
+    if a.main_menu { main_menu(a, mut v, s) }
 }
 
 /// The card about the extension that handles the connection.
@@ -344,26 +345,38 @@ fn jar_dot(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, paint: 
     v.rect("jar", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(platelet.state.PAINTS[paint], 1.0)), radius: s.pill() }) })
 }
 
-struct Entry { label: str, msg: platelet.state.Msg }
+struct Entry { label: str, msg: platelet.state.Msg, icon: Option<Icon> = Option.None, keys: str = "" }
 
 /// A menu at a place in the window, moved so that it fits.
 fn menu_at(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, x: f32, y: f32, move list: Vec<Entry>) {
+    let wide: f32 = if list.any({ e => !e.keys.is_empty() }) { 276.0 } else { 228.0 }
     let tall = list.len().to_f32() * 36.0 + 16.0
-    let left = std.num.max<f32>(std.num.min<f32>(x, a.w - 236.0), 0.0)
+    let left = std.num.max<f32>(std.num.min<f32>(x, a.w - wide - 8.0), 0.0)
     let top = std.num.max<f32>(std.num.min<f32>(y, a.h - tall - 4.0), 0.0)
     v.col("veil", ui.Box { h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         v.on_click(.MenusAway)
         v.key(.Escape, ui.Mods {}, .MenusAway)
         let bg = s.surface_container_high
-        let out = pops(mut v, ui.Style { bg: .Some(bg), radius: s.r(12.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }, (x - left) / 228.0, (y - top) / tall)
-        v.col("menu", ui.Box { w: .Fixed(228.0), h: .Fixed(tall), pad: ui.Insets.xy(0.0, 8.0), style: v.style(out) }) { mut v =>
+        let out = pops(mut v, ui.Style { bg: .Some(bg), radius: s.r(12.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0 }, (x - left) / wide, (y - top) / tall)
+        v.col("menu", ui.Box { w: .Fixed(wide), h: .Fixed(tall), pad: ui.Insets.xy(0.0, 8.0), style: v.style(out) }) { mut v =>
             let i: u64 = 0
             let count = list.len()
             let go = v.spring_from("rows", 0.0, 1.0, FOLLOWING)
             for e in move list {
-                let Entry { label, msg } = move e
+                let Entry { label, msg, icon, keys } = move e
                 let here = platelet.view.turn(go, i, count)
-                v.row_ix(i, ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: 16.0 + (1.0 - here) * 18.0, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: here, bg: .Some(bg), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) }) }) { mut v => words(mut v, "t", label, 14.0, ui.FACE_REGULAR, s.on_surface) }
+                v.row_ix(i, ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets { left: 16.0 + (1.0 - here) * 18.0, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: here, bg: .Some(bg), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) }) }) { mut v =>
+                    if icon is .Some(pic) {
+                        v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, pic, s.on_surface_variant) }
+                        v.spacer("gap", .Fixed(12.0), .Fixed(1.0))
+                    }
+                    words(mut v, "t", label, 14.0, ui.FACE_REGULAR, s.on_surface)
+                    if !keys.is_empty() {
+                        v.space()
+                        words(mut v, "k", keys, 12.0, ui.FACE_REGULAR, s.on_surface_variant)
+                        v.spacer("end", .Fixed(16.0), .Fixed(1.0))
+                    }
+                }
                 v.on_click(move msg)
                 v.describe_as(.MenuItem, "", 0u8)
                 i += 1
@@ -371,6 +384,32 @@ fn menu_at(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
         }
         v.describe_as(.Menu, "", 0u8)
     }
+}
+
+/// Where one can go from here, below the button beside the address.
+fn main_menu(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let web = a.status is .Web || a.status is .Ready
+    let list: Vec<Entry> = [
+        Entry { label: "New tab", msg: .NewTab, icon: .Some(.Plus), keys: "Ctrl+T" }
+        Entry { label: "New window", msg: .NewWindow, icon: .Some(.Open), keys: "Ctrl+N" }
+        Entry { label: "New private tab", msg: .NewPrivate, icon: .Some(.Eye), keys: "Ctrl+Shift+N" }
+        Entry { label: "Bookmarks", msg: .Open { url: "platelet://bookmarks" }, icon: .Some(.Star), keys: "Ctrl+B" }
+        Entry { label: "History", msg: .Open { url: "platelet://history" }, icon: .Some(.Clock), keys: "Ctrl+H" }
+        Entry { label: "Downloads", msg: .Open { url: "platelet://downloads" }, icon: .Some(.Down), keys: "Ctrl+J" }
+        Entry { label: "Passwords", msg: .Open { url: "platelet://vault" }, icon: .Some(.Keys) }
+        Entry { label: "Extensions", msg: .Open { url: "platelet://extensions" }, icon: .Some(.Puzzle) }
+        Entry { label: "Open file", msg: .AskFile, icon: .Some(.Link), keys: "Ctrl+O" }
+    ]
+    if web {
+        list.push(Entry { label: "Find in page", msg: .FindOpen, icon: .Some(.Search), keys: "Ctrl+F" })
+        list.push(Entry { label: "Zoom in", msg: .Zoom { by: 0.1 }, icon: .Some(.Plus), keys: "Ctrl +" })
+        list.push(Entry { label: "Zoom out", msg: .Zoom { by: -0.1 }, icon: .Some(.Minus), keys: "Ctrl -" })
+        if a.zoom != 1.0 { list.push(Entry { label: "Back to 100 %", msg: .Zoom { by: 0.0 }, icon: .Some(.Reload), keys: "Ctrl+0" }) }
+        list.push(Entry { label: "Print", msg: .Print, icon: .Some(.Info), keys: "Ctrl+P" })
+    }
+    list.push(Entry { label: "This page and blocking", msg: .Panel, icon: .Some(.Shield) })
+    list.push(Entry { label: "Settings", msg: .Open { url: "platelet://settings" }, icon: .Some(.Tune) })
+    menu_at(a, mut v, s, a.w, a.top_h() + a.bar_h(), move list)
 }
 
 fn tab_menu(a: platelet.state.App, m: platelet.state.TabMenu, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
@@ -676,13 +715,13 @@ fn downloads_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: 
     v.row("acts", ui.Box { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v => tonal(mut v, s, "clear", "Clear this list", 136.0, .ClearFetches) }
 }
 
-const KEYS: [str; 50] = [
+const KEYS: [str; 52] = [
     "Ctrl+Shift+E", "Tab groups", "Ctrl+Alt+Page Down, Up", "Next and previous group", "Ctrl+Shift+P", "All commands"
     "Ctrl+T", "New tab", "Ctrl+W", "Close tab", "Ctrl+Shift+T", "Bring back closed tab", "Ctrl+Shift+N", "New private tab"
     "Ctrl+Tab", "Next tab", "Ctrl+Shift+Tab", "Previous tab", "Ctrl+1 to 8", "Go to that tab", "Ctrl+9", "Go to the last tab"
     "Ctrl+L", "Address bar", "Ctrl+D", "Bookmark this page", "Ctrl+B", "Bookmarks", "Ctrl+H", "History", "Ctrl+J", "Downloads"
     "Ctrl+F", "Find in page", "Ctrl+G", "Next find", "Ctrl+P", "Print", "Ctrl+R, F5", "Reload", "Alt+Left, Alt+Right", "Back and forward"
-    "Ctrl + and -", "Larger and smaller", "F11", "Whole screen", "F12", "Inspect the page", "Ctrl+click", "Open a link behind this tab"
+    "Ctrl + and -, Ctrl+wheel", "Larger and smaller", "Ctrl+0", "Usual size", "F11", "Whole screen", "F12", "Inspect the page", "Ctrl+click", "Open a link behind this tab"
 ]
 
 fn shortcuts_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {

@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include "names.h"
 #include "keys.h"
+#include "shelf.h"
 #include "signins.h"
 #include "ext.h"
 #include "guard.h"
@@ -118,6 +119,7 @@ static int popup_id;
 static WebKitUserContentFilterStore *filter_store;
 static WebKitUserContentFilter *filter;
 static bool block_on = true, dark_on = true;
+static char **undark;  // patterns of the sites that stay as they are
 static char *dark_script;
 static bool sponsor_on = true;
 static char *sponsor_script;
@@ -1874,8 +1876,14 @@ static void dress(View *v) {
     v->filtered = false;
     set_filter(v);
     if (dark_on && dark_script) {
+        GStrvBuilder *all = g_strv_builder_new();
+        for (guint i = 0; OWN_DARK[i]; i++) g_strv_builder_add(all, OWN_DARK[i]);
+        for (char **u = undark; u && *u; u++) g_strv_builder_add(all, *u);
+        char **deny = g_strv_builder_end(all);
+        g_strv_builder_unref(all);
         WebKitUserScript *s = webkit_user_script_new_for_world(dark_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, NULL, OWN_DARK);
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, NULL, (const char *const *)deny);
+        g_strfreev(deny);
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
@@ -2808,6 +2816,102 @@ static void move_cookies(const char *rest) {
     if (u) g_uri_unref(u);
 }
 
+// Takes cookies as on_cookies tells them. A site that has some here keeps its own, unless these are to replace them.
+typedef struct { char *text; bool over; } Taking;
+static char *owner_of(const char *domain) {
+    const char *host = *domain == '.' ? domain + 1 : domain, *base = soup_tld_get_base_domain(host, NULL);
+    return g_strdup(base ? base : host);
+}
+static void on_had(GObject *o, GAsyncResult *r, gpointer u) {
+    Taking *t = u;
+    WebKitCookieManager *m = WEBKIT_COOKIE_MANAGER(o);
+    GList *all = webkit_cookie_manager_get_all_cookies_finish(m, r, NULL);
+    GHashTable *had = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL), *come = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    char **lines = g_strsplit(t->text, "\n", -1);
+    for (char **l = lines; *l; l++) { char *end = strchr(*l, '\t'); if (end) { char *d = g_strndup(*l, end - *l); g_hash_table_add(come, owner_of(d)); g_free(d); } }
+    for (GList *l = all; l; l = l->next) {
+        char *owner = owner_of(soup_cookie_get_domain(l->data));
+        if (t->over && g_hash_table_contains(come, owner)) webkit_cookie_manager_delete_cookie(m, l->data, NULL, NULL, NULL);
+        g_hash_table_add(had, owner);
+    }
+    for (char **l = lines; *l; l++) {
+        char **p = g_strsplit(*l, "\t", -1);
+        if (g_strv_length(p) == 8) {
+            char *owner = owner_of(p[0]);
+            if (t->over || !g_hash_table_contains(had, owner)) {
+                SoupCookie *k = soup_cookie_new(p[2], p[3], p[0], p[1], -1);
+                gint64 end = g_ascii_strtoll(p[4], NULL, 10);
+                if (end) { GDateTime *d = g_date_time_new_from_unix_utc(end); if (d) { soup_cookie_set_expires(k, d); g_date_time_unref(d); } }
+                soup_cookie_set_secure(k, *p[5] == '1');
+                soup_cookie_set_http_only(k, *p[6] == '1');
+                soup_cookie_set_same_site_policy(k, *p[7] == '2' ? SOUP_SAME_SITE_POLICY_STRICT : *p[7] == '0' && *p[5] == '1' ? SOUP_SAME_SITE_POLICY_NONE : SOUP_SAME_SITE_POLICY_LAX);
+                webkit_cookie_manager_add_cookie(m, k, NULL, NULL, NULL);
+                soup_cookie_free(k);
+            }
+            g_free(owner);
+        }
+        g_strfreev(p);
+    }
+    g_strfreev(lines);
+    g_hash_table_unref(had); g_hash_table_unref(come);
+    g_list_free_full(all, (GDestroyNotify)soup_cookie_free);
+    g_free(t->text); g_free(t);
+    say("cookies-in 0");
+}
+
+// Some sites keep the sign-in in the storage of their pages. That goes first, and the cookies after it.
+static void on_shelf(const char *flat, gpointer u) {
+    char *rest = u, *url = strchr(rest, ' ');
+    GUri *at = url ? g_uri_parse(url + 1, G_URI_FLAGS_NONE, NULL) : NULL;
+    if (flat && *flat && at) {
+        char *origin = g_uri_to_string_partial(at, G_URI_HIDE_USERINFO | G_URI_HIDE_QUERY | G_URI_HIDE_FRAGMENT);
+        origin[strlen(origin) - strlen(g_uri_get_path(at))] = 0;
+        say("shelf 0 %s\t%s", origin, flat);
+        g_free(origin);
+    }
+    if (at) g_uri_unref(at);
+    move_cookies(rest);
+    g_free(rest);
+}
+static void on_shelved(gpointer u) { (void)u; say("shelf-in 0"); }
+static void move_all(const char *rest) {
+    const char *url = strchr(rest, ' '), *host = url ? strstr(url, "://") : NULL, *end = host ? host + 3 + strcspn(host + 3, "/?#") : NULL;
+    if (*rest != '0' || !end) { move_cookies(rest); return; }
+    char *origin = g_strndup(url + 1, end - url - 1);
+    shelf_get(context, origin, on_shelf, g_strdup(rest));
+    g_free(origin);
+}
+static void take_shelf(const char *rest) {
+    char **p = g_strsplit(rest, "\t", -1);
+    guint n = g_strv_length(p);
+    if (n < 3 || !g_str_has_prefix(p[0], "http")) { g_strfreev(p); say("shelf-in 0"); return; }
+    Shelf s = { .origin = p[0], .pairs = g_ptr_array_new_with_free_func(g_free), .over = true };
+    for (guint i = 1; i + 1 < n; i++) g_ptr_array_add(s.pairs, unescape(p[i]));
+    if ((n - 1) % 2 == 0) g_ptr_array_add(s.pairs, unescape(p[n - 1])); else if (s.pairs->len % 2) g_ptr_array_set_size(s.pairs, s.pairs->len - 1);
+    shelf_put(context, &s, on_shelved, NULL);
+    g_ptr_array_unref(s.pairs);
+    g_strfreev(p);
+}
+
+// Ctrl and the wheel make a page larger or smaller, unless it wants them for itself, as maps do. So it is asked first,
+// with an event of the same kind. Listening for the real one would slow down all scrolling.
+typedef struct { int id, dy; } Turn;
+static void on_turned(GObject *o, GAsyncResult *r, gpointer u) {
+    Turn *t = u;
+    JSCValue *free_to = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
+    if (free_to && jsc_value_is_boolean(free_to) && jsc_value_to_boolean(free_to)) say("zoom-wheel %d %d", t->id, t->dy);
+    g_clear_object(&free_to);
+    g_free(t);
+}
+static void turn_wheel(View *v, int x, int y, int dy) {
+    Turn *t = g_new(Turn, 1);
+    *t = (Turn){ v->id, dy };
+    char *js = g_strdup_printf("((x, y, d) => (document.elementFromPoint(x, y) ?? document).dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true,"
+        " ctrlKey: true, deltaY: d, clientX: x, clientY: y })))(%d, %d, %d)", (int)(x / zoom), (int)(y / zoom), dy / 10);
+    webkit_web_view_evaluate_javascript(v->web, js, -1, WORLD, NULL, NULL, on_turned, t);
+    g_free(js);
+}
+
 static int list_tabs(ExtTab *out, int max) {
     int n = 0;
     // An extension's own page in front is mostly its popup, and "the active tab" the one it was opened over.
@@ -3031,6 +3135,20 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "block")) { block_on = *rest == '1'; dress_all(); return; }
+    if (!strcmp(c, "undark")) {
+        GStrvBuilder *all = g_strv_builder_new();
+        char **hosts = g_strsplit(rest, " ", -1);
+        for (char **h = hosts; *h; h++) if (**h) {
+            char *below = g_strdup_printf("*://*.%s/*", *h), *itself = g_strdup_printf("*://%s/*", *h);
+            g_strv_builder_add_many(all, below, itself, NULL);
+            g_free(below); g_free(itself);
+        }
+        g_strfreev(hosts); g_strfreev(undark);
+        undark = g_strv_builder_end(all);
+        g_strv_builder_unref(all);
+        dress_all();
+        return;
+    }
     if (!strcmp(c, "dark")) {
         dark_on = *rest == '1';
         // Pages that have a dark style of their own ask for it through this.
@@ -3222,6 +3340,16 @@ static void run(char *line) {
     if (!strcmp(c, "free")) { g_free(free_sites); free_sites = g_strdup_printf(" %s ", rest); dress_all(); return; }
     if (!strcmp(c, "styles")) { if (*rest) { g_free(styles_folder); styles_folder = g_strdup(rest); } read_styles(); return; }
     if (!strcmp(c, "move-cookies")) { move_cookies(rest); return; }
+    if (!strcmp(c, "move-all")) { move_all(rest); return; }
+    if (!strcmp(c, "shelf")) { const char *t = strchr(rest, ' '); take_shelf(t ? t + 1 : ""); return; }
+    if (!strcmp(c, "cookies") || !strcmp(c, "cookies-over")) {
+        // Containers keep to themselves, so these are always for the usual store.
+        const char *text = strchr(rest, ' ');
+        Taking *t = g_new0(Taking, 1);
+        t->text = unescape(text ? text + 1 : ""); t->over = !strcmp(c, "cookies-over");
+        webkit_cookie_manager_get_all_cookies(webkit_web_context_get_cookie_manager(context), NULL, on_had, t);
+        return;
+    }
     if (signins_line(c, rest, context, say_line)) return;
 
     // The rest name a view first.
@@ -3387,6 +3515,7 @@ static void run(char *line) {
             if (notched && !(mods & 16) && a_mouse()) gdk_event_set_source_device(e, a_mouse());
             v = under(v, x);
             x -= left_of(v);
+            if ((mods & 4) && !(mods & 16)) { gdk_event_free(e); turn_wheel(v, x, y, dy); return; }
             e->scroll.time = now(); e->scroll.x = e->scroll.x_root = (double)x / dense; e->scroll.y = e->scroll.y_root = (double)y / dense;
             e->scroll.direction = GDK_SCROLL_SMOOTH; e->scroll.state = mods;
             // Fingers on the screen say how far in tenths of dots, and WebKit goes further for a notch the taller

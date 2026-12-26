@@ -20,6 +20,12 @@ cp "$browser" "$app/platelet"
 cp "$wgpu" "$app/lib/libwgpu_native.so"
 cp "$src/AppRun" "$src/platelet.desktop" "$src/platelet.svg" "$app/"
 for f in run.sh platelet-webkit platelet-vault platelet-push platelet-key platelet-cage ext.js modules-all.js dark-all.js sponsor.js tube.js store.js tools.js ads.js typed.js gpu.js pip.js pip-page.js film.js motion.js keys.js keyrelay.js guard.js fonts.sh push.sh default.sh; do cp "$engine/$f" "$app/engine/"; done
+# The engine for ordinary pages is a program of its own under the GPL. Its source goes along with every release.
+if [ -x "$engine/hemo" ]; then
+    cp "$engine/hemo" "$src/../engine/swift.sh" "$app/engine/"
+    mkdir -p "$app/licences/hemoglobin"
+    cp "$engine/hemoglobin/"* "$app/licences/hemoglobin/"
+else echo "no Hemoglobin here: ordinary pages open in the full engine" >&2; fi
 mkdir -p "$app/engine/media"
 cp /usr/bin/xdg-dbus-proxy "$app/engine/"
 cp "$engine/media/main.js" "$engine/media/push.js" "$engine/media/where.js" "$engine/media/speller.js" "$engine/media/page.js" "$engine/media/caret.js" "$engine/media/passkeys.js" "$engine/media/guard.js" "$engine/media/guard-page.js" "$engine/media/package.json" "$engine/media/run.sh" "$app/engine/media/"

@@ -412,16 +412,19 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                 hover_bg: .Some(platelet.theme.state(bg, s.on_surface, if active { 0.0 } else { 0.08 }))
             })
             let title = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
-            v.row_ix(a.tabs[i].id, ui.Box { w: .Fixed(if a.tabs[i].pinned { 48.0 } else { each }), h: .Fixed(a.top_h() - 6.0), gap: 8.0, align: .Center, style: st, pad: ui.Insets { left: if a.tabs[i].pinned { 14.0 } else { 12.0 }, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+            v.col_ix(a.tabs[i].id, ui.Box { w: .Fixed(if a.tabs[i].pinned { 48.0 } else { each }), h: .Fixed(a.top_h() - 6.0), style: st }) { mut v =>
                 v.on_click(.Pick { ix: i })
-                face(a, mut v, s, i)
-                if a.tabs[i].pinned { return }
-                let loud = a.tabs[i].loud || a.tabs[i].muted
-                let short = fit(mut v, a.tabs[i].title, each - if loud { 128.0 } else { 94.0 }, ui.Font.sized(13.0, ui.FACE_MEDIUM))
-                if each > 110.0 { v.text_box("t", short, .Fixed(each - if loud { 118.0 } else { 84.0 }), .Fixed(18.0), title) }
-                v.space()
-                if loud && each > 110.0 { icon_button(mut v, s, "loud", if a.tabs[i].muted { Icon.Quiet } else { Icon.Loud }, 26.0, true, bg, .Mute { ix: i }) }
-                if active || each > 90.0 { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }) }
+                v.row("in", ui.Box { h: .Fixed(a.top_h() - 6.0 - LOAD_LINE), gap: 8.0, align: .Center, pad: ui.Insets { left: if a.tabs[i].pinned { 14.0 } else { 12.0 }, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                    face(a, mut v, s, i)
+                    if a.tabs[i].pinned { return }
+                    let loud = a.tabs[i].loud || a.tabs[i].muted
+                    let short = fit(mut v, a.tabs[i].title, each - if loud { 128.0 } else { 94.0 }, ui.Font.sized(13.0, ui.FACE_MEDIUM))
+                    if each > 110.0 { v.text_box("t", short, .Fixed(each - if loud { 118.0 } else { 84.0 }), .Fixed(18.0), title) }
+                    v.space()
+                    if loud && each > 110.0 { icon_button(mut v, s, "loud", if a.tabs[i].muted { Icon.Quiet } else { Icon.Loud }, 26.0, true, bg, .Mute { ix: i }) }
+                    if active || each > 90.0 { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }) }
+                }
+                load_line(a, mut v, s, i, if a.tabs[i].pinned { 48.0 } else { each })
             }
             speak_tab(a, mut v, i)
             v.on_input { move e => tab_input(e, i) }
@@ -465,14 +468,17 @@ fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                     v.row_ix(a.tabs[i].id, ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: st }) { mut v => face(a, mut v, s, i) }
                     v.on_click(.Pick { ix: i })
                 } else {
-                    v.row_ix(a.tabs[i].id, ui.Box { w: .Fixed(w - 16.0), h: .Fixed(h), align: .Center, gap: 10.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
+                    v.col_ix(a.tabs[i].id, ui.Box { w: .Fixed(w - 16.0), h: .Fixed(h), style: st }) { mut v =>
                         v.on_click(.Pick { ix: i })
-                        face(a, mut v, s, i)
-                        let loud = a.tabs[i].loud || a.tabs[i].muted
-                        v.text_box("t", fit(mut v, title, w - if loud { 152.0 } else { 114.0 }, ui.Font.sized(13.0, ui.FACE_MEDIUM)), .Fixed(w - if loud { 142.0 } else { 104.0 }), .Fixed(18.0), v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
-                        v.space()
-                        if loud { icon_button(mut v, s, "loud", if a.tabs[i].muted { Icon.Quiet } else { Icon.Loud }, 26.0, true, bg, .Mute { ix: i }) }
-                        if a.tabs[i].pinned { v.canvas_static("pin", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Pin, ink) } } else { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }) }
+                        v.row("in", ui.Box { h: .Fixed(h - LOAD_LINE), align: .Center, gap: 10.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                            face(a, mut v, s, i)
+                            let loud = a.tabs[i].loud || a.tabs[i].muted
+                            v.text_box("t", fit(mut v, title, w - if loud { 152.0 } else { 114.0 }, ui.Font.sized(13.0, ui.FACE_MEDIUM)), .Fixed(w - if loud { 142.0 } else { 104.0 }), .Fixed(18.0), v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) }))
+                            v.space()
+                            if loud { icon_button(mut v, s, "loud", if a.tabs[i].muted { Icon.Quiet } else { Icon.Loud }, 26.0, true, bg, .Mute { ix: i }) }
+                            if a.tabs[i].pinned { v.canvas_static("pin", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Pin, ink) } } else { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }) }
+                        }
+                        load_line(a, mut v, s, i, w - 16.0)
                     }
                 }
                 speak_tab(a, mut v, i)
@@ -579,7 +585,7 @@ fn toolbar(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 v.on_key(.Up, ui.Mods {}, .HintMove { down: false })
                 // The first click goes here and selects everything; the ones after it reach the field.
                 if !a.editing {
-                    v.row("open", ui.Box { h: .Fixed(30.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v => {} }
+                    v.row("open", ui.Box { h: .Fixed(30.0), align: .Center, style: v.style(ui.Style { bg: .Some(if a.omni.value.is_empty() { ui.Color.clear() } else { s.surface_container_high }), clip_children: true }) }) { mut v => spelled(mut v, s, a.omni.value) }
                     v.on_click(.FocusBar)
                     // The field below is what a screen reader should find here.
                     v.decorative()
@@ -589,14 +595,47 @@ fn toolbar(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
                 let on = a.marked(a.tabs[a.active].url)
                 icon_button(mut v, s, "star", if on { Icon.Marked } else { Icon.Star }, 32.0, true, s.surface_container_high, .Mark)
             }
+            if a.zoom != 1.0 && platelet.url.own(a.tabs[a.active].url) is .None { zoom_chip(a, mut v, s) }
             if a.style.engine_chip && platelet.url.own(a.tabs[a.active].url) is .None && !platelet.url.blood(a.tabs[a.active].url) && !(a.helper is .Missing) { engine_chip(mut v, s, a.tabs[a.active].full && !a.tabs[a.active].swift, a.tabs[a.active].media) }
         }
         if a.steered() { steer_chip(a, mut v, s) }
         if a.little { tonal(mut v, s, "keep", "Keep as tab", 120.0, .KeepLittle); return }
         if roomy && a.style.theme_button { icon_button(mut v, s, "theme", if a.dark { Icon.Sun } else { Icon.Moon }, k, true, s.surface, .Theme) }
         if roomy && a.style.side_button { icon_button(mut v, s, "side", .Chat, k, true, if a.aside.open { s.secondary_container } else { s.surface }, .Aside { what: .Toggle }) }
-        icon_button(mut v, s, "extras", .Tune, k, true, if a.panel { s.secondary_container } else { s.surface }, .Panel)
+        icon_button(mut v, s, "extras", .Tune, k, true, if a.main_menu || a.panel { s.secondary_container } else { s.surface }, if a.panel { .Panel } else { .MainMenu })
     }
+}
+
+/// An address with the part standing out that says whose page it is, so that nobody is fooled by the rest.
+fn spelled(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, url: str) {
+    if url.is_empty() { return }
+    let (from, to) = owner_in(url)
+    let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+    // Very long ones run out of the field anyway.
+    let end = std.num.min<u64>(url.len(), to + 300)
+    while end < url.len() && url.byte(end) & 0xC0 == 0x80 { end += 1 }
+    for (key, part, ink) in [("a", url[0..from].clone(), s.on_surface_variant), ("b", url[from..to].clone(), s.on_surface), ("c", url[to..end].clone(), s.on_surface_variant)] {
+        if part.is_empty() { continue }
+        let face = if key == "b" { ui.Font.sized(15.0, ui.FACE_SEMIBOLD) } else { font }
+        v.text_box(key, part.clone(), .Fixed(v.measure_text(part, face) + 1.0), .Fixed(20.0), v.style(ui.Style { color: .Some(ink), font: face }))
+    }
+}
+
+/// Where the domain that somebody registered stands in an address, as bytes from and to.
+pub fn owner_in(url: str) -> (u64, u64) {
+    if !(url.starts_with("https://") || url.starts_with("http://") || platelet.url.blood(url)) { return (0, url.len()) }
+    let start = (url.find("://") ?? return (0, url.len())) + 3
+    let rest = url[start..].clone()
+    let ends = rest.len()
+    for mark in ["/", "?", "#"] { ends = std.num.min<u64>(ends, rest.find(mark) ?? ends) }
+    // Whatever stands before an @ is a name to sign in with, and no part of the host.
+    let skip = if rest[0..ends].contains("@") { (rest[0..ends].rfind("@") ?? 0) + 1 } else { 0 }
+    let host = platelet.url.host("${url[0..start]}${rest[skip..]}")
+    if host.is_empty() { return (0, url.len()) }
+    let site = platelet.hosts.site(host)
+    let here = rest[skip..ends].find(host) ?? return (0, url.len())
+    let to = start + skip + here + host.len()
+    (to - site.len(), to)
 }
 
 /// What the start of the address says: a lock, or a warning that others can read along.
@@ -644,6 +683,21 @@ fn steer_chip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
     v.describe_as(.Button, "${a.steer_name()}, ${if on { "connected" } else { "not ready" }}", 0u8)
 }
 
+/// How large the page is shown, when that is not as usual; a click puts it right.
+fn zoom_chip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let (bg, ink) = (s.secondary_container, s.on_secondary_container)
+    let st = v.style(ui.Style {
+        bg: .Some(bg), radius: s.pill(), hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)), pressed_bg: .Some(platelet.theme.state(bg, ink, 0.12))
+    })
+    let now = "${(a.zoom * 100.0 + 0.5).to_u32()} %"
+    v.row("zoom", ui.Box { w: .Fixed(58.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("t", now, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }))
+    }
+    v.on_click(.Zoom { by: 0.0 })
+    v.describe_as(.Button, "The page is shown at $now. Back to 100 %", 0u8)
+    v.spacer("zoom-gap", .Fixed(6.0), .Fixed(1.0))
+}
+
 /// Names the engine showing the page; a click switches this site to the other one.
 fn engine_chip(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, full: bool, media: bool) {
     let bg = if full { s.secondary_container } else { s.surface }
@@ -661,8 +715,23 @@ fn engine_chip(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, ful
 
 fn busy(a: platelet.state.App) -> bool { a.pending > 0 || (a.status is .Web && a.tabs[a.active].percent < 100) }
 
-/// The Material linear progress line, filled as far as the page has loaded.
+const LOAD_LINE: f32 = 3.0
+
+/// The line at the bottom of a tab, filled as far as its page has loaded.
+fn load_line(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64, wide: f32) {
+    let here = i == a.active
+    let t = a.tabs[i]
+    let busy = if here { busy(a) } else { t.live && t.percent < 100 }
+    let share: f32 = if !busy { 0.0 } else if !here || a.status is .Web { t.percent.to_f32() / 100.0 } else if a.status is .Loading { 0.35 } else { 0.85 }
+    v.row("load", ui.Box { h: .Fixed(LOAD_LINE) }) { mut v =>
+        if !busy { return }
+        v.rect("fill", ui.Box { w: .Fixed(wide * share), h: .Fill, style: v.style(ui.Style { bg: .Some(s.primary), radius: s.pill() }) })
+    }
+}
+
+/// The same below the address, for windows that show no tabs.
 fn progress(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    if !a.little && !a.slim() { return }
     let busy = busy(a)
     v.row("busy", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(if busy { s.secondary_container } else { s.surface }) }) }) { mut v =>
         if busy {
@@ -1355,6 +1424,7 @@ fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
         let ads = if x.updating { "Fetching filter lists…".clone() } else if !x.why.is_empty() { x.why.clone() } else if x.rules > 0 { "${x.rules} rules" } else { "Lists load with the first full page".clone() }
         setting(mut v, s, "block", "Block ads and trackers", ads, x.block, extra_row(s, 0, .Shield, 8, wide), .Block)
         setting(mut v, s, "dark", "Dark mode everywhere", "Darkens sites that are not dark", x.dark, extra_row(s, 1, .Moon, 4, wide), .DarkPages)
+        if x.dark && wide { setting(mut v, s, "dark-apps", "Dark mode in heavy web apps", "Google Docs, Discord and the like. Makes them about a third slower", x.dark_apps, extra_row(s, 1, .Moon, 6, wide), .DarkApps) }
         setting(mut v, s, "clean", "Clean links", "Drops tracking tags from addresses", x.clean, extra_row(s, 2, .Link, 6, wide), .Clean)
         setting(mut v, s, "sponsor", "SponsorBlock", "Skips sponsored parts on YouTube", x.sponsor, extra_row(s, 3, .Skip, 10, wide), .Sponsor)
         setting(mut v, s, "tube", "Calmer YouTube", "Choose what it takes away", x.tube, extra_row(s, 4, .Play, 8, wide), .Tube)
@@ -2257,10 +2327,13 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
         if a.has_picked() { v.key(.Char { ch: 'c' }, ctrl, .CopyPicked) }
         v.key(.Char { ch: 't' }, ctrl, .NewTab)
         v.key(.Char { ch: 'n' }, ctrl, .NewWindow)
+        v.key(.Char { ch: 'o' }, ctrl, .AskFile)
         v.key(.Char { ch: 'w' }, ctrl, .CloseActive)
         v.key(.Char { ch: 'r' }, ctrl, .Reload)
         v.key(.Char { ch: '=' }, ctrl, .Zoom { by: 0.1 })
         v.key(.Char { ch: '+' }, ctrl, .Zoom { by: 0.1 })
+        // Where the plus needs Shift, as on American keyboards.
+        v.key(.Char { ch: '+' }, ui.Mods { cmd: true, shift: true }, .Zoom { by: 0.1 })
         v.key(.Char { ch: '-' }, ctrl, .Zoom { by: -0.1 })
         v.key(.Char { ch: '0' }, ctrl, .Zoom { by: 0.0 })
         v.key(.F { n: 5 }, none, .Reload)

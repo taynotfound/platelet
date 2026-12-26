@@ -991,6 +991,20 @@ static void find(const char *home, const char *config) {
     if (down) look_in(down, 1, &left);
 }
 
+// The cookies in WebKit's own file, a line for each as webkit.c tells them: for the engine of ordinary pages, when it is new here.
+static void jar(const char *file) {
+    sqlite3 *d = db_borrow(file);
+    sqlite3_stmt *s = NULL;
+    if (d && sqlite3_prepare_v2(d, "SELECT host, path, name, value, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies", -1, &s, NULL) == SQLITE_OK) while (sqlite3_step(s) == SQLITE_ROW) {
+        const char *t[4];
+        bool good = true;
+        for (int i = 0; i < 4; i++) { t[i] = (const char *)sqlite3_column_text(s, i); if (!t[i] || strpbrk(t[i], "\t\n\r")) good = false; }
+        if (good) fprintf(out, "%s\t%s\t%s\t%s\t%lld\t%d\t%d\t%d\n", t[0], t[1], t[2], t[3], (long long)sqlite3_column_int64(s, 4), sqlite3_column_int(s, 5), sqlite3_column_int(s, 6), sqlite3_column_int(s, 7));
+    }
+    sqlite3_finalize(s);
+    sqlite3_close(d);
+}
+
 int move_main(int argc, char **argv) {
     // argv: program, "move", what to do, HOME, CONFIG and the rest
     if (argc < 6) return 2;
@@ -1002,6 +1016,7 @@ int move_main(int argc, char **argv) {
     if (!out) return 1;
     groups = g_ptr_array_new_with_free_func(free_group);
     if (!strcmp(argv[2], "find") && argc == 6) find(argv[3], argv[4]);
+    else if (!strcmp(argv[2], "jar") && argc == 6) jar(argv[3]);
     else if (!strcmp(argv[2], "file") && argc == 6) bring_file(argv[4]);
     else if (!strcmp(argv[2], "bring") && argc == 8) {
         GPtrArray *all = places_find(argv[3], argv[4]);

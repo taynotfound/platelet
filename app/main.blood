@@ -209,6 +209,8 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platele
     if a.media_wake >= 0 { sh.fd(a.media_wake, .MediaWire) }
     if a.swift.wake >= 0 { sh.fd(a.swift.wake, .SwiftWire) }
     if a.push.wake >= 0 { sh.fd(a.push.wake, .PushWire) }
+    // Keys reach the page as soon as it is there, not when something else happens.
+    if a.to_page && a.page_ready() && !a.editing && !a.deck.open { sh.every("page", std.time.millis(5), .Tick) }
     if a.find.seeks > 0 { sh.every("seek", std.time.millis(50), .FindSeek) }
     if a.glide != 0.0 { sh.every("glide", std.time.millis(8), .GlideTick) }
     if a.auto.on && !a.auto.ending { sh.every("auto", std.time.millis(16), .AutoTick) }
@@ -358,6 +360,8 @@ fn trade_swift(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
     }
     if move got is .Some(lines) { for line in lines { if event(mut a, mut r, mut l, line) { changed = true } } }
     a.swift_settings()
+    // It waits for the cookies.
+    if a.swift.bare { return changed }
     l.send_all(move std.mem.take(mut a.swift.out))
     changed
 }
@@ -732,7 +736,11 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     if own && !a.media_version.is_empty() && a.media_version != platelet.chores.MEDIA_VERSION { a.media_new = .Old }
     let calls = std.sys.Fs.exists("${std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder}/electron") catch { _ => false }
     if calls { a.media = .Off }
-    if std.sys.Fs.exists("$engine/hemo") catch { _ => false } { a.swift.state = .Off }
+    if std.sys.Fs.exists("$engine/hemo") catch { _ => false } {
+        a.swift.state = .Off
+        a.swift.jar = "$data/$place/webkit/cookies.sqlite"
+        a.swift.bare = !(std.sys.Fs.exists("$data/$place/swift-in") catch { _ => false })
+    }
     let there = std.sys.Fs.exists("$engine/run.sh") catch { _ => false }
     if !there { a.helper = .Missing }
 }
@@ -914,6 +922,10 @@ pub fn main() -> u8 {
             if app { start = args[1].clone(); little = true }
             if wm { start = if args.len() > 1 { args[1].clone() } else { "" }; little = false }
             if tab || start == "--little" { start = if args.len() > 1 { args[1].clone() } else { "" } }
+            // A file beside the one who typed its name, as in `platelet page.html`. The Platelet that runs may stand elsewhere.
+            if !start.is_empty() && !start.starts_with("/") && !start.starts_with("-") && !start.contains(":") && (std.sys.Fs.exists(start) catch { _ => false }) && !(std.sys.Fs.exists("$start/.") catch { _ => false }) {
+                start = "${std.sys.Env.var("PWD") ?? "."}/$start"
+            }
             if start.is_empty() { little = false }
             if !little && hand_over(door, "open ${if start.is_empty() { platelet.url.HOME } else { start }}") { return 0 }
         }

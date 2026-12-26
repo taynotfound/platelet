@@ -13,6 +13,8 @@
 #include "third_party/cursor-shape-v1-client-protocol.h"
 #include "third_party/fractional-scale-v1-client-protocol.h"
 #include "third_party/viewporter-client-protocol.h"
+#include "third_party/xdg-toplevel-icon-v1-client-protocol.h"
+#include "app_icon.h"
 #if UI_LINUX_HAS_TEXT_INPUT
 #include "third_party/text-input-unstable-v3-client-protocol.h"
 #endif
@@ -141,6 +143,8 @@ typedef struct LinuxShell {
     int32_t               wl_buffer_scale;
     // Scales between whole numbers: the window is drawn at just that many dots, and the viewport tells its size.
     struct wp_viewporter                    *port_mgr;
+    struct xdg_toplevel_icon_manager_v1     *icon_mgr;
+    struct wl_shm                           *shm;
     struct wp_viewport                      *port;
     struct wp_fractional_scale_manager_v1   *frac_mgr;
     struct wp_fractional_scale_v1           *frac;
