@@ -54,7 +54,7 @@ cp /usr/share/glib-2.0/schemas/org.gtk.Settings.*.xml "$root/share/glib-2.0/sche
 glib-compile-schemas "$root/share/glib-2.0/schemas"
 
 # Belongs to the system it runs on: the C library, graphics drivers, and what those load themselves.
-skip='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libanl|libstdc\+\+|libgcc_s|libGL|libGLX|libGLdispatch|libOpenGL|libEGL|libGLESv2|libgbm|libdrm|libvulkan|libX11|libX11-xcb|libxcb|libxcb-dri3|libxcb-dri2|libwayland-client|libwayland-egl|libwayland-server|libwayland-cursor|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libasound|libcom_err|libgpg-error)\.so'
+skip='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libanl|libstdc\+\+|libgcc_s|libGL|libGLX|libGLdispatch|libOpenGL|libEGL|libGLESv2|libgbm|libdrm|libvulkan|libX11|libX11-xcb|libxcb|libxcb-dri3|libxcb-dri2|libwayland-client|libfontconfig|libfreetype|libharfbuzz|libexpat|libz|libasound|libcom_err|libgpg-error)\.so'
 gather() {
     into=$1; shift
     for f in "$@"; do LD_LIBRARY_PATH="$libs:$app/lib:$from" ldd "$f"; done | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u | while read -r lib; do

@@ -405,7 +405,9 @@ tree, so use a copy and never your system's own. Start Platelet with `PLATELET_E
     pack/appimage.sh BROWSER ENGINE_FOLDER WGPU_LIBRARY APPIMAGETOOL RUNTIME OUT
 
 `ENGINE_FOLDER` is what `engine/build.sh` made, plus the `.js` and `.sh` files of `engine/`, `engine/media/`, and a link
-`usr` to the WebKit tree. The result needs a glibc at least as new as the one it was packed on. A program built by hand
+`usr` to the WebKit tree. The result needs a glibc at least as new as the one it was packed on. It takes the graphics
+libraries from the system: libEGL, libgbm, libdrm, Vulkan or OpenGL, and libX11 or libwayland-client. `pack/check.py` opens pages
+with the finished file; run it on a computer without the build dependencies. A program built by hand
 remembers the folders it found its libraries in: before handing one to somebody else, build it where those paths say
 nothing about you.
 
