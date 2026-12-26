@@ -1128,11 +1128,15 @@ fn vault(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
                     let l = a.vault.found[i]
                     let bg = s.surface_container
                     let st = v.style(ui.Style { bg: .Some(bg), radius: s.r(12.0), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) })
-                    v.col_ix(i, ui.Box { h: .Fixed(56.0), justify: .Center, gap: 2.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
-                        v.text("n", fit(mut v, l.name, 280.0, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
-                        v.text("u", fit(mut v, l.user, 280.0, ui.Font.sized(12.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface_variant), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+                    let wide = if l.code { 204.0 } else { 280.0 }
+                    v.row_ix(i, ui.Box { h: .Fixed(56.0), gap: 8.0, align: .Center }) { mut v =>
+                        v.col("fill", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+                            v.text("n", fit(mut v, l.name, wide, ui.Font.sized(15.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+                            v.text("u", fit(mut v, l.user, wide, ui.Font.sized(12.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface_variant), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+                        }
+                        v.on_click(.Fill { ix: i })
+                        if l.code { tonal(mut v, s, "code", "Code", 72.0, .OneTime { ix: i }) }
                     }
-                    v.on_click(.Fill { ix: i })
                 }
                 tonal(mut v, s, "lock", "Lock", 80.0, .VaultLock)
             }

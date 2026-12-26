@@ -1,7 +1,8 @@
 /// Slow work beside page loads: the engine process, ad lists, Bitwarden and saved settings.
 namespace platelet.chores
 
-pub struct Login { pub name: str, pub user: str, pub pass: str }
+/// `code` says that Bitwarden has one-time codes for it too.
+pub struct Login { pub name: str, pub user: str, pub pass: str, pub code: bool = false }
 
 pub enum Vault {
     SignedOut
@@ -17,6 +18,8 @@ pub struct Account { pub server: str, pub email: str, pub password: str, pub cod
 pub enum Ask {
     Unlock { account: Account }
     Find { host: str }
+    /// The one-time code of a sign-in that was found for `host`.
+    OneTime { host: str, name: str, user: str }
     /// Is this sign-in in the vault already?
     Offer { login: Login }
     /// Puts it there. `name` is the site.
@@ -122,6 +125,8 @@ pub enum Done {
     Logins { host: str, found: Vec<Login> }
     /// "new", "known" or "changed".
     Offered { login: Login, word: str }
+    /// "" if there is none.
+    OneTime { code: str }
     Kept { host: str, why: str }
     Passkey { seq: u64, lines: Vec<str> }
     AddonFound { addon: Addon }
@@ -513,8 +518,8 @@ pub fn signed_in(line: str) -> Done {
 pub fn login_of(line: str) -> Option<Login> {
     if !line.starts_with("login ") { return .None }
     let p = parts(line[6..line.len()].clone())
-    if p.len() != 3 { return .None }
-    .Some(Login { name: platelet.web.unescape(p[0]), user: platelet.web.unescape(p[1]), pass: platelet.web.unescape(p[2]) })
+    if p.len() != 3 && p.len() != 4 { return .None }
+    .Some(Login { name: platelet.web.unescape(p[0]), user: platelet.web.unescape(p[1]), pass: platelet.web.unescape(p[2]), code: p.len() == 4 && p[3] == "1" })
 }
 
 fn sealed(l: Login) -> str { "${platelet.web.escape(l.name)}\t${platelet.web.escape(l.user)}\t${platelet.web.escape(l.pass)}" }
@@ -550,9 +555,14 @@ fn session(program: str, mut way: str, move first: Account, asks: std.sync.Chann
                 let found: Vec<Login> = []
                 while answer(mut p, mut unread) is .Some(l) {
                     if l == "end" { break }
-                    if login_of(l) is .Some(one) { found.push(Login { name: one.name.clone(), user: one.user.clone(), pass: one.pass.clone() }) }
+                    if login_of(l) is .Some(one) { found.push(Login { name: one.name.clone(), user: one.user.clone(), pass: one.pass.clone(), code: one.code }) }
                 }
                 going = done.try_send(.Logins { host: host.clone(), found: move found }) is .Ok(_)
+            }
+            .OneTime { host, name, user } => {
+                p.write_all(std.bytes.of_str("code ${platelet.web.escape(host)}\t${platelet.web.escape(name)}\t${platelet.web.escape(user)}\n")) catch { _ => {} }
+                let l = answer(mut p, mut unread) ?? ""
+                going = done.try_send(.OneTime { code: if l.starts_with("code ") { l[5..l.len()].clone() } else { "" } }) is .Ok(_)
             }
             .Offer { login } => {
                 p.write_all(std.bytes.of_str("offer ${sealed(login)}\n")) catch { _ => {} }
@@ -607,6 +617,7 @@ pub fn vault(program: str, asks: std.sync.Channel<Ask>, done: std.sync.Channel<D
                 if !session(program, mut way, move first, asks, done) { return }
             }
             .Find { host } => { if done.try_send(.Logins { host: host.clone(), found: [] }) is .Err(_) { return } }
+            .OneTime { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Offer { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Keep { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Passkey { seq, .. } => { if done.try_send(.Passkey { seq, lines: ["error The vault is locked.".clone()] }) is .Err(_) { return } }

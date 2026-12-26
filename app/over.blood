@@ -26,6 +26,18 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
         }
         return
     }
+    if a.code_offered() && a.vault.coded is .Some(c) {
+        sheet(mut v, s, "coded", top, left) { mut v =>
+            words(mut v, "t", "Copy the one-time code?", 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+            note(mut v, s, "n", fit(mut v, if c.user.is_empty() { c.name.clone() } else { "${c.user} on ${c.name}" }, 400.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+            note(mut v, s, "w", "If the site asks for one next, paste it there. It leaves the clipboard after ${platelet.state.CODE_STAYS} seconds.")
+            v.row("both", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                filled(mut v, s, "yes", "Copy code", 120.0, .OneTimeNow { yes: true })
+                tonal(mut v, s, "no", "Not now", 88.0, .OneTimeNow { yes: false })
+            }
+        }
+        return
+    }
     if a.guard.card { site_sheet(a, mut v, s, top, left); return }
     if a.steer.card && a.steered() { steer_card(a, mut v, s, top, left); return }
     if a.offer is .Open || a.offer is .Busy || a.offer is .Failed { .. } { media_card(a, mut v, s, top, left) }

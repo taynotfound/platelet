@@ -173,6 +173,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<ui.app.Main, platelet.state
     // Looks after sleeping tabs and unsaved history.
     sh.every("chores", std.time.seconds(20), .Tick)
     if a.scripted { sh.every("script", std.time.millis(40), .Tick) }
+    if a.lent_until > 0 { sh.every("lent", std.time.seconds(1), .Tick) }
     if a.past.waiting { sh.every("keep", std.time.seconds(1), .Tick) }
     if a.aside.dirty || a.aside.want is .Some(_) || !a.aside.hand.is_empty() || (a.aside.live && !a.aside.open) { sh.every("side", std.time.seconds(1), .Tick) }
     if a.readers.len() > 0 { sh.every("readers", std.time.seconds(1), .Tick) }
@@ -496,6 +497,11 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
         let _ = r.with_window(ui.app.MAIN) { mut sh => done = sh.clipboard_write(text) }
         if !done { a.toast = "The clipboard could not be reached."; changed = true }
         a.copy = .None
+    }
+    if a.lent_until > 0 && a.now >= a.lent_until {
+        let there = ""
+        let _ = r.with_window(ui.app.MAIN) { mut sh => there = sh.clipboard_read() ?? "" }
+        if a.take_back(there) { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.clipboard_write("") } }
     }
     if a.paste_look {
         a.paste_look = false

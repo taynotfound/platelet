@@ -5,14 +5,23 @@
 usage: vault_test.py PLATELET_VAULT [ARGON2_KEY_HEX]
 ARGON2_KEY_HEX is Argon2id(password, sha256(email), t=3, m=64 MiB, p=4, 32 bytes) from another tool.
 """
-import base64, hashlib, hmac, http.server, json, os, subprocess, sys, tempfile, threading, urllib.parse
+import base64, hashlib, hmac, http.server, json, os, subprocess, sys, tempfile, threading, time, urllib.parse
 from cryptography.hazmat.primitives import hashes, padding, serialization
 from cryptography.hazmat.primitives.asymmetric import padding as rsa_padding, rsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 
 EMAIL, PASSWORD = "me@example.com", "corr\\ect hörse"
+OTP = "otpauth://totp/Shop:me?secret=JBSWY3DPEHPK3PXP&issuer=Shop&algorithm=SHA256&digits=8&period=60"
 b64 = lambda b: base64.b64encode(b).decode()
+
+
+def one_time(how, digits, period, steam=False):
+    """What RFC 6238 gives for the secret above, now."""
+    d = hmac.new(base64.b32decode("JBSWY3DPEHPK3PXP"), int(time.time() // period).to_bytes(8, "big"), how).digest()
+    v = int.from_bytes(d[d[-1] & 15:][:4], "big") & 0x7fffffff
+    if steam: return "".join("23456789BCDFGHJKMNPQRTVWXY"[v // 26 ** i % 26] for i in range(5))
+    return str(v % 10 ** digits).zfill(digits)
 
 
 def seal(data, key):
@@ -33,7 +42,7 @@ def unseal(text, key):
     return (un.update(dec.update(ct) + dec.finalize()) + un.finalize()).decode()
 
 
-def account(argon):
+def account(argon, coded=False):
     if argon:
         master, pre = argon, {"kdf": 1, "kdfIterations": 3, "kdfMemory": 64, "kdfParallelism": 4}
     else:
@@ -44,9 +53,9 @@ def account(argon):
     der = pair.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
     oaep = rsa_padding.OAEP(rsa_padding.MGF1(hashes.SHA1()), hashes.SHA1(), None)
 
-    def login(name, user_name, password, uri, with_key, match=None, **more):
+    def login(name, user_name, password, uri, with_key, match=None, totp=None, **more):
         return {"type": 1, "name": seal(name, with_key), "login": {"username": seal(user_name, with_key), "password": seal(password, with_key),
-                "uris": [{"uri": seal(uri, with_key), "match": match}]}, **more}
+                "totp": totp and seal(totp, with_key), "uris": [{"uri": seal(uri, with_key), "match": match}]}, **more}
 
     broken = login("Tampered", "x", "x", "https://example.com", user)
     broken["login"]["password"] = seal("evil", os.urandom(64))
@@ -60,6 +69,13 @@ def account(argon):
                 login("Never", "n", "n", "https://example.com", user, match=5),
                 login("Elsewhere", "e", "e", "https://example.org", user),
                 {"type": 2, "name": seal("Note", user)}, broken]}
+    if coded:
+        sync["ciphers"] += [
+            login("Coded", "c", "c", "https://coded.example", user, totp=OTP),
+            login("Bare", "b", "b", "https://coded.example", user, totp="jbsw y3dp-ehpk 3pxp"),
+            login("Steam", "s", "s", "https://coded.example", user, totp="steam://JBSWY3DPEHPK3PXP"),
+            login("Counts", "n", "n", "https://coded.example", user, totp="otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP&counter=1"),
+            login("Broken", "x", "x", "https://coded.example", user, totp="not a secret!")]
     return {"hash": b64(hashlib.pbkdf2_hmac("sha256", master, PASSWORD.encode(), 1)), "pre": pre, "sync": sync,
             "key": seal(user, expand(b"enc") + expand(b"mac")), "two": False, "seen": [], "user": user}
 
@@ -129,13 +145,22 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 port = server.server_port
 with tempfile.TemporaryDirectory() as home:
-    server.account = a = account(None)
+    server.account = a = account(None, True)
     v = Vault(home)
     check("wrong password", v.login(port, "nope"), "error Username or password is incorrect.")
-    check("sign in", v.login(port), "open 7")
+    check("sign in", v.login(port), "open 12")
     check("the password never leaves", any("rse" in urllib.parse.unquote(s) for s in a["seen"]), False)
     check("logins for a page", v.find("login.example.com"), ["login Mail\tme\ttab\\there", "login Team\tteam\torg-pass", "login Own key\tk\titem-pass", "login Tampered\tx\t"])
     check("host rule", "login Host only\th\th" in v.find("other.example.com"), True)
+    check("logins with a code say so", v.find("coded.example")[0], "login Coded\tc\tc\t1")
+    for name, args in ("Coded\tc", ("sha256", 8, 60)), ("Bare\tb", ("sha1", 6, 30)), ("Steam\ts", ("sha1", 5, 30, True)):
+        # The time may step on between the two.
+        before = one_time(*args)
+        got = v.say(f"code coded.example\t{name}")
+        check("one-time code, " + name.split("\t")[0], got in ("code " + before, "code " + one_time(*args)), True)
+    for name in "Counts\tn", "Broken\tx", "Nobody\tc":
+        check("no code, " + name.split("\t")[0], v.say(f"code coded.example\t{name}"), "code ")
+    check("no code for another host", v.say("code coded.example.net\tCoded\tc"), "code ")
     check("no login for a lookalike", v.find("example.com.evil.net"), [])
     check("a login that is there", v.say("offer mail.example.com\tme\ttab\\there"), "known")
     check("another password", v.say("offer mail.example.com\tme\tother"), "changed")
@@ -148,8 +173,8 @@ with tempfile.TemporaryDirectory() as home:
     a["two"] = True
     check("second step", v.login(port), "code 0 your authenticator app")
     check("wrong code", v.login(port, code="1"), "code 0 your authenticator app")
-    check("right code", v.login(port, code="123456"), "open 7")
-    check("remembered device", Vault(home).login(port), "open 7")
+    check("right code", v.login(port, code="123456"), "open 12")
+    check("remembered device", Vault(home).login(port), "open 12")
     check("private state file", oct(os.stat(home + "/platelet/vault").st_mode & 0o777), "0o600")
     a["pre"] = {"kdf": 0, "kdfIterations": 1}
     check("weak key setting refused", v.login(port), "error The server asked for an unsafe key setting.")

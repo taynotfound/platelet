@@ -421,3 +421,31 @@ test "the version of WebKit is remembered, and nothing else passes for one" {
     a.accept_event(platelet.web.parse("version 1\tproxy x"))
     assert a.webkit == "2.52.6" && a.settings_text().contains("\nwebkit 2.52.6\n")
 }
+
+test "a one-time code is offered after filling, copied, and taken off the clipboard again" {
+    let a = App { helper: .On, now: 100 }
+    let c = ui.Cmds.new<Msg>()
+    a.vault.state = .Open
+    a.vault.host = "x.example"
+    a.vault.found.push(platelet.chores.Login { name: "x", user: "me", pass: "p", code: true })
+    a.status = .Web
+    a.update(.Fill { ix: 0 }, mut c)
+    assert a.code_offered()
+    a.now = 100 + CODE_OFFERED
+    assert !a.code_offered()
+    a.now = 110
+    a.update(.OneTimeNow { yes: true }, mut c)
+    assert !a.code_offered() && a.asks.len() == 1
+    a.accept_done(.OneTime { code: "123456" })
+    assert a.copy is .Some(x) && x == "123456" && a.lent_until == 110 + CODE_STAYS
+    assert a.take_back("123456") && a.lent_until == 0 && a.lent.is_empty()
+    // What was copied since then is the reader's.
+    a.update(.OneTime { ix: 0 }, mut c)
+    a.accept_done(.OneTime { code: "654321" })
+    assert !a.take_back("a recipe") && a.lent_until == 0
+    // A locked vault gives nothing away any more.
+    a.copy = .None
+    a.vault.state = .SignedOut
+    a.accept_done(.OneTime { code: "111111" })
+    assert a.copy is .None
+}

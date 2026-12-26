@@ -197,7 +197,16 @@ pub struct Vault {
     /// A sign-in that could be saved, and whether one with another password is there.
     pub fresh: Option<platelet.chores.Login> = Option<platelet.chores.Login>.None
     pub changed: bool = false
+    /// The sign-in that was just filled in and has a one-time code, which the site will want next.
+    pub coded: Option<Coded> = Option<Coded>.None
 }
+
+/// Offered in the tab `tab` until `until`.
+pub struct Coded { pub host: str, pub name: str, pub user: str, pub tab: u64, pub until: u64 }
+
+/// Seconds that a one-time code stays on the clipboard, and that one is offered after a sign-in.
+pub const CODE_STAYS: u64 = 30
+pub const CODE_OFFERED: u64 = 120
 
 @derive(Copy)
 pub struct Shown { pub id: ui.ImageId, pub size: platelet.layout.PictureSize }
@@ -246,6 +255,9 @@ pub struct App {
     pub pip: u64 = 0
     pub link: str = ""
     pub copy: Option<str> = Option.None
+    /// A code that is on the clipboard, and when it has to be gone from there. 0 is never.
+    pub lent: str = ""
+    pub lent_until: u64 = 0
     pub paste: bool = false
     pub sites: Vec<platelet.engine.Site> = []
     pub panel: bool = false
@@ -649,6 +661,10 @@ pub enum Msg {
     VaultEmail { change: ui.FieldChange }
     VaultCode { change: ui.FieldChange }
     Fill { ix: u64 }
+    /// Copies the one-time code of a login that was found.
+    OneTime { ix: u64 }
+    /// The same for the one that was just filled in, or not.
+    OneTimeNow { yes: bool }
     Idle
     ToastGone
     Wire
@@ -1164,6 +1180,19 @@ fn App.ask(mut a: App, move q: platelet.chores.Ask) {
     a.chores_due += 1
 }
 
+/// Whether the code of the sign-in just filled in is offered now.
+pub fn App.code_offered(a: App) -> bool {
+    a.vault.coded is .Some(c) && c.tab == a.tabs[a.active].id && a.now < c.until
+}
+
+/// Takes a lent code off the clipboard again, which holds `there` now. What was copied since then stays.
+pub fn App.take_back(mut a: App, there: str) -> bool {
+    let ours = !a.lent.is_empty() && there == a.lent
+    a.lent = ""
+    a.lent_until = 0
+    ours
+}
+
 /// Forgets the open vault. Only the address and server stay filled in.
 fn App.lock_vault(mut a: App) {
     let server = a.vault.server.value.clone()
@@ -1662,6 +1691,17 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if ix >= a.vault.found.len() || !(a.status is .Web) { return }
             let line = "fill ${a.tabs[a.active].id} ${a.vault.host}\t${platelet.web.escape(a.vault.found[ix].user)}\t${platelet.web.escape(a.vault.found[ix].pass)}"
             a.tell(line)
+            a.vault.coded = if a.vault.found[ix].code {
+                .Some(Coded { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone(), tab: a.tabs[a.active].id, until: a.now + CODE_OFFERED })
+            } else { .None }
+        }
+        .OneTime { ix } => {
+            if ix >= a.vault.found.len() || !a.vault.found[ix].code { return }
+            a.ask(.OneTime { host: a.vault.host.clone(), name: a.vault.found[ix].name.clone(), user: a.vault.found[ix].user.clone() })
+        }
+        .OneTimeNow { yes } => {
+            let c = std.mem.replace(mut a.vault.coded, Option<Coded>.None) ?? return
+            if yes { a.ask(.OneTime { host: c.host.clone(), name: c.name.clone(), user: c.user.clone() }) }
         }
         .AddonField { change } => { let _ = a.addons.field.apply_change(change) }
         .AddonFind { slug } => {
@@ -1906,6 +1946,15 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
             if a.helper is .On { a.out.push("vault-open ${bit(a.vault.state is .Open)}") }
             a.find_logins()
             a.passkey_vault()
+        }
+        .OneTime { code } => {
+            // The vault may have been locked in the meantime.
+            if !(a.vault.state is .Open) { return }
+            if code.is_empty() { a.toast = "Bitwarden has no usable code for this login."; return }
+            a.lent = code.clone()
+            a.lent_until = a.now + CODE_STAYS
+            a.copy = .Some(move code)
+            a.toast = "Code copied. It leaves the clipboard in $CODE_STAYS seconds."
         }
         .Offered { login, word } => {
             if word != "new" && word != "changed" { return }
