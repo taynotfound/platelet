@@ -1,6 +1,9 @@
 /**
  * Dark Reader v4.9.135
  * https://darkreader.org/
+ *
+ * Changed for Platelet: overrideInlineStyle measures all SVG shapes before it colours the first
+ * (queueSVGShape), as each colour set would make WebKit lay out the page anew for the next measurement.
  */
 
 (function (global, factory) {
@@ -6258,6 +6261,18 @@
         inlineStyleParents.clear();
         parentTeardownCounts = new WeakMap();
     }
+    let svgShapes = [];
+    function queueSVGShape(measure, paint) {
+        if (svgShapes.length === 0) {
+            queueMicrotask(() => {
+                const shapes = svgShapes;
+                svgShapes = [];
+                const sizes = shapes.map(([measure]) => measure());
+                shapes.forEach(([, paint], i) => paint(sizes[i]));
+            });
+        }
+        svgShapes.push([measure, paint]);
+    }
     function overrideInlineStyle(
         element,
         theme,
@@ -6476,40 +6491,51 @@
                 const value = element.getAttribute("fill");
                 if (value !== "none" && value !== "currentColor") {
                     if (!(element instanceof SVGTextElement)) {
-                        const handleSVGElement = () => {
-                            let isSVGSmall = false;
+                        // Not known yet, so what is there stays until the shape was measured.
+                        unsetProps.delete("fill");
+                        const measureShape = () => {
                             const root = getSVGElementRoot(element);
                             if (!root) {
-                                return;
+                                return null;
                             }
-                            if (svgRootSizeTestResults.has(root)) {
-                                isSVGSmall = svgRootSizeTestResults.get(root);
-                            } else {
+                            let isSVGSmall = svgRootSizeTestResults.get(root);
+                            if (isSVGSmall === undefined) {
                                 const svgBounds = root.getBoundingClientRect();
                                 isSVGSmall =
                                     svgBounds.width * svgBounds.height <=
                                     SMALL_SVG_THRESHOLD ** 2;
                                 svgRootSizeTestResults.set(root, isSVGSmall);
                             }
-                            let isBg;
                             if (isSVGSmall) {
-                                isBg = false;
-                            } else {
-                                const {width, height} =
-                                    element.getBoundingClientRect();
-                                isBg =
+                                return {isBg: false};
+                            }
+                            const {width, height} =
+                                element.getBoundingClientRect();
+                            return {
+                                isBg:
                                     width > SMALL_SVG_THRESHOLD ||
-                                    height > SMALL_SVG_THRESHOLD;
+                                    height > SMALL_SVG_THRESHOLD
+                            };
+                        };
+                        const paintShape = (size) => {
+                            if (!size || element.getAttribute("fill") !== value) {
+                                return;
                             }
                             overrideValue(
                                 "fill",
                                 "",
                                 "fill",
-                                isBg ? "background-color" : "color",
+                                size.isBg ? "background-color" : "color",
                                 value,
                                 value
                             );
+                            inlineStyleCache.set(
+                                element,
+                                getInlineStyleCacheKey(element, theme)
+                            );
                         };
+                        const handleSVGElement = () =>
+                            queueSVGShape(measureShape, paintShape);
                         if (isReadyStateComplete()) {
                             handleSVGElement();
                         } else {

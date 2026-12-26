@@ -5,13 +5,50 @@
 (() => {
     if (typeof plateletDark === "undefined" || !(document.documentElement instanceof HTMLElement)) return;
     const theme = { brightness: 100, contrast: 95, darkSchemeBackgroundColor: "#1a1110", darkSchemeTextColor: "#f1dfdc" };
+
+    // What Dark Reader watches the page with. A page that changes all the time would be held up by it at every
+    // change, so it hears of them together, after the next picture and ten times a second at most. New style
+    // sheets cannot wait: the page would be seen light for a moment.
+    const sheets = "style, link";
+    const urgent = records => records.some(r => r.target.localName === "style" ||
+        [...r.addedNodes].some(n => n.nodeType === 1 && (n.matches(sheets) || (n.firstElementChild && n.querySelector(sheets)))));
+    class Later extends MutationObserver {
+        #held = []; #due = false; #ran = 0; #run;
+        constructor(heard) {
+            super(records => {
+                for (const r of records) this.#held.push(r);
+                if (urgent(records)) this.#run(); else this.#wait();
+            });
+            this.#run = () => {
+                const records = this.#held;
+                this.#held = [];
+                this.#ran = performance.now();
+                if (records.length) heard(records, this);
+            };
+        }
+        #wait() {
+            if (this.#due) return;
+            this.#due = true;
+            let done = false;
+            const go = () => { if (done) return; done = true; this.#due = false; this.#run(); };
+            const rest = Math.max(0, 100 - (performance.now() - this.#ran));
+            requestAnimationFrame(() => setTimeout(go, rest));
+            setTimeout(go, 300); // pages that are not seen draw no pictures
+        }
+        disconnect() { this.#held = []; super.disconnect(); }
+        takeRecords() { const held = this.#held; this.#held = []; return held.concat(super.takeRecords()); }
+    }
+
     const darken = () => {
-        if (typeof DarkReader === "undefined") { plateletDark(); DarkReader.setFetchMethod(window.fetch); }
+        if (typeof DarkReader === "undefined") { plateletDark(Later); DarkReader.setFetchMethod(window.fetch); }
         if (!DarkReader.isEnabled()) DarkReader.enable(theme);
     };
 
+    // It lies over the page's own background as a picture, so that this can be read while the cover is still
+    // there: taking the cover away first would make WebKit style the whole page once more.
     const cover = document.createElement("style");
-    cover.textContent = "html, body { background: #1a1110 !important; color: #f1dfdc !important; }";
+    cover.className = "darkreader"; // Dark Reader leaves its own styles alone
+    cover.textContent = "html, body { background-image: linear-gradient(#1a1110, #1a1110) !important; color: #f1dfdc !important; }";
     document.documentElement.append(cover);
 
     const luminance = color => {
@@ -22,12 +59,13 @@
     const isDark = () => {
         const back = [document.body, document.documentElement].map(e => luminance(getComputedStyle(e).backgroundColor)).find(l => l !== null);
         if (back !== undefined) return back < 0.35;
+        cover.remove(); // its text colour would be read
         // No colour of its own: light, unless the page asks for the system's dark one.
         return getComputedStyle(document.documentElement).colorScheme.includes("dark") || luminance(getComputedStyle(document.body).color) > 0.7;
     };
     const decide = () => {
-        cover.remove();
         if (document.body && !isDark()) darken();
+        cover.remove();
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", decide); else decide();
     // Some pages only put on their colours once their scripts have run.

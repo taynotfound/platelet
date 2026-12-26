@@ -41,4 +41,4 @@ if [ -n "${WEBKIT_ROOT:-}" ]; then
 fi
 
 # Dark mode for pages: the library sleeps in a function until `dark.js` wants it.
-{ echo 'globalThis.plateletDark = () => {'; cat "$here/third_party/darkreader.js"; echo '};'; cat "$here/dark.js"; } > "$out/dark-all.js"
+{ echo 'globalThis.plateletDark = MutationObserver => {'; cat "$here/third_party/darkreader.js"; echo '};'; cat "$here/dark.js"; } > "$out/dark-all.js"
