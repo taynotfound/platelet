@@ -1,0 +1,39 @@
+/// Newer versions of Platelet: asked for once a day, and fetched only when the reader says so.
+namespace platelet.state
+
+pub enum UpdateStep { Look, Get, Later, Switch }
+
+/// Looks when a day has passed. A failed look counts too, so that a dead connection is not asked again and again.
+pub fn App.look_daily(mut a: App) {
+    if a.app_file.is_empty() || !a.look_updates || a.first || a.little { return }
+    if a.now < a.update_asked + platelet.update.DAY { return }
+    if !(a.news is .None) { return }
+    a.look_now()
+}
+
+fn App.look_now(mut a: App) {
+    a.update_asked = a.now
+    a.save()
+    a.chore(.LookUpdate)
+}
+
+fn App.update_seen(mut a: App, move found: Option<platelet.update.Release>, heard: bool) {
+    let asked = std.mem.replace(mut a.update_told, false)
+    if a.news is .Busy { .. } || a.news is .Ready { .. } { return }
+    if move found is .Some(r) { a.news = .Out { release: move r }; return }
+    if asked { a.toast = if heard { "This is the newest version." } else { "GitHub did not answer. Try again later." } }
+}
+
+fn App.update_step(mut a: App, what: UpdateStep) {
+    match what {
+        .Look => { if a.app_file.is_empty() || a.news is .Busy { .. } || a.news is .Ready { .. } { return }; a.update_told = true; a.look_now() }
+        .Get => {
+            let r = match a.news { .Out { release } => release.clone(), .Failed { release, .. } => release.clone(), _ => return }
+            if a.app_file.is_empty() { return }
+            a.news = .Busy { release: r.clone() }
+            a.chore(.GetUpdate { release: move r, file: a.app_file.clone() })
+        }
+        .Later => { if !(a.news is .Busy { .. }) && !(a.news is .Ready { .. }) { a.news = .None } }
+        .Switch => { a.look_updates = !a.look_updates; a.save() }
+    }
+}

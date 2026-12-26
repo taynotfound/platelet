@@ -1,0 +1,33 @@
+namespace platelet.update
+
+fn listed(tag: str, url: str, digest: str) -> str {
+    "{\"tag_name\":\"$tag\",\"assets\":[{\"name\":\"SHA256SUMS\",\"browser_download_url\":\"x\",\"digest\":null},{\"name\":\"Platelet-x86_64.AppImage\",\"browser_download_url\":\"$url\",\"digest\":$digest}]}"
+}
+
+fn good(tag: str) -> str {
+    listed(tag, "https://github.com/taynotfound/platelet/releases/download/$tag/Platelet-x86_64.AppImage", "\"sha256:44bd661028bfe8c35da33104c56b45f5abe95f24e1402037a06f330205a6800c\"")
+}
+
+test "versions are ordered by number, and a finished one comes last" {
+    assert newer("0.1.0-alpha.10", "0.1.0-alpha.9")
+    assert newer("0.1.0-beta.1", "0.1.0-alpha.10")
+    assert newer("0.1.0", "0.1.0-rc.3")
+    assert newer("0.2.0-alpha.1", "0.1.0")
+    assert !newer("0.1.0-alpha.2", "0.1.0-alpha.2")
+    assert !newer("0.1.0-alpha.1", "0.1.0")
+    for odd in ["", "1.0", "9.9.9-evil", "9.9.9-alpha.1.2", "9.9.x", "9.9.9-alpha.1-2"] { assert !newer(odd, "0.1.0") }
+}
+
+test "the newest release with a sum is taken, wherever it stands in the list" {
+    let list = "[${good("v0.1.0-alpha.3")},${good("v0.1.0-alpha.4")},${good("v0.1.0-alpha.1")}]"
+    let r = newest(list, "0.1.0-alpha.2") ?? Release { version: "", url: "", sum: "" }
+    assert r.version == "0.1.0-alpha.4" && r.url.contains("/v0.1.0-alpha.4/") && r.sum.len() == 64
+    assert newest(list, "0.1.0-alpha.4") is .None
+}
+
+test "a release from elsewhere, or without a sum, is no update" {
+    assert newest("[${listed("v9.0.0", "https://evil.example/Platelet-x86_64.AppImage", "\"sha256:44bd661028bfe8c35da33104c56b45f5abe95f24e1402037a06f330205a6800c\"")}]", "0.1.0") is .None
+    assert newest("[${listed("v9.0.0", "https://github.com/taynotfound/platelet/releases/download/v9.0.0/Platelet-x86_64.AppImage", "null")}]", "0.1.0") is .None
+    assert newest("{\"message\":\"API rate limit exceeded\"}", "0.1.0") is .None
+    assert newest("not json", "0.1.0") is .None
+}

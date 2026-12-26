@@ -1597,7 +1597,15 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                 v.col("form", ui.Box { pad: ui.Insets.xy(12.0, 16.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(28.0) }) }) { mut v => vault(a, mut v, s) }
             }
             _ => {
-                banner(mut v, s, width, "Platelet", "Version 0.1, written in Blood.", false)
+                banner(mut v, s, width, "Platelet", "Version ${platelet.update.VERSION}, written in Blood.", false)
+                if !a.app_file.is_empty() {
+                    setting(mut v, s, "updates", "Look for new versions", "Asks GitHub once a day. Nothing is fetched before you say so", a.look_updates, Row { icon: .Some(.Down), petals: 8, room: width - 180.0 }, .Update { what: .Switch })
+                    v.row("update", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+                        if a.news is .Ready { version } { note(mut v, s, "n", "$version is in place and runs from the next start on.") }
+                        else if a.news is .Busy { release } { note(mut v, s, "n", "Fetching ${release.version}. You can go on browsing.") }
+                        else { tonal(mut v, s, "look", "Look now", 112.0, .Update { what: .Look }) }
+                    }
+                }
                 heading(mut v, s, "h1", "Three engines")
                 let half = (width - 12.0) / 2.0
                 v.row("engines", ui.Box { gap: 12.0 }) { mut v =>

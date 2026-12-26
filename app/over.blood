@@ -40,6 +40,7 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     }
     if a.guard.card { site_sheet(a, mut v, s, top, left); return }
     if a.steer.card && a.steered() { steer_card(a, mut v, s, top, left); return }
+    if a.news is .Out { .. } || a.news is .Failed { .. } { update_card(a, mut v, s, top, left) }
     if a.offer is .Open || a.offer is .Busy || a.offer is .Failed { .. } { media_card(a, mut v, s, top, left) }
     if a.sorting { group_sheet(a, mut v, s, top, left); return }
     if a.jarring { jar_sheet(a, mut v, s, top, left); return }
@@ -201,6 +202,20 @@ fn parting(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
             filled(mut v, s, "later", "Close when done", 148.0, .PartWhen { how: .Later })
             tonal(mut v, s, "now", "Close now", 104.0, .PartWhen { how: .Now })
             tonal(mut v, s, "no", "Stay", 80.0, .PartWhen { how: .No })
+        }
+    }
+}
+
+fn update_card(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, top: f32, left: f32) {
+    let version = match a.news { .Out { release } => release.version.clone(), .Failed { release, .. } => release.version.clone(), _ => return }
+    sheet(mut v, s, "update", top, left) { mut v =>
+        words(mut v, "t", "Platelet $version is out", 19.0, ui.FACE_SEMIBOLD, s.on_surface)
+        note(mut v, s, "1", "You have ${platelet.update.VERSION}. About 100 MB to fetch from GitHub.")
+        note(mut v, s, "2", "You can go on browsing. The new version runs from the next start on.")
+        if a.news is .Failed { why, .. } { warning(mut v, s, why, 400.0) }
+        v.row("both", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            filled(mut v, s, "yes", if a.news is .Failed { .. } { "Try again" } else { "Update" }, 112.0, .Update { what: .Get })
+            tonal(mut v, s, "no", "Not now", 96.0, .Update { what: .Later })
         }
     }
 }

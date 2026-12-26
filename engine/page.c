@@ -1,6 +1,7 @@
 // Loaded into every page's process. Counts what the filters keep away, for the browser's own list, and tells
 // sites with each request that their visitor's data is not for sale (https://globalprivacycontrol.org). Nothing
 // outside that process can do either.
+#include <time.h>
 #include <webkit2/webkit-web-extension.h>
 #include <libsoup/soup.h>
 #include <string.h>
@@ -75,9 +76,19 @@ static void drop(gpointer u) {
     g_free(c);
 }
 
+// The browser asks how much processor time this process has used, to tell a page that draws too slowly.
+static gboolean on_question(WebKitWebPage *page, WebKitUserMessage *m, gpointer u) {
+    (void)page; (void)u;
+    struct timespec t;
+    if (g_strcmp0(webkit_user_message_get_name(m), "effort") || clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t)) return FALSE;
+    webkit_user_message_send_reply(m, webkit_user_message_new("effort", g_variant_new_int64((gint64)t.tv_sec * G_USEC_PER_SEC + t.tv_nsec / 1000)));
+    return TRUE;
+}
+
 static void on_page(WebKitWebExtension *e, WebKitWebPage *page, gpointer signal) {
     (void)e;
     g_signal_connect(page, "send-request", G_CALLBACK(on_request), signal);
+    g_signal_connect(page, "user-message-received", G_CALLBACK(on_question), NULL);
     Count *c = g_new0(Count, 1);
     c->page = page;
     c->hosts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);

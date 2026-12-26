@@ -1,6 +1,9 @@
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
 export PLATELET_ENGINE="${PLATELET_ENGINE:-$here/engine}"
+# The file an update replaces. APPIMAGE alone may have come down from another program's AppImage.
+unset PLATELET_FILE
+if [ -n "${APPIMAGE:-}" ] && [ "$(readlink -f "${APPDIR:-/}")" = "$here" ]; then export PLATELET_FILE="$APPIMAGE"; fi
 # `--profile NAME` keeps everything apart under that name: settings, sign-ins, tabs, extensions.
 if [ "${1:-}" = --profile ] && [ -n "${2:-}" ]; then
     case $2 in *[!a-z0-9-]*) echo "A profile's name has small letters, digits and dashes." >&2; exit 2;; esac

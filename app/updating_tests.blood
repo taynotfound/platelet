@@ -1,0 +1,68 @@
+namespace platelet.state
+
+fn installed() -> App {
+    let a = App {}
+    a.app_file = "/home/r/Platelet.AppImage"
+    a.first = false
+    a.now = 1_000_000
+    a
+}
+
+fn newer_one() -> platelet.update.Release { platelet.update.Release { version: "9.0.0", url: "u", sum: "s" } }
+
+fn looks_sent(a: App) -> u64 { let n: u64 = 0; for c in a.chores { if c is .LookUpdate { n += 1 } }; n }
+fn fetching(a: App) -> u64 { let n: u64 = 0; for c in a.chores { if c is .GetUpdate { .. } { n += 1 } }; n }
+
+test "it asks once a day, and only from an AppImage whose reader wants it" {
+    let a = installed()
+    a.look_daily()
+    a.look_daily()
+    assert looks_sent(a) == 1
+    a.now += platelet.update.DAY
+    a.look_daily()
+    assert looks_sent(a) == 2
+    let off = installed()
+    off.look_updates = false
+    off.look_daily()
+    let source = installed()
+    source.app_file = ""
+    source.look_daily()
+    source.update_step(.Look)
+    assert looks_sent(off) == 0 && looks_sent(source) == 0
+}
+
+test "nothing is fetched before the reader says so, and only once" {
+    let a = installed()
+    a.update_seen(.Some(newer_one()), true)
+    assert a.news is .Out { .. } && fetching(a) == 0
+    a.update_step(.Get)
+    a.update_step(.Get)
+    a.update_step(.Later)
+    assert a.news is .Busy { .. } && fetching(a) == 1
+}
+
+test "after a failure it can be tried again or put away" {
+    let a = installed()
+    a.news = .Failed { release: newer_one(), why: "no" }
+    a.update_step(.Get)
+    assert a.news is .Busy { .. } && fetching(a) == 1
+    a.news = .Failed { release: newer_one(), why: "no" }
+    a.update_step(.Later)
+    assert a.news is .None
+}
+
+test "who asks by hand hears that there is nothing, and who did not is left alone" {
+    let a = installed()
+    a.update_seen(.None, true)
+    assert a.toast.is_empty()
+    a.update_step(.Look)
+    a.update_seen(.None, true)
+    assert a.toast.contains("newest")
+}
+
+test "the choice and the last look are kept" {
+    let a = installed()
+    a.look_updates = false
+    a.update_asked = 77
+    assert a.settings_text().contains("updates 0 77\n")
+}

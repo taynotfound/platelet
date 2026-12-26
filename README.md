@@ -49,7 +49,9 @@ chmod +x Platelet-x86_64.AppImage
 ```
 
 If it says that it cannot mount the AppImage, install `fuse3`, or start it with `--appimage-extract-and-run`.
-There are no automatic updates yet: new versions are on the same page.
+From 0.1.0-alpha.2 on, Platelet asks GitHub once a day whether there is a newer version, and tells you. It fetches nothing
+before you say so, checks the file's SHA-256, and uses the new version from the next start on. You can turn this off or look
+yourself on `platelet://about`. If you have 0.1.0-alpha.1, download the new version by hand once.
 
 ### What to test
 
@@ -91,7 +93,11 @@ once no tab uses it.
 Background tabs are put to sleep after about half a minute and keep their history and scroll position. Pinned tabs, tabs that
 play sound and sites that may send you notifications stay awake.
 
-Numbers compared to Firefox and Chromium are under [Benchmarks](#benchmarks).
+Pages in the full engine are drawn without the graphics card at first, because its driver takes up to 90 MB for each of them.
+A page that is too slow that way is loaded again with the card, and its site has it from then on until you close Platelet. If
+you have already typed something or been there for a while, Platelet only tells you, so that nothing is lost.
+
+Numbers compared to Firefox, Zen and Chromium are under [Benchmarks](#benchmarks).
 
 ## Features
 

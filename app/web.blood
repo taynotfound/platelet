@@ -27,6 +27,8 @@ pub enum Event {
     Done { id: u64 }
     History { id: u64, back: bool, forward: bool }
     Failed { id: u64, why: str }
+    /// The page draws too slowly without the graphics card, and has it from its next load on.
+    Slow { id: u64 }
     /// A page asks for a new tab.
     Opened { id: u64, url: str }
     /// The same, without leaving the tab in front.
@@ -212,6 +214,7 @@ pub fn parse(line: str) -> Event {
         "stopped" => { let why = word(mut rest); .Stopped { id, why, url: move rest } }
         "shield" => .Shield { id, rest: move rest }
         "fail" => .Failed { id, why: move rest }
+        "slow" => .Slow { id }
         "open" => .Opened { id, url: move rest }
         "open-behind" => .OpenedBehind { id, url: move rest }
         "popup" => { let made = num(mut rest); .Popup { id, made, url: move rest } }

@@ -135,6 +135,7 @@ jobs:
         run: |
           python3 engine/tests/sync_test.py out/platelet-vault
           python3 engine/tests/move_test.py out/platelet-webkit
+          python3 engine/tests/update_test.py out/platelet-webkit
 
       - name: Security keys in software, and nonsense for what reads their answers
         run: engine/tests/run.sh 60

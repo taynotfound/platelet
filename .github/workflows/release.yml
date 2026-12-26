@@ -9,7 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  # Platelet compares its own version with the tags to know of updates.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: grep -qF "VERSION: str = \"${GITHUB_REF_NAME#v}\"" app/update.blood || { echo "::error::app/update.blood has another version than the tag"; exit 1; }
+
   build:
+    needs: version
     uses: ./.github/workflows/ci.yml
 
   open:

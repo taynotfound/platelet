@@ -466,6 +466,14 @@ pub struct App {
     pub moving_at: u64 = 0
     /// Such links get one.
     pub little_links: bool = true
+    /// The AppImage this runs from, which an update replaces. Empty if there is none: then nothing looks for updates.
+    pub app_file: str = ""
+    /// Whether to ask GitHub once a day, when it was last asked, and what came of it.
+    pub look_updates: bool = true
+    pub update_asked: u64 = 0
+    /// The reader asked, and is told also when there is nothing new.
+    update_told: bool = false
+    pub news: platelet.update.News = platelet.update.News.None
     /// The little window becomes a whole browser, as none was running.
     pub grow: bool = false
     /// Something changed that extensions may want to know about tabs.
@@ -518,6 +526,7 @@ pub enum Msg {
     ToGraphics
     GetMedia
     SkipMedia
+    Update { what: UpdateStep }
     Outside { yes: bool }
     LeaveFull
     FullWindow
@@ -1076,6 +1085,7 @@ fn App.settings_text(a: App) -> str {
     text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Desktop => 3, .Platelet => 0 }} ${a.tint.found.path}\n")
     text.push("vault-server ${a.vault.server.value}\nvault-email ${a.vault.email.value}\n")
     text.push("tube-shorts ${bit(a.extras.tube_shorts)}\ntube-promos ${bit(a.extras.tube_promos)}\ntube-ends ${bit(a.extras.tube_ends)}\ntube-autoplay ${bit(a.extras.tube_autoplay)}\n")
+    text.push("updates ${bit(a.look_updates)} ${a.update_asked}\n")
     text.push("setup ${bit(!a.first)}\nkeep-tabs ${bit(a.past.tabs)}\nkeep-history ${bit(a.past.history)}\nfollow ${bit(a.past.follow)} ${a.past.since}\nhttps-first ${bit(a.guard.first)}\nguard ${a.guard.level}\nbad-sites ${bit(a.guard.bad)} ${a.guard.bad_at}\nsleep ${bit(a.sleep)}\nlittle ${bit(a.little_links)}\nagents ${bit(a.agents)}\nlook ${a.style.write()}\nsearch ${a.search.main}\ntiles ${a.tiles.len()}\n")
     text.push("spell ${bit(a.spell_on)}\nsweep ${bit(a.sweep_on)}\n")
     text.push("wm ${bit(a.wm)}\nletters ${bit(a.letters)}\nstatus-line ${bit(a.status_line)}\ngestures ${bit(a.gestures)}\nswipe ${bit(a.swipe_on)}\nautoscroll ${bit(a.autoscroll)}\nsuggest ${bit(a.suggest_on)}\nfinish ${bit(a.finish_on)}\nact ${bit(a.act)}\n")
@@ -1144,6 +1154,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "follow" => { let p = value.split(" "); a.past.follow = p[0] == "1"; if p.len() > 1 { a.past.since = std.num.parse_u64(p[1]) ?? 0 } }
             "sleep" => a.sleep = on
             "little" => a.little_links = on
+            "updates" => { let p = value.split(" "); a.look_updates = p[0] == "1"; if p.len() > 1 { a.update_asked = std.num.parse_u64(p[1]) ?? 0 } }
             "agents" => a.agents = on
             "wm" => a.wm = on
             "letters" => a.letters = on
@@ -2065,6 +2076,11 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .PushGone => {}
         .MediaReady => { a.offer = .None; a.media = .Off; a.media_version = platelet.chores.MEDIA_VERSION.clone(); a.toast = "The engine for calls and video is ready."; if a.helper is .On { a.push_light_sites() }; if a.status is .Web { a.load(0) } }
         .MediaNext { ok } => { a.media_new = if ok { .Next } else { .Old }; if ok { a.toast = "A newer engine for calls is here. It is used when Platelet starts again." } }
+        .UpdateSeen { found, heard } => a.update_seen(move found, heard)
+        .Updated { release, why } => {
+            if why.is_empty() { a.news = .Ready { version: release.version.clone() }; a.toast = "Platelet ${release.version} is in place. It runs from the next start on." }
+            else { a.news = .Failed { release: move release, why: move why } }
+        }
         .MediaFailed { why } => a.offer = .Failed { why: move why }
         .Carried { lines } => a.carried(lines)
         .Given { what, paths } => a.given(what, paths)
@@ -2116,6 +2132,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Stopped { id, why, url } => a.was_stopped(id, why, url)
         .Shield { id, rest } => a.shield_told(id, rest)
         .History { id, back, forward } => { let t = a.tab_of(id) ?? return; a.tabs[t].can_back = back; a.tabs[t].can_forward = forward }
+        .Slow { id } => { if id == shown { a.toast = "This page draws slowly. Reload it, and the graphics card helps." } }
         .Failed { id, why } => {
             let t = a.tab_of(id) ?? return
             a.tell("close $id")

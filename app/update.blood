@@ -1,0 +1,73 @@
+namespace platelet.update
+
+/// This Platelet. The tag of a release is this with a `v` in front, which `release.yml` checks.
+pub const VERSION: str = "0.1.0-alpha.2"
+/// GitHub's list of releases, newest first. Asking it sends nothing about the reader but the request itself.
+pub const LIST: str = "https://api.github.com/repos/taynotfound/platelet/releases?per_page=10"
+const FROM: str = "https://github.com/taynotfound/platelet/releases/download/"
+const FILE: str = "Platelet-x86_64.AppImage"
+pub const DAY: u64 = 86_400
+
+pub struct Release { pub version: str, pub url: str, pub sum: str }
+
+/// Where an update stands.
+pub enum News {
+    None
+    Out { release: Release }
+    Busy { release: Release }
+    Failed { release: Release, why: str }
+    /// In place, and used from the next start on.
+    Ready { version: str }
+}
+
+/// `1.2.3` or `1.2.3-alpha.4` as numbers that can be compared, stage by stage. None for anything else.
+fn parts(version: str) -> Option<Vec<u64>> {
+    let halves = version.split("-")
+    if halves.len() > 2 { return .None }
+    let out: Vec<u64> = []
+    let main = halves[0].split(".")
+    if main.len() != 3 { return .None }
+    for m in main { out.push(std.num.parse_u64(m) catch { _ => return .None }) }
+    // A finished version is newer than all that led to it.
+    if halves.len() == 1 { out.push(9); out.push(0); return .Some(out) }
+    let stage = halves[1].split(".")
+    if stage.len() != 2 { return .None }
+    out.push(match stage[0] { "alpha" => 1, "beta" => 2, "rc" => 3, _ => return .None })
+    out.push(std.num.parse_u64(stage[1]) catch { _ => return .None })
+    .Some(out)
+}
+
+pub fn newer(a: str, than: str) -> bool {
+    if parts(a) is .Some(x) && parts(than) is .Some(y) {
+        for i in 0..x.len() { if x[i] != y[i] { return x[i] > y[i] } }
+    }
+    false
+}
+
+fn read(text: str, current: str) -> Option<Release> fails { std.json.Bad, std.NotFound } {
+    let all = std.json.Value.parse(text)?
+    let best: Option<Release> = .None
+    let top = current.clone()
+    for i in 0..all.len() {
+        let one = all.at(i)?
+        let tag = one.get("tag_name")?.as_str() ?? ""
+        if !tag.starts_with("v") { continue }
+        let version = tag[1..tag.len()].clone()
+        if !newer(version, top) { continue }
+        let files = one.get("assets")?
+        for k in 0..files.len() {
+            let f = files.at(k)?
+            if (f.get("name")?.as_str() ?? "") != FILE { continue }
+            let url = f.get("browser_download_url")?.as_str() ?? ""
+            let sum = f.get("digest")?.as_str() ?? ""
+            // Without a sum to check there is no update.
+            if url != "$FROM$tag/$FILE" || !sum.starts_with("sha256:") || sum.len() != 71 { continue }
+            top = version.clone()
+            best = .Some(Release { version: version.clone(), url: url.clone(), sum: sum[7..71].clone() })
+        }
+    }
+    best
+}
+
+/// The newest release after `current` in GitHub's answer. None if there is none, or the answer makes no sense.
+pub fn newest(text: str, current: str) -> Option<Release> { read(text, current) catch { _ => .None } }

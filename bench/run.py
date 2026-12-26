@@ -40,6 +40,7 @@ VARIANTS = {
     "platelet-full": ("platelet", "full", True),
     "platelet-full-awake": ("platelet", "full", False),
     "firefox": ("firefox", None, None),
+    "zen": ("zen", None, None),
     "chromium": ("chromium", None, None),
 }
 
@@ -195,17 +196,19 @@ class Browser:
             with open(os.path.join(folder, "settings"), "w") as f:
                 f.write("\n".join(lines) + "\n")
             return [self.args.platelet, urls[0]]
-        if self.kind == "firefox":
+        if self.kind in ("firefox", "zen"):
             profile = os.path.join(self.root, "profile")
             os.makedirs(profile, exist_ok=True)
             prefs = {"browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
                      "startup.homepage_welcome_url": "", "startup.homepage_welcome_url.additional": "",
                      "datareporting.policy.dataSubmissionEnabled": False,
                      "toolkit.telemetry.reportingpolicy.firstRun": False}
+            if self.kind == "zen":
+                prefs["zen.welcome-screen.seen"] = True
             with open(os.path.join(profile, "user.js"), "w") as f:
                 for k, v in prefs.items():
                     f.write(f'user_pref("{k}", {json.dumps(v)});\n')
-            return [self.args.firefox, "--no-remote", "--profile", profile, *urls]
+            return [getattr(self.args, self.kind), "--no-remote", "--profile", profile, *urls]
         return [self.args.chromium, f"--user-data-dir={os.path.join(self.root, 'profile')}", "--no-first-run",
                 "--no-default-browser-check", "--ozone-platform=x11", *self.args.chromium_flag, *urls]
 
@@ -399,6 +402,7 @@ def main():
     p.add_argument("--platelet", help="the AppImage or built program")
     p.add_argument("--platelet-version", help="what to call it in the report")
     p.add_argument("--firefox")
+    p.add_argument("--zen")
     p.add_argument("--chromium")
     p.add_argument("--chromium-flag", action="append", default=[])
     p.add_argument("--variants", help="comma separated; all that can run by default")
@@ -417,7 +421,7 @@ def main():
     # Told to stop, leave through the `finally` blocks, so that no browser stays behind.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
-    have = {"platelet": args.platelet, "firefox": args.firefox, "chromium": args.chromium}
+    have = {"platelet": args.platelet, "firefox": args.firefox, "zen": args.zen, "chromium": args.chromium}
     wanted = args.variants.split(",") if args.variants else list(VARIANTS)
     variants = [v for v in wanted if have[VARIANTS[v][0]]]
     if not variants:

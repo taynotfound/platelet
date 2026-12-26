@@ -5,6 +5,7 @@
 #include <libsoup/soup.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -104,3 +105,33 @@ int fetch_main(const char *url, const char *sum, const char *folder) {
 
 // One file as it is, for the browser when it may not ask by itself.
 int get_main(const char *url, const char *to) { return pull(url, "", to) ? 0 : 2; }
+
+// `platelet-webkit update URL SHA256 APPIMAGE` puts a newer AppImage in the place of the one there. It is fetched
+// beside the old one and takes its name only once its sum is right, so there is a whole one at any time. The old
+// one goes on running until Platelet is closed, as its file lives on without a name.
+#define RELEASES "https://github.com/taynotfound/platelet/releases/download/"
+int update_main(const char *url, const char *sum, const char *file) {
+    const char *from = g_getenv("PLATELET_RELEASES");  // for the tests
+    if (!g_str_has_prefix(url, from && *from ? from : RELEASES) || strstr(url, "..") || strlen(sum) != 64) return 5;
+    char *real = realpath(file, NULL);
+    struct stat old;
+    if (!real || stat(real, &old) || !S_ISREG(old.st_mode)) { free(real); return 4; }
+    char *fresh = g_strconcat(real, ".new", NULL);
+    unlink(fresh);
+    int fd = open(fresh, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int end = fd < 0 ? 4 : 0;
+    if (fd >= 0) close(fd);
+    if (!end && !pull(url, sum, fresh)) end = 2;
+    if (!end) {
+        // An AppImage is an ELF program with `AI` and a 2 at byte 8.
+        unsigned char head[11] = {0};
+        fd = open(fresh, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0 || read(fd, head, sizeof head) != sizeof head || memcmp(head, "\177ELF", 4) || memcmp(head + 8, "AI\2", 3)) end = 3;
+        else if (fchmod(fd, (old.st_mode & 0777) | S_IXUSR) || fsync(fd) || rename(fresh, real)) end = 4;
+        if (fd >= 0) close(fd);
+    }
+    if (end) unlink(fresh);
+    g_free(fresh);
+    free(real);
+    return end;
+}

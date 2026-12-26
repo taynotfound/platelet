@@ -409,6 +409,7 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
     // The wallpaper may have changed; looking costs a small file or two, and only while in use.
     if a.now >= a.tint.asked + 30 { a.ask_tint() }
+    a.look_daily()
     let changed = false
     while true {
         match w.done.try_recv() {
@@ -452,7 +453,7 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
     for c in move std.mem.take(mut a.chores) { if a.steer_waits() && platelet.chores.outward(c) { later.push(move c) } else {
         // An engine takes minutes to fetch, and tabs and settings must not wait for that to be written.
         if c is .Way { folder, door } { a.chores_due += 1; let _ = w.slow.try_send(.Way { folder: folder.clone(), door: door.clone() }) }
-        if c is .GetMedia { .. } || c is .NewMedia { .. } { let _ = w.slow.try_send(move c) } else { let _ = w.chores.try_send(move c) }
+        if c is .GetMedia { .. } || c is .NewMedia { .. } || c is .GetUpdate { .. } { let _ = w.slow.try_send(move c) } else { let _ = w.chores.try_send(move c) }
     } }
     a.chores = move later
     for q in move std.mem.take(mut a.asks) { let _ = w.asks.try_send(move q) }
@@ -666,6 +667,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     let bar_was = a.bar_h()
     let began = std.sys.Clock.now()
     a.self_path = std.sys.Env.var("APPIMAGE") ?? (std.sys.Process.self_path() catch { _ => "platelet" })
+    if !little { a.app_file = std.sys.Env.var("PLATELET_FILE") ?? "" }
     let folder = a.past.folder.clone()
     let config = a.config.clone()
     if little {

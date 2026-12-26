@@ -71,6 +71,10 @@ pub enum Chore {
     GetMedia { to: str }
     /// Fetches the engine for calls beside an older one, which stays in use until Platelet starts again.
     NewMedia { to: str }
+    /// Asks GitHub whether there is a newer Platelet.
+    LookUpdate
+    /// Puts that one in the place of the AppImage `file`.
+    GetUpdate { release: platelet.update.Release, file: str }
     /// Hands a link or a file to the program the desktop has for it.
     Outside { what: str }
     /// Which other browsers are there.
@@ -104,6 +108,10 @@ pub enum Done {
     MediaFailed { why: str }
     /// The newer one is there, or did not come.
     MediaNext { ok: bool }
+    /// What GitHub said. `heard` is false if nothing came back.
+    UpdateSeen { found: Option<platelet.update.Release>, heard: bool }
+    /// Empty `why`: the new one is in place.
+    Updated { release: platelet.update.Release, why: str }
     Around { found: platelet.borrow.Found }
     Carried { lines: Vec<str> }
     /// Files were written, or not if `paths` is empty.
@@ -160,7 +168,7 @@ pub struct Way {
 }
 
 /// Whether a chore reaches out to the web.
-pub fn outward(c: Chore) -> bool { c is .Lists { .. } || c is .Source { .. } || c is .Guess { .. } || c is .FindAddon { .. } || c is .GetAddon { .. } || c is .GetMedia { .. } || c is .NewMedia { .. } || c is .Trade { .. } || c is .Join { .. } || c is .Part { .. } || c is .BadHosts { .. } }
+pub fn outward(c: Chore) -> bool { c is .LookUpdate || c is .GetUpdate { .. } || c is .Lists { .. } || c is .Source { .. } || c is .Guess { .. } || c is .FindAddon { .. } || c is .GetAddon { .. } || c is .GetMedia { .. } || c is .NewMedia { .. } || c is .Trade { .. } || c is .Join { .. } || c is .Part { .. } || c is .BadHosts { .. } }
 
 struct Pulled { ok: bool, why: str = "", body: Vec<u8> = [] }
 
@@ -923,10 +931,26 @@ pub fn write_whole(path: str, text: str, mark: str) needs { std.sys.Fs } {
 /// The files that a copy is kept of.
 fn has_copy(path: str) -> bool { for n in ["/settings", "/tabs", "/bookmarks", "/bookmarks-gone", "/history"] { if path.ends_with(n) && !path.contains("/sites/") { return true } }; false }
 
+fn look_update(way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process } {
+    let got = pull(platelet.update.LIST, 1024 * 1024, way)
+    if !got.ok { return .UpdateSeen { found: .None, heard: false } }
+    .UpdateSeen { found: platelet.update.newest(platelet.doc.decode(got.body), platelet.update.VERSION), heard: true }
+}
+
+/// The engine's program fetches it, checks its sum and only then swaps the files.
+fn get_update(helper: str, r: platelet.update.Release, file: str, way: Way) -> Done needs { std.sys.Process, std.tasks.Tasks } {
+    let args: Vec<str> = ["update", r.url.clone(), r.sum.clone(), file.clone()]
+    if !way.door.is_empty() { args.push(way.door.clone()) }
+    let ok = go_long(helper, move args)
+    .Updated { release: r.clone(), why: if ok { "" } else { "It could not be put in place. Check the connection, the free space, and whether you may change the folder Platelet is in." } }
+}
+
 /// Does one piece of work. `helper` starts the full engine's program.
 pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     match c {
         .Lists { to, own, file } => lists(to, own, file, way)
+        .LookUpdate => look_update(way)
+        .GetUpdate { release, file } => get_update(helper, release, file, way)
         .BadHosts { from, to } => bad_hosts(from, to, way)
         .DropFolder { path } => { let ok = true; std.sys.Fs.remove_tree(path) catch { _ => ok = !(std.sys.Fs.exists(path) catch { _ => false }) }; if ok { Done.Nothing } else { .Said { text: "Not everything could be cleared." } } }
         .Backdrop { path, max_w } => backdrop(path, max_w)

@@ -57,6 +57,14 @@ typedef struct {
     char *vouched; // the certificate that was let through last, as it is named in `decided`
     bool filtered; // the ad filter is on
     bool gpu; // the page has asked for WebGPU
+    bool brisk; // the graphics card draws it
+    gint64 beat, first_beat; // when it last drew, and when it began to draw without a pause
+    int beats; // how often it has drawn since then
+    gint64 effort, effort_at; // the processor time its process had used, and when that was asked
+    gint64 came; // when the page came
+    bool told_slow; // it was found too slow already
+    bool renewed; // its process was ended on purpose
+    bool kin; // shares its process with the page that opened it, or that it opened
 } View;
 
 // An entry of the page's menu: what it does, and for an extension's entry whose it is.
@@ -363,8 +371,96 @@ static void want_paint(void) {
     }
 }
 
+// A page the graphics card draws takes up to 90 MB more, for the driver alone, and most pages are as quick
+// without. So each starts without, and gets the card when it keeps drawing, cannot keep up and is busy with it.
+// WebKit's page process ends if a page in it is given the card later, so that needs a new process, and the page is
+// loaded anew: by itself only while it is fresh and nothing was done in it. Its site has the card from then on.
+#define PAUSE (G_USEC_PER_SEC / 4)
+#define TRIAL (G_USEC_PER_SEC * 3 / 2)
+#define FRESH (G_USEC_PER_SEC * 10)
+#define SMOOTH 22
+static GHashTable *brisk_sites;
+static const char *const brisk_known[] = { "youtube.com", "youtube-nocookie.com", "twitch.tv", "vimeo.com", "figma.com", "shadertoy.com", NULL };
+
+static void set_card(View *v, bool on) {
+    v->brisk = on;
+    webkit_settings_set_hardware_acceleration_policy(webkit_web_view_get_settings(v->web),
+        on ? WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS : WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+}
+
+static char *brisk_name(const char *url) {
+    GUri *at = url ? g_uri_parse(url, G_URI_FLAGS_PARSE_RELAXED, NULL) : NULL;
+    char *host = at && g_uri_get_host(at) && *g_uri_get_host(at) ? g_ascii_strdown(g_uri_get_host(at), -1) : NULL;
+    if (at) g_uri_unref(at);
+    return host;
+}
+
+static bool brisk_site(const char *url) {
+    char *host = brisk_name(url);
+    bool is = host && brisk_sites && g_hash_table_contains(brisk_sites, host);
+    for (int i = 0; host && brisk_known[i] && !is; i++) {
+        size_t n = strlen(brisk_known[i]), h = strlen(host);
+        is = h >= n && !strcmp(host + h - n, brisk_known[i]) && (h == n || host[h - n - 1] == '.');
+    }
+    g_free(host);
+    return is;
+}
+
+// Loads `url` in a new page process that has the card.
+static void renew(View *v, const char *url) {
+    char *to = g_strdup(url);
+    webkit_web_view_stop_loading(v->web);
+    v->renewed = true;
+    webkit_web_view_terminate_web_process(v->web);
+    set_card(v, true);
+    webkit_web_view_load_uri(v->web, to);
+    g_free(to);
+}
+
+static void need_card(View *v) {
+    const char *url = webkit_web_view_get_uri(v->web);
+    char *host = brisk_name(url);
+    if (!host || v->told_slow) { g_free(host); return; }
+    if (!brisk_sites) brisk_sites = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    if (!v->alone && g_hash_table_size(brisk_sites) < 1000) g_hash_table_add(brisk_sites, host); else g_free(host);
+    v->told_slow = true;
+    if (g_get_monotonic_time() - v->came < FRESH && !v->typed && !v->posted && !v->chose && !v->sending) renew(v, url);
+    else if (!v->alone) say("slow %d", v->id);
+}
+
+// The page process says how much processor time it has used, in microseconds.
+static void on_effort(GObject *o, GAsyncResult *r, gpointer id) {
+    WebKitUserMessage *m = webkit_web_view_send_message_to_page_finish(WEBKIT_WEB_VIEW(o), r, NULL);
+    View *v = find(GPOINTER_TO_INT(id));
+    GVariant *p = m ? webkit_user_message_get_parameters(m) : NULL;
+    if (v && v->web == WEBKIT_WEB_VIEW(o) && !v->brisk && p && g_variant_is_of_type(p, G_VARIANT_TYPE_INT64)) {
+        gint64 now = g_get_monotonic_time(), used = g_variant_get_int64(p), time = now - v->effort_at;
+        bool busy = v->effort_at && time < 3 * TRIAL && (used - v->effort) * 10 > time * 6;
+        v->effort = used;
+        v->effort_at = now;
+        if (busy) need_card(v);
+    }
+    if (m) g_object_unref(m);
+}
+
+static void drew(View *v) {
+    if (v->brisk || v->own || v->kin) return;
+    gint64 now = g_get_monotonic_time();
+    if (now - v->beat < 4000) return; // the same picture, in parts
+    if (now - v->beat > PAUSE) { v->first_beat = now; v->beats = 0; v->effort_at = 0; }
+    v->beat = now;
+    v->beats++;
+    if (now - v->first_beat < TRIAL) return;
+    bool slow = v->beats * G_USEC_PER_SEC < SMOOTH * (now - v->first_beat);
+    v->first_beat = now;
+    v->beats = 0;
+    if (slow) webkit_web_view_send_message_to_page(v->web, webkit_user_message_new("effort", NULL), NULL, on_effort, GINT_TO_POINTER(v->id));
+    else v->effort_at = 0;
+}
+
 static gboolean on_damage(GtkWidget *w, GdkEventExpose *e, gpointer u) {
     (void)e; (void)u;
+    for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id && views[i].window == w) { drew(&views[i]); break; }
     if (pip_holds(w)) return FALSE; // the small window paints it
     if ((active && active->window == w) || (beside && beside->window == w)) want_paint();
     if (aside && aside->window == w) want_aside();
@@ -410,11 +506,14 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
     }
     if (event == WEBKIT_LOAD_FINISHED) { say("done %d", v->id); note_place(v); }
     if (event == WEBKIT_LOAD_STARTED) say("start %d", v->id);
+    if (event == WEBKIT_LOAD_STARTED && !v->brisk && !v->own && !v->kin && !v->posted && brisk_site(webkit_web_view_get_uri(web))) { renew(v, webkit_web_view_get_uri(web)); return; }
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_COMMITTED) pip_drop(web);
     if (event == WEBKIT_LOAD_STARTED || event == WEBKIT_LOAD_REDIRECTED || event == WEBKIT_LOAD_COMMITTED) { set_filter(v); if (!v->own) obey_site(v, webkit_web_view_get_uri(web)); }
     if (!v->own) guard_moved(web, event);
     if (event == WEBKIT_LOAD_COMMITTED) {
-        v->hushed = v->typed = v->gpu = false;
+        v->hushed = v->typed = v->gpu = v->told_slow = false;
+        v->came = g_get_monotonic_time();
+        v->effort_at = 0;
         v->chose = v->sending = 0;
         keys_came(web, v->id);
         say("history %d %d %d", v->id, webkit_web_view_can_go_back(web), webkit_web_view_can_go_forward(web));
@@ -509,6 +608,7 @@ static void on_crash(WebKitWebView *web, WebKitWebProcessTerminationReason reaso
     View *v = view_of(web);
     if (v) drop_questions(v);
     if (v) pip_drop(web);
+    if (v && v->renewed && reason == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) { v->renewed = false; return; }
     if (v) say("fail %d %s", v->id, reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT
         ? "The page used too much memory and was stopped." : "The page crashed.");
 }
@@ -1737,6 +1837,9 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
     if (!v->web) { v->id = 0; return NULL; }
     WebKitSettings *s = webkit_web_view_get_settings(v->web);
     webkit_settings_set_enable_smooth_scrolling(s, TRUE);
+    // A window opened by a page shares its process, and so has the card if that has it.
+    if (from) from->kin = v->kin = true;
+    set_card(v, from ? from->brisk : !v->own && brisk_site(url));
     // Tests set this so that they stay silent.
     if (g_getenv("PLATELET_MUTE")) webkit_web_view_set_is_muted(v->web, TRUE);
     webkit_settings_set_enable_write_console_messages_to_stdout(s, g_getenv("PLATELET_DEBUG") != NULL);
@@ -2930,10 +3033,13 @@ static void every_decided(const char *kind, bool on, void (*each)(const char *ho
 
 int get_main(const char *url, const char *to);
 int fetch_main(const char *url, const char *sum, const char *folder);
+int update_main(const char *url, const char *sum, const char *file);
 
 int main(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], "get")) { use_door(argv[4]); return get_main(argv[2], argv[3]); }
     if (argc == 6 && !strcmp(argv[1], "fetch")) { use_door(argv[5]); return fetch_main(argv[2], argv[3], argv[4]); }
+    if (argc == 6 && !strcmp(argv[1], "update")) { use_door(argv[5]); return update_main(argv[2], argv[3], argv[4]); }
+    if (argc == 5 && !strcmp(argv[1], "update")) return update_main(argv[2], argv[3], argv[4]);
     if (argc > 2 && !strcmp(argv[1], "move")) return move_main(argc, argv);
     if (argc == 4 && !strcmp(argv[1], "get")) return get_main(argv[2], argv[3]);
     if (argc == 5 && !strcmp(argv[1], "fetch")) return fetch_main(argv[2], argv[3], argv[4]);
