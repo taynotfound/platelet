@@ -265,6 +265,8 @@ fn App.new_window(mut a: App) {
 fn App.window_gone(mut a: App) {
     if a.panes.is_empty() { return }
     a.scroll_kept()
+    // Its page draws no more, as nobody sees it.
+    a.hide()
     a.trade_places(0)
     let _ = a.panes.remove(0) catch { _ => return }
     a.key = a.win

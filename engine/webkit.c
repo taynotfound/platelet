@@ -254,6 +254,7 @@ static void hidden_class_init(HiddenClass *c) {
 static void hidden_init(Hidden *h) { (void)h; }
 
 static void focus(View *v, bool in);
+static void in_sight(void);
 
 // The side panel's page. It has a size of its own and is painted into two buffers of its own, as
 // it shows beside whatever is in front, which may not be drawn by this engine at all.
@@ -2105,6 +2106,7 @@ static void pip_said(const char *line) { say("%s", line); }
 static void pip_moved(int id) {
     View *v = find(id);
     if (!v) return;
+    in_sight();
     webkit_web_view_set_zoom_level(v->web, level(zoom));
     Screen *had = scr;
     scr = screen_of(v);
@@ -2429,6 +2431,18 @@ static View *under(View *v, int x) {
     int from, w;
     area(scr->beside, &from, &w);
     return x >= from && x < from + w ? scr->beside : scr->active;
+}
+
+// Tells each page whether anybody sees it. One out of sight draws nothing and its clocks slow down, while its sound
+// goes on, as in other browsers.
+static void in_sight(void) {
+    for (int i = 0; i < MAX_VIEWS; i++) {
+        View *v = &views[i];
+        if (!v->id || !v->window) continue;
+        const Screen *s = screen_of(v);
+        bool seen = v == s->active || v == s->beside || v == aside || pip_holds(v->window);
+        if (seen != (bool)gtk_widget_get_visible(v->window)) { if (seen) gtk_widget_show(v->window); else gtk_widget_hide(v->window); }
+    }
 }
 
 static void step_forward(View *v) {
@@ -2927,6 +2941,7 @@ static void run(char *line) {
         scr->active = v;
         scr->beside = v && other != id ? find(other) : NULL;
         scr->beside_left = left;
+        in_sight();
         // A page that had half the room gets all of it back, and the other way round.
         if (scr->beside || had || (v && !fits(v))) resize(scr->width, scr->height);
         if (v) webkit_web_view_set_zoom_level(v->web, level(zoom));
@@ -2940,7 +2955,7 @@ static void run(char *line) {
         }
         return;
     }
-    if (!strcmp(c, "aside")) { set_aside(v, arg); return; }
+    if (!strcmp(c, "aside")) { set_aside(v, arg); in_sight(); return; }
     if (!v) return;
     if (!strcmp(c, "save-icon")) {
         const char *path = strchr(rest, ' ');
