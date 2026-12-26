@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="240" viewBox="0 0 760 240" role="img" aria-label="Memory, five tabs, a minute after loading" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<defs><pattern id="h" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#898781" stroke-width="2"/></pattern></defs>
+<text x="0" y="17" font-size="15" font-weight="600" fill="#ffffff">Memory, five tabs, a minute after loading</text>
+<text x="0" y="36" font-size="12" fill="#c3c2b7">MB, lower is better</text>
+<text x="220" y="67" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet</text>
+<path d="M230,55h93.1a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-93.1z" fill="#3987e5"><title>Platelet: 170 (169–171) MB</title></path>
+<path d="M326.4,63H327.3M326.4,59v8M327.3,59v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="335.3" y="67" font-size="12" fill="#c3c2b7">170 (169–171)</text>
+<text x="220" y="97" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, tabs never sleep</text>
+<path d="M230,85h224.1a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-224.1z" fill="#3987e5"><title>Platelet, tabs never sleep: 400 (398–403) MB</title></path>
+<path d="M457.0,93H459.6M457.0,89v8M459.6,89v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="467.6" y="97" font-size="12" fill="#c3c2b7">400 (398–403)</text>
+<text x="220" y="127" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine only</text>
+<path d="M230,115h225.8a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-225.8z" fill="#3987e5"><title>Platelet, full engine only: 403 (401–406) MB</title></path>
+<path d="M458.8,123H461.3M458.8,119v8M461.3,119v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="469.3" y="127" font-size="12" fill="#c3c2b7">403 (401–406)</text>
+<text x="220" y="157" font-size="12.5" text-anchor="end" fill="#ffffff" font-weight="600">Platelet, full engine, no sleep</text>
+<path d="M230,145h374.6a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-374.6z" fill="#3987e5"><title>Platelet, full engine, no sleep: 664 (660–667) MB</title></path>
+<path d="M606.5,153H610.0M606.5,149v8M610.0,149v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="618.0" y="157" font-size="12" fill="#c3c2b7">664 (660–667)</text>
+<text x="220" y="187" font-size="12.5" text-anchor="end" fill="#ffffff">Firefox</text>
+<path d="M230,175h346.4a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-346.4z" fill="#898781"><title>Firefox: 615 (613–617) MB</title></path>
+<path d="M579.2,183H581.7M579.2,179v8M581.7,179v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="589.7" y="187" font-size="12" fill="#c3c2b7">615 (613–617)</text>
+<text x="220" y="217" font-size="12.5" text-anchor="end" fill="#ffffff">Chromium</text>
+<path d="M230,205h311.2a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4h-311.2z" fill="#898781"><title>Chromium: 553 (548–554) MB</title></path>
+<path d="M542.6,213H545.7M542.6,209v8M545.7,209v8" stroke="#ffffff" stroke-width="1" fill="none"/>
+<text x="553.7" y="217" font-size="12" fill="#c3c2b7">553 (548–554)</text>
+<path d="M230,52v174" stroke="#4a4a46" stroke-width="1"/>
+</svg>

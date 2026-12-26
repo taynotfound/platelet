@@ -158,7 +158,7 @@ def main():
     with open(source) as f:
         data = json.load(f)
     os.makedirs(OUT, exist_ok=True)
-    for name, group, metric, title, unit, better, rows in FIGURES if data.get("status") == "measured" else []:
+    for name, group, metric, title, unit, better, rows in measured(data) if data.get("status") == "measured" else []:
         for theme in THEMES:
             with open(os.path.join(OUT, f"{name}-{theme}.svg"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(svg(data, group, metric, title, unit, better, rows, theme))
@@ -173,13 +173,17 @@ def tables(data):
               ("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")]
     text = [where(data),
             "**Memory (MB)**\n", table(data, "local", ALL, memory),
-            "**Time (ms)**\n", table(data, "local", ALL, [("First window", "first_window_ms"), ("Page title", "page_title_ms")]),
-            "**Size (MB)**\n", table(data, "sizes", PRODUCTS, [("Download", "package_mb"), ("Unpacked", "unpacked_mb")]),
-            "**Speedometer 3**\n", table(data, "local", PRODUCTS, [("Score", "speedometer")]),
-            "**Live sites (MB)**\n",
-            "A group of its own: these sites change from day to day, and their figures cannot be repeated.\n",
-            table(data, "live", ["platelet", "platelet-awake", "firefox", "chromium"],
-                  [("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")])]
+            "**Time (ms)**\n", table(data, "local", ALL, [("First window", "first_window_ms"), ("Page title", "page_title_ms")])]
+    shown = {f[0] for f in measured(data)}
+    if shown & {"package-size", "unpacked-size"}:
+        text += ["**Size (MB)**\n", table(data, "sizes", PRODUCTS, [("Download", "package_mb"), ("Unpacked", "unpacked_mb")])]
+    if "speedometer" in shown:
+        text += ["**Speedometer 3**\n", table(data, "local", PRODUCTS, [("Score", "speedometer")])]
+    if "live-memory-5-tabs-idle" in shown:
+        text += ["**Live sites (MB)**\n",
+                 "A group of its own: these sites change from day to day, and their figures cannot be repeated.\n",
+                 table(data, "live", ["platelet", "platelet-awake", "firefox", "chromium"],
+                       [("5 tabs, loaded", "memory_5_tabs_loaded_mb"), ("5 tabs, 1 min", "memory_5_tabs_idle_mb")])]
     if data.get("failures"):
         text.append("**Runs that failed**\n")
         text.append("".join(f"- {NAMES.get(x['variant'], x['variant'])}: {x['what']}\n" for x in data["failures"]))
@@ -188,6 +192,11 @@ def tables(data):
 
 def folded(title, body):
     return f"<details>\n<summary>{title}</summary>\n\n{body}\n</details>\n"
+
+
+def measured(data):
+    """The figures there are numbers for. The others are left out."""
+    return [f for f in FIGURES if any(values(data, f[1], f[2], variant) for variant in f[6])]
 
 
 def write_readme(data):
@@ -203,9 +212,9 @@ def write_readme(data):
             f.write(before + START + "\nNo results yet.\n" + END + after)
         return
     block = [where(data)]
-    block += [picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in FIGURES if n in IN_README]
+    block += [picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in measured(data) if n in IN_README]
     block.append(folded("The other graphs", "\n".join(
-        picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in FIGURES if n not in IN_README)))
+        picture(n, t, "docs/benchmarks/") for n, _, _, t, *_ in measured(data) if n not in IN_README)))
     block.append(folded("Every figure as a table", tables(data)))
     block.append(folded("How it is measured", METHOD))
     with open(readme, "w", encoding="utf-8", newline="\n") as f:

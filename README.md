@@ -29,6 +29,8 @@ itself, brings in WebKit for real web apps, and Chromium for calls and protected
 ## Why Platelet
 
 - **Light where it can be.** Reading a text page starts no web engine at all. Heavier engines stop once no tab needs them.
+  Five test pages took 170 MB a minute after loading, against 553 MB in Chromium and 615 MB in Firefox.
+  [How that was measured, and where Platelet is not ahead](#benchmarks).
 - **The usual extensions are already in.** Ad and tracker blocking, Bitwarden with passkeys, SponsorBlock, dark mode for every site.
 - **Yours to shape.** Skins, tabs on top or at the side, containers, workspaces, a window manager mode, and a style editor that
   changes how any site looks.
@@ -89,7 +91,7 @@ once no tab uses it.
 Background tabs are put to sleep after about half a minute and keep their history and scroll position. Pinned tabs, tabs that
 play sound and sites that may send you notifications stay awake.
 
-Numbers compared to Firefox and Chromium will be under [Benchmarks](#benchmarks) once they have been measured.
+Numbers compared to Firefox and Chromium are under [Benchmarks](#benchmarks).
 
 ## Features
 
@@ -413,8 +415,98 @@ The others also run on Windows and macOS, support far more extensions, and have 
 
 Measured on a laptop with `bench/run.py`. The raw numbers are in [results.json](docs/benchmarks/results.json).
 
+**In short:** Platelet uses the least memory when it can draw pages with its light engine and put background tabs to sleep, and its
+window is there first. The light engine shows less of a page's design than the others do. With the full engine for every page and no
+sleeping tabs, five tabs take more memory than in Firefox or Chromium. Chromium is the fastest to have a page's title up. These are
+simple local test pages, not heavy websites.
+
 <!-- benchmarks:start -->
-No results yet.
+Measured 2026-12-26 on a local machine, commit `c0cb494f4137`, 5 rounds: Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz, 4 cores, 15.5 GB, Ubuntu 24.04.5 LTS, X server. Platelet 0.1.0-alpha.1, Firefox Mozilla Firefox 162.0.2, Chromium Google Chrome for Testing 156.0.8078.4. Bars are medians, lines and brackets the lowest and highest run.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-5-tabs-idle-dark.svg">
+  <img alt="Memory, five tabs, a minute after loading" src="docs/benchmarks/memory-5-tabs-idle-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-1-tab-idle-dark.svg">
+  <img alt="Memory, one tab, a minute after loading" src="docs/benchmarks/memory-1-tab-idle-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/first-window-dark.svg">
+  <img alt="Time until the first window shows" src="docs/benchmarks/first-window-light.svg" width="760">
+</picture>
+
+<details>
+<summary>The other graphs</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-5-tabs-loaded-dark.svg">
+  <img alt="Memory, five tabs, just loaded" src="docs/benchmarks/memory-5-tabs-loaded-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/memory-1-tab-loaded-dark.svg">
+  <img alt="Memory, one tab, just loaded" src="docs/benchmarks/memory-1-tab-loaded-light.svg" width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/page-title-dark.svg">
+  <img alt="Start until the page's title is in the window" src="docs/benchmarks/page-title-light.svg" width="760">
+</picture>
+
+</details>
+
+<details>
+<summary>Every figure as a table</summary>
+
+Measured 2026-12-26 on a local machine, commit `c0cb494f4137`, 5 rounds: Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz, 4 cores, 15.5 GB, Ubuntu 24.04.5 LTS, X server. Platelet 0.1.0-alpha.1, Firefox Mozilla Firefox 162.0.2, Chromium Google Chrome for Testing 156.0.8078.4. Bars are medians, lines and brackets the lowest and highest run.
+
+**Memory (MB)**
+
+| | 1 tab, loaded | 1 tab, 1 min | 5 tabs, loaded | 5 tabs, 1 min |
+|---|---:|---:|---:|---:|
+| Platelet | 166 (166–167) | 166 (166–167) | 403 (400–404) | 170 (169–171) |
+| Platelet, tabs never sleep | 166 (166–167) | 166 (166–167) | 401 (399–403) | 400 (398–403) |
+| Platelet, full engine only | 396 (394–397) | 394 (393–396) | 666 (666–669) | 403 (401–406) |
+| Platelet, full engine, no sleep | 395 (393–396) | 394 (392–396) | 666 (663–669) | 664 (660–667) |
+| Firefox | 607 (604–608) | 567 (565–579) | 589 (585–590) | 615 (613–617) |
+| Chromium | 501 (500–503) | 481 (480–484) | 593 (588–594) | 553 (548–554) |
+
+**Time (ms)**
+
+| | First window | Page title |
+|---|---:|---:|
+| Platelet | 350 (321–356) | 938 (921–950) |
+| Platelet, tabs never sleep | 351 (348–361) | 945 (921–958) |
+| Platelet, full engine only | 456 (436–513) | 1,849 (1,810–2,208) |
+| Platelet, full engine, no sleep | 442 (437–461) | 1,857 (1,828–1,908) |
+| Firefox | 1,512 (1,480–1,529) | 1,914 (1,896–1,960) |
+| Chromium | 473 (430–510) | 713 (665–759) |
+
+</details>
+
+<details>
+<summary>How it is measured</summary>
+
+`bench/run.py` does it, on a laptop with an idle desktop in the background. Every run has a fresh profile, and
+the order of the browsers changes from round to round. The test pages are five local ones written by
+`bench/pages.py`, each on a loopback address of its own so that every tab is a site of its own.
+
+- Memory is PSS summed over the whole process tree, so that shared memory is counted once.
+- Platelet puts background tabs to sleep after about 30 seconds, and their pages leave memory. That is part of
+  the result, so the figures are given with sleep and without. Firefox and Chromium run as they come.
+- "Full engine only" makes Platelet use WebKitGTK for the test pages; otherwise it picks for itself, and draws
+  simple pages with its own light engine, which shows far less of a page's design than the others do.
+- It ran in a container on a virtual screen without a graphics card, the same for all browsers. Figures from a normal desktop will
+  differ.
+- The page's title in the window is not the same as the page being drawn completely.
+- The downloads are not alike: Platelet's AppImage carries WebKitGTK with it and leaves out the engine for
+  calls (124 MB, fetched when first wanted); Firefox and Chromium use more libraries of the system.
+- The Chromium here is Google's "Chrome for Testing" build.
+
+</details>
 <!-- benchmarks:end -->
 
 ## Building
