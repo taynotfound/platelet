@@ -63,6 +63,8 @@ typedef struct {
     gint64 effort, effort_at; // the processor time its process had used, and when that was asked
     gint64 came; // when the page came
     bool told_slow; // it was found too slow already
+    char *at;      // its last address, as WebKit forgets it when the process of the page ends
+    gint64 fell;   // when that last happened
     bool renewed; // its process was ended on purpose
     bool kin; // shares its process with the page that opened it, or that it opened
 } View;
@@ -398,7 +400,7 @@ static void want_paint(void) {
 #define TRIAL (G_USEC_PER_SEC * 3 / 2)
 #define FRESH (G_USEC_PER_SEC * 10)
 #define SMOOTH 22
-static GHashTable *brisk_sites;
+static GHashTable *brisk_sites, *frail_sites; // `frail`: the page process ended while it had the card
 static const char *const brisk_known[] = { "youtube.com", "youtube-nocookie.com", "twitch.tv", "vimeo.com", "figma.com", "shadertoy.com", NULL };
 
 static void set_card(View *v, bool on) {
@@ -416,8 +418,9 @@ static char *brisk_name(const char *url) {
 
 static bool brisk_site(const char *url) {
     char *host = brisk_name(url);
-    bool is = host && brisk_sites && g_hash_table_contains(brisk_sites, host);
-    for (int i = 0; host && brisk_known[i] && !is; i++) {
+    bool frail = host && frail_sites && g_hash_table_contains(frail_sites, host);
+    bool is = host && !frail && brisk_sites && g_hash_table_contains(brisk_sites, host);
+    for (int i = 0; host && !frail && brisk_known[i] && !is; i++) {
         size_t n = strlen(brisk_known[i]), h = strlen(host);
         is = h >= n && !strcmp(host + h - n, brisk_known[i]) && (h == n || host[h - n - 1] == '.');
     }
@@ -439,7 +442,7 @@ static void renew(View *v, const char *url) {
 static void need_card(View *v) {
     const char *url = webkit_web_view_get_uri(v->web);
     char *host = brisk_name(url);
-    if (!host || v->told_slow) { g_free(host); return; }
+    if (!host || v->told_slow || (frail_sites && g_hash_table_contains(frail_sites, host))) { g_free(host); return; }
     if (!brisk_sites) brisk_sites = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     if (!v->alone && g_hash_table_size(brisk_sites) < 1000) g_hash_table_add(brisk_sites, host); else g_free(host);
     v->told_slow = true;
@@ -502,7 +505,9 @@ static void on_uri(WebKitWebView *web, GParamSpec *p, gpointer u) {
     (void)p; (void)u;
     View *v = view_of(web);
     const char *t = webkit_web_view_get_uri(web);
-    if (v && t) say("url %d %s", v->id, t);
+    if (!v || !t || !*t) return;
+    if (g_strcmp0(v->at, t)) { g_free(v->at); v->at = g_strdup(t); }
+    say("url %d %s", v->id, t);
 }
 
 static void on_progress(WebKitWebView *web, GParamSpec *p, gpointer u) {
@@ -627,12 +632,31 @@ static gboolean on_tls(WebKitWebView *web, char *uri, GTlsCertificate *c, GTlsCe
 }
 
 static void drop_questions(View *v);
+static gboolean load_again(gpointer id) {
+    View *v = find(GPOINTER_TO_INT(id));
+    if (v && v->at) webkit_web_view_load_uri(v->web, v->at);
+    return G_SOURCE_REMOVE;
+}
 static void on_crash(WebKitWebView *web, WebKitWebProcessTerminationReason reason, gpointer u) {
     (void)u;
     View *v = view_of(web);
     if (v) drop_questions(v);
     if (v) pip_drop(web);
     if (v && v->renewed && reason == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) { v->renewed = false; return; }
+    // Loaded once more by itself. If it ends again within a minute, the reader is told.
+    gint64 now = g_get_monotonic_time();
+    if (v && reason == WEBKIT_WEB_PROCESS_CRASHED && v->at && on_web(v->at) && (!v->fell || now - v->fell > 60 * G_USEC_PER_SEC)) {
+        v->fell = now;
+        say("log The page crashed%s and is loaded again.", v->brisk ? " with the graphics card" : "");
+        if (v->brisk) {
+            char *host = brisk_name(v->at);
+            if (!frail_sites) frail_sites = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+            if (host) g_hash_table_add(frail_sites, host);
+            set_card(v, false);
+        }
+        g_idle_add(load_again, GINT_TO_POINTER(v->id));
+        return;
+    }
     if (v) say("fail %d %s", v->id, reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT
         ? "The page used too much memory and was stopped." : "The page crashed.");
 }
@@ -1949,6 +1973,7 @@ static void close_view(View *v) {
     keys_left(v->id);
     pip_drop(v->web);
     g_free(v->sought);
+    g_free(v->at);
     g_free(v->posted);
     g_free(v->vouched);
     gtk_widget_destroy(v->window);
@@ -2969,7 +2994,11 @@ static void run(char *line) {
     else if (!strcmp(c, "nap")) v->must = !strcmp(arg, "must"), webkit_web_view_evaluate_javascript(v->web, WRITING, -1, WORLD, NULL, NULL, on_nap, GINT_TO_POINTER(id));
     else if (!strcmp(c, "back")) webkit_web_view_go_back(v->web);
     else if (!strcmp(c, "forward")) webkit_web_view_go_forward(v->web);
-    else if (!strcmp(c, "reload")) webkit_web_view_reload(v->web);
+    else if (!strcmp(c, "reload")) {
+        // After a crash WebKit has no address left to load again.
+        const char *at = webkit_web_view_get_uri(v->web);
+        if ((!at || !*at) && v->at) webkit_web_view_load_uri(v->web, v->at); else webkit_web_view_reload(v->web);
+    }
     else if (!strcmp(c, "print")) print_page(v);
     else if (!strcmp(c, "pip")) pip_toggle(id, v->web, v->window);
     else if (!strcmp(c, "pip-close")) pip_close(v->web);
