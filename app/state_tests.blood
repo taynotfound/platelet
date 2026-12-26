@@ -299,3 +299,43 @@ test "all pages behind the front are asked to sleep, and wake when picked" {
     a.accept_event(.Napped { id: 5, asleep: true })
     assert a.tabs[4].live && sent(a, "show 5")
 }
+
+fn naps(a: App) -> str {
+    let out = ""
+    for l in a.out { if l.starts_with("nap ") || l.starts_with("close ") { out.push(l); out.push(";") } }
+    out
+}
+
+test "one page too many sends another to sleep, and none that is written in" {
+    let a = App { now: 1000, helper: .On, looks: 8 }
+    a.tabs = []
+    for i in 1..9u64 { a.tabs.push(Tab { id: i, url: "https://a$i.example/", full: true, live: i < 7, used: i }) }
+    a.tabs[0].pinned = true
+    a.tabs[1].loud = true
+    a.active = 5
+    a.status = .Web
+    send(mut a, .Pick { ix: 6 })
+    // Nothing is closed, and the page stays until the engine has said that it may go.
+    assert naps(a) == "nap 3;" && a.tabs[2].live && a.tabs[6].live
+    a.accept_event(.Napped { id: 3, asleep: false })
+    assert naps(a) == "nap 3;nap 4;" && a.tabs[2].live
+    a.accept_event(.Napped { id: 4, asleep: true })
+    assert !a.tabs[3].live && a.live_count() == 6
+    // The one that had to stay is not asked again at once.
+    send(mut a, .Pick { ix: 7 })
+    assert naps(a) == "nap 3;nap 4;nap 5;"
+}
+
+test "pages that had to stay are not without end" {
+    let a = App { now: 1000, helper: .On, status: .Web, looks: 20 }
+    a.tabs = []
+    for i in 1..15u64 { a.tabs.push(Tab { id: i, url: "https://a$i.example/", full: true, live: i < 13, used: i, pinned: i < 5, stays: 2000 }) }
+    a.active = 11
+    send(mut a, .Pick { ix: 12 })
+    assert naps(a) == "nap 1 must;"
+    // One that is written in says no even then, and the next one goes.
+    a.accept_event(.Napped { id: 1, asleep: false })
+    assert naps(a) == "nap 1 must;nap 2 must;"
+    a.accept_event(.Napped { id: 2, asleep: true })
+    assert naps(a) == "nap 1 must;nap 2 must;" && a.live_count() == 12
+}

@@ -2,8 +2,15 @@
 namespace platelet.state
 
 pub const MAX_PICTURES: u64 = 40
-/// Tabs the full engine keeps running. Older ones are closed there and load again when picked.
+/// Pages the full engine keeps running. Past that, the one not looked at for longest sleeps, unless
+/// someone wrote in it, it sends a file, or it is pinned.
 const MAX_LIVE: u64 = 6
+/// Past this many, pinned ones and those with files picked but not sent sleep as well. Only what
+/// was written, sound and calls keep a page for as long as they last.
+const MOST_LIVE: u64 = 12
+/// Seconds until a page that had to stay is asked again, and until one that says nothing counts as awake.
+const STAYS: u64 = 60
+const ANSWERS: u64 = 10
 /// Height of the progress line above the page.
 const LINE: f32 = 3.0
 pub const PANEL: f32 = 360.0
@@ -59,6 +66,12 @@ pub struct Tab {
     pub loud: bool = false
     /// A safe page with something unsafe in it.
     pub mixed: bool = false
+    /// Asked to sleep and has until then to answer, and whether it was told that it must.
+    asked: u64 = 0
+    must: bool = false
+    /// It had to stay, and is left alone until then: when asked, and when told that it must.
+    stays: u64 = 0
+    stays_must: u64 = 0
 }
 
 /// Built-in extensions, as the user left them.
@@ -793,6 +806,30 @@ fn App.live_count(a: App) -> u64 {
     n
 }
 
+/// Sends pages to sleep while there are too many. Each is asked first, as only the engine knows
+/// whether something was written in it.
+fn App.thin(mut a: App) {
+    let n: u64 = 0
+    for t in a.tabs { if t.live && !t.media && a.now >= t.asked { n += 1 } }
+    while n > MAX_LIVE {
+        let must = n > MOST_LIVE
+        let old = a.tabs.len()
+        let pair = a.pair_of(a.tabs[a.active].id)
+        for i in 0..a.tabs.len() {
+            let t = a.tabs[i]
+            if !t.live || t.media || t.loud || i == a.active || t.id == a.pip || pair == .Some(i) || a.now < t.asked || a.now < if must { t.stays_must } else { t.stays } || !must && (t.pinned || a.listens(i)) { continue }
+            let asks = false
+            for q in a.questions { if q.tab == t.id { asks = true } }
+            if !asks && (old == a.tabs.len() || t.used < a.tabs[old].used) { old = i }
+        }
+        if old == a.tabs.len() { return }
+        a.tabs[old].asked = a.now + ANSWERS
+        a.tabs[old].must = must
+        a.tell("nap ${a.tabs[old].id}${if must { " must" } else { "" }}")
+        n -= 1
+    }
+}
+
 /// Shows the active tab in the full engine, loading its page there unless it is waiting already.
 fn App.go_full(mut a: App) {
     let t = a.active
@@ -802,12 +839,11 @@ fn App.go_full(mut a: App) {
     a.tabs[t].used = a.looks
     let id = a.tabs[t].id
     if !a.tabs[t].live {
-        if !a.tabs[t].media && a.live_count() >= MAX_LIVE {
-            let old: u64 = a.tabs.len()
-            for i in 0..a.tabs.len() { if a.tabs[i].live && !a.tabs[i].media && !a.tabs[i].loud && (old == a.tabs.len() || a.tabs[i].used < a.tabs[old].used) { old = i } }
-            if old < a.tabs.len() { a.tell("close ${a.tabs[old].id}"); a.tabs[old].live = false }
-        }
         a.tabs[t].live = true
+        a.tabs[t].asked = 0
+        a.tabs[t].stays = 0
+        a.tabs[t].stays_must = 0
+        a.thin()
         a.tabs[t].percent = 5
         // The sign-ins of the site come along to the engine for calls, and the page after them.
         if a.tabs[t].media && !a.tabs[t].alone && a.helper is .On { a.moving = id; a.moving_at = a.now; a.out.push("move-cookies ${a.tabs[t].url}") }
@@ -1976,7 +2012,16 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Napped { id, asleep } => {
             let ix = a.tab_at(id) ?? return
             a.tabs[ix].seen = a.now
-            if !asleep { return }
+            let wanted = a.tabs[ix].asked > 0
+            a.tabs[ix].asked = 0
+            if !asleep {
+                if !wanted { return }
+                a.tabs[ix].stays = a.now + STAYS
+                if a.tabs[ix].must { a.tabs[ix].stays_must = a.now + STAYS }
+                // Another one may go in its place.
+                a.thin()
+                return
+            }
             a.tabs[ix].live = false
             // Picked again while it was falling asleep.
             if ix == a.active && a.status is .Web { a.go_full() }
