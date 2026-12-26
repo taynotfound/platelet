@@ -223,6 +223,9 @@ fn hiding(mut out: Out, domains: str, sel: str, exceptions: std.Map<str, str>) {
     put(mut out.json, "{\"trigger\":{\"url-filter\":\".*\"")
     if on.len() > 0 { put(mut out.json, ",\"if-domain\":"); put_list(mut out.json, on, "*") }
     else if off.len() > 0 { put(mut out.json, ",\"unless-domain\":"); put_list(mut out.json, off, "*") }
+    // There are over 13,000 for every site, and a new frame spends about 50 ms on them. Ads in frames of their own are
+    // blocked before they load, so these only go to the page itself.
+    if on.len() == 0 { put(mut out.json, ",\"load-context\":[\"top-frame\"]") }
     put(mut out.json, "},\"action\":{\"type\":\"css-display-none\",\"selector\":\"")
     put_json(mut out.json, sel)
     put(mut out.json, "\"}},\n")

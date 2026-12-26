@@ -27,6 +27,12 @@ test "element hiding keeps its sites and its exceptions" {
     assert !t.contains("abp")
 }
 
+test "what is hidden on every site is left alone in frames" {
+    assert text_of("##.banner").contains("{\"url-filter\":\".*\",\"load-context\":[\"top-frame\"]}")
+    assert text_of("##.banner\nc.example#@#.banner").contains("\"unless-domain\":[\"*c.example\"],\"load-context\":[\"top-frame\"]")
+    assert !text_of("a.example##.ad").contains("load-context")
+}
+
 test "what WebKit cannot express is left out" {
     assert convert("/banner[0-9]+/\n||x.example^$$csp=script-src\n||y.example^$$domain=a.*").count == 1
 }
