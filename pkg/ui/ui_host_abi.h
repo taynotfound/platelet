@@ -71,6 +71,9 @@
 // UI_MOD_REPEAT (16u, disjoint from UI_COMMIT_COMPOSED) is set instead when an uncomposed
 // commit came from OS key auto-repeat; the two flags are never combined.
 #define UI_COMMIT_COMPOSED 1u
+// The text is the path of a file dropped onto the window, or a line break after the last one; `a` and `b`
+// are the place, as in EV_MOVE.
+#define UI_COMMIT_DROPPED  32u
 // EV_QUIT (kind == 10) mods bit set for app-level termination (Cmd+Q, Quit menu item, Dock Quit,
 // AppleEvent, or OS logout/shutdown); 0u means single-window close; a == 0. Matches ui.QUIT_APP
 // in pkg/ui/host/abi.blood.

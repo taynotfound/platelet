@@ -1212,6 +1212,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
     s->net_full = intern(s->xcb, "_NET_WM_STATE_FULLSCREEN");
     s->net_above = intern(s->xcb, "_NET_WM_STATE_ABOVE");
     s->net_workarea = intern(s->xcb, "_NET_WORKAREA");
+    ui_linux_x11_drop_open(s);
     X11ClipState *cs = x11_clip_acquire(s);
     if (cs) {
         cs->atom_clipboard = intern(s->xcb, "CLIPBOARD");
@@ -1271,6 +1272,50 @@ static uint32_t x11_pointer_mods(const LinuxShell *s, uint16_t state) {
          | ((mods & XCB_MOD_MASK_4) ? MOD_SUPER : 0u);
 }
 
+// The symbol of a key with the modifiers and the layout it was pressed with; `core` when the server's own
+// table overrules the compiled layout.
+static xkb_keysym_t x11_key_sym(LinuxShell *s, uint8_t detail, uint16_t state, bool *core) {
+    uint32_t eff_group = x11_effective_group(state, s->x11_has_xkb, s->x11_mod_mode_switch);
+    xkb_state_update_mask(s->xkb_st, x11_state_mods(s, state), 0, 0, 0, 0, eff_group);
+    xkb_keysym_t xkb_sym = xkb_state_key_get_one_sym(s->xkb_st, detail);
+    xkb_keysym_t core_sym = x11_lookup_core_keysym(s, detail, state, xkb_sym, core);
+    return *core ? core_sym : xkb_sym;
+}
+
+// A pressed key that no input method wanted.
+UI_LINUX_INTERNAL void x11_key_plain(LinuxShell *s, uint8_t detail, uint16_t state, bool is_rep) {
+    if (!s->xkb_st) return;
+    bool core = false;
+    xkb_keysym_t sym = x11_key_sym(s, detail, state, &core);
+    s->key_now = detail;
+    if (!core) key_down_repeat(s, detail, is_rep);
+    else if (sym != XKB_KEY_NoSymbol) key_down_sym_repeat(s, sym, xkb_keysym_to_utf32(sym), is_rep);
+}
+
+// The server tells the modifiers from before a key, so what a modifier key itself changes is added here.
+static void x11_tell_mods(LinuxShell *s, xkb_keysym_t sym, bool down) {
+    uint32_t bit = sym == XKB_KEY_Shift_L || sym == XKB_KEY_Shift_R ? MOD_SHIFT
+        : sym == XKB_KEY_Control_L || sym == XKB_KEY_Control_R ? MOD_PRIMARY
+        : sym == XKB_KEY_Alt_L || sym == XKB_KEY_Alt_R || sym == XKB_KEY_Meta_L ? MOD_ALT
+        : sym == XKB_KEY_Super_L || sym == XKB_KEY_Super_R ? MOD_SUPER : 0u;
+    if (bit == 0u) return;
+    uint32_t mods = down ? xkb_mods(s->xkb_st) | bit : xkb_mods(s->xkb_st) & ~bit;
+    if (mods == s->x11_mods_told) return;
+    s->x11_mods_told = mods;
+    ui_linux_push(s, (HostEvent){ .kind = EV_MODS, .mods = mods, .t_ns = mono_ns() });
+}
+
+// A key that was let go for good.
+static void x11_key_up(LinuxShell *s) {
+    if (!s->x11_up_due) return;
+    s->x11_up_due = false;
+    bool core = false;
+    xkb_keysym_t sym = x11_key_sym(s, s->x11_up_detail, s->x11_up_state, &core);
+    (void)ui_linux_ibus_key(s, s->x11_up_detail, s->x11_up_state, sym, false, false);
+    key_up(s, s->x11_up_detail);
+    x11_tell_mods(s, sym, false);
+}
+
 UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
     X11ClipState *cs = x11_clip_find(s);
     xcb_generic_event_t *ev;
@@ -1278,12 +1323,14 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
     while ((ev = xcb_poll_for_event(s->xcb)) != NULL) {
         uint8_t type = ev->response_type & 0x7Fu;
         bool synthetic = (ev->response_type & 0x80u) != 0u;
+        if (type != XCB_KEY_PRESS && type != XCB_KEY_RELEASE) x11_key_up(s);
         if (type == XCB_CLIENT_MESSAGE) {
             const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
             if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
                 && cm->type == s->wm_protocols && cm->data.data32[0] == s->wm_delete) {
                 ui_linux_push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
             }
+            ui_linux_x11_drop_message(s, cm);
         } else if (type == XCB_CONFIGURE_NOTIFY) {
             const xcb_configure_notify_event_t *cn = (const xcb_configure_notify_event_t *)ev;
             uint32_t nw = 0u, nh = 0u;
@@ -1297,25 +1344,25 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             bool is_rep = x11_repeat_consume_press(
                 &s->x11_has_rel, s->x11_last_rel_detail, s->x11_last_rel_time,
                 synthetic, (uint8_t)kp->detail, (uint32_t)kp->time, (uint32_t)XCB_CURRENT_TIME);
+            if (is_rep) s->x11_up_due = false;
+            x11_key_up(s);
             if (!s->no_key && s->xkb_st) {
-                uint32_t eff_group = x11_effective_group(kp->state, s->x11_has_xkb, s->x11_mod_mode_switch);
-                xkb_state_update_mask(s->xkb_st, x11_state_mods(s, kp->state), 0, 0, 0, 0, eff_group);
-                xkb_keysym_t xkb_sym = xkb_state_key_get_one_sym(s->xkb_st, kp->detail);
-                bool core_override = false;
-                xkb_keysym_t core_sym = x11_lookup_core_keysym(s, kp->detail, kp->state, xkb_sym, &core_override);
-                if (core_override) {
-                    if (core_sym != XKB_KEY_NoSymbol) {
-                        key_down_sym_repeat(s, core_sym, xkb_keysym_to_utf32(core_sym), is_rep);
-                    }
-                } else {
-                    key_down_repeat(s, kp->detail, is_rep);
-                }
+                bool core = false;
+                xkb_keysym_t sym = x11_key_sym(s, (uint8_t)kp->detail, kp->state, &core);
+                if (!is_rep) x11_tell_mods(s, sym, true);
+                if (!ui_linux_ibus_key(s, (uint8_t)kp->detail, kp->state, sym, is_rep, true)) x11_key_plain(s, (uint8_t)kp->detail, kp->state, is_rep);
             }
         } else if (type == XCB_KEY_RELEASE) {
             const xcb_key_release_event_t *kr = (const xcb_key_release_event_t *)ev;
             x11_repeat_record_release(
                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);
+            if (!s->no_key && s->xkb_st) {
+                x11_key_up(s);
+                s->x11_up_due = true;
+                s->x11_up_detail = (uint8_t)kr->detail;
+                s->x11_up_state = kr->state;
+            }
         } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
             s->x11_has_rel = false;
             compose_reset(s);
@@ -1384,7 +1431,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
             x11_clip_handle_request(s, cs, (const xcb_selection_request_event_t *)ev);
         } else if (type == XCB_SELECTION_NOTIFY) {
             const xcb_selection_notify_event_t *sn = (const xcb_selection_notify_event_t *)ev;
-            if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
+            if (ui_linux_x11_drop_data(s, sn)) {
+                // It was no news of the clipboard.
+            } else if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
                 if (sn->property == XCB_ATOM_NONE) {
                     cs->read_done = true;
                     cs->read_ok = false;
@@ -1456,6 +1505,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
         }
         free(ev);
     }
+    // Both halves of a repeat come in one piece, so this release is a real one.
+    x11_key_up(s);
+    ui_linux_ibus_pump(s);
     if (exposed) ui_linux_request_repaint(s);
 }
 
@@ -1606,6 +1658,13 @@ UI_LINUX_INTERNAL uint64_t x11_clipboard_read(LinuxShell *s, uint8_t *out, uint6
 
 UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
     x11_clip_release(s);
+    ui_linux_ibus_free(s);
+#if UI_LINUX_HAS_TEXT_INPUT
+    free(s->x11_drop);
+    s->x11_drop = NULL;
+    free(s->drop);
+    s->drop = NULL;
+#endif
     free(s->x11_syms);
     s->x11_syms = NULL;
     s->x11_has_xkb = false;

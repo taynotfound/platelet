@@ -96,7 +96,8 @@ fn aside_input(e: ui.InputEvent, k: f32, move own: Vec<str>) -> ui.Reply<platele
     match web_input(e, k, own, Hands { gestures: false, drawing: false, swipe: false, autoscroll: false, scrolling: false, wheel: false }, 0) {
         .Send(msg) => match move msg {
             .Web { verb, rest } => .Send(aside_say(.Input { verb, rest }))
-            .PageFocus { on } => .Send(aside_say(.Focus { on }))
+            .PageFocus { on, x, y } => .Send(aside_say(.Focus { on, x, y }))
+            .Compose { line, x, y } => .Send(aside_say(.Compose { line, x, y }))
             .Paste => .Send(aside_say(.Paste))
             _ => .Pass
         }

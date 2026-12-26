@@ -367,7 +367,14 @@ UI_LINUX_INTERNAL void set_focus(LinuxShell *s, bool on) {
     compose_reset(s);
     if (s->focused == on) return;
     s->focused = on;
+    // Where the keys are let go now, nobody tells this window. So all are let go here.
+    if (!on) {
+        for (uint32_t key = 0; key < 256u; key++) key_up(s, key);
+        push(s, (HostEvent){ .kind = EV_MODS, .t_ns = mono_ns() });
+        s->x11_mods_told = 0u;
+    }
     push(s, (HostEvent){ .kind = on ? EV_FOCUS : EV_BLUR, .t_ns = mono_ns() });
+    ui_linux_ibus_focus(s, on);
 }
 
 UI_LINUX_INTERNAL int32_t clamp_fp16(double v) {
@@ -444,6 +451,18 @@ static void compute_wayland_gpu_dims(
 
 static void wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out) {
     int32_t want_bs = 1;
+    if (s->port) {
+        *gw_out = s->w_pt < 1u ? 1u : s->w_pt;
+        *gh_out = s->h_pt < 1u ? 1u : s->h_pt;
+        *es_out = es;
+        int32_t w = (int32_t)lroundf((float)*gw_out * ui_scale_of(s)), h = (int32_t)lroundf((float)*gh_out * ui_scale_of(s));
+        if (w == s->port_w && h == s->port_h) return;
+        wp_viewport_set_destination(s->port, w < 1 ? 1 : w, h < 1 ? 1 : h);
+        s->port_w = w;
+        s->port_h = h;
+        s->wl_scale_pending = true;
+        return;
+    }
     compute_wayland_gpu_dims(s->w_pt, s->h_pt, es, s->wl_comp_ver, s->scale, ui_gpu_max_dim(s->gpu), gw_out, gh_out, es_out, &want_bs);
     if (s->wl_surf && s->wl_comp_ver >= 3u && s->wl_buffer_scale != want_bs) {
         wl_surface_set_buffer_scale(s->wl_surf, want_bs);
@@ -640,10 +659,23 @@ static inline uint32_t linux_key_event_mods(uint32_t mods, bool is_repeat) {
     return is_repeat ? (mods | MOD_REPEAT) : mods;
 }
 
+// Sends a pressed key and notes what it was sent as.
+static void push_key(LinuxShell *s, HostEvent ev) {
+    s->down_as[s->key_now] = ev.kind == EV_KEY ? ev.a : ev.b;
+    push(s, ev);
+}
+
+// A key was let go. One that was never sent, or was lost with the focus, says nothing.
+UI_LINUX_INTERNAL void key_up(LinuxShell *s, uint32_t key) {
+    if (key > 255u || s->down_as[key] == 0) return;
+    push(s, (HostEvent){ .kind = UI_EV_KEY_UP, .mods = xkb_mods(s->xkb_st), .a = s->down_as[key], .b = (int32_t)key, .t_ns = mono_ns() });
+    s->down_as[key] = 0;
+}
+
 // Typed text: a character that is not text on the wire is dropped.
 static void push_text(LinuxShell *s, uint32_t ch, uint32_t mods, uint64_t ts) {
     if (ch >= 32u && ch != 127u && (ch < 0xD800u || ch > 0xDFFFu) && (ch < 0xF700u || ch > 0xF8FFu) && ch <= 0x10FFFFu) {
-        push(s, (HostEvent){ .kind = EV_TEXT, .mods = mods, .b = (int32_t)ch, .t_ns = ts });
+        push_key(s, (HostEvent){ .kind = EV_TEXT, .mods = mods, .b = (int32_t)ch, .t_ns = ts });
     }
 }
 
@@ -663,12 +695,12 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
     } else if ((sym == XKB_KEY_F11 && mods == 0u) || ((mods & (MOD_PRIMARY | MOD_SUPER)) == (MOD_PRIMARY | MOD_SUPER) && (sym == XKB_KEY_f || sym == XKB_KEY_F))) {
         (void)toggle_fullscreen(s);
     } else if (named != 0) {
-        push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = named, .t_ns = ts });
+        push_key(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = named, .t_ns = ts });
     } else if ((mods & (MOD_PRIMARY | MOD_SUPER)) != 0) {
         // Ctrl or Super chords name the key as pressed, lowercase, so Ctrl+K is 'k' with or without Shift.
         uint32_t ch = xkb_keysym_to_utf32(sym);
         if (ch >= 'A' && ch <= 'Z') ch += 32u;
-        if (ch >= 32u && ch < 0xF700u) push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)ch, .t_ns = ts });
+        if (ch >= 32u && ch < 0xF700u) push_key(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)ch, .t_ns = ts });
     } else {
         // The character with Shift and Alt applied; a key that types nothing is not text.
         push_text(s, text_ch, ev_mods, ts);
@@ -679,6 +711,7 @@ UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint
 UI_LINUX_INTERNAL void key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat) {
     if (!s->xkb_st) return;
     xkb_keysym_t sym = xkb_state_key_get_one_sym(s->xkb_st, key);
+    s->key_now = (uint8_t)key;
     key_down_sym_repeat(s, sym, xkb_state_key_get_utf32(s->xkb_st, key), is_repeat);
 }
 
@@ -689,6 +722,8 @@ UI_LINUX_INTERNAL void key_down(LinuxShell *s, uint32_t key) {
 #ifdef UI_LINUX_SHELL_UNITY
 #include "wayland_linux.c"
 #include "x11_linux.c"
+#include "ibus_linux.c"
+#include "drop_linux.c"
 #endif
 
 // --- Shared dispatch -------------------------------------------------------------------------
@@ -1025,7 +1060,9 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
     uint64_t handles[UI_FD_WATCH_CAP];
     fds[0] = display ? *display : (struct pollfd){ .fd = -1 };
     fds[1] = (struct pollfd){ .fd = s->wake_fds[0], .events = POLLIN };
-    nfds_t n = 2;
+    // What the input method says is read with the window's own events.
+    fds[2] = (struct pollfd){ .fd = ui_linux_ibus_fd(s), .events = POLLIN };
+    nfds_t n = 3;
     if (host) {
         pthread_mutex_lock(&g_fd_mu);
         for (uint32_t i = 0; i < UI_FD_WATCH_CAP; i++) {
@@ -1033,7 +1070,7 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
             if (w->host != host) continue;
             if (w->pending_ns) timeout = 0;
             if (!w->armed) continue;
-            handles[n - 2] = w->handle;
+            handles[n - 3] = w->handle;
             fds[n++] = (struct pollfd){ .fd = w->fd, .events = POLLIN };
         }
         s->fd_waiting = timeout > 0;
@@ -1049,9 +1086,9 @@ UI_LINUX_INTERNAL int ui_linux_poll_fds(LinuxShell *s, uint64_t host, struct pol
     if (host) {
         pthread_mutex_lock(&g_fd_mu);
         s->fd_waiting = false;
-        for (nfds_t i = 2; ready > 0 && i < n; i++) {
+        for (nfds_t i = 3; ready > 0 && i < n; i++) {
             if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) continue;
-            LinuxFdWatch *w = fd_watch_locked(handles[i - 2]);
+            LinuxFdWatch *w = fd_watch_locked(handles[i - 3]);
             if (!w || !w->armed) continue;
             w->armed = false;
             if (w->kind) w->pending_ns = mono_ns();
@@ -2330,6 +2367,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
         pthread_mutex_unlock(&s->mu);
     }
     if (s->kind == UI_SURFACE_WAYLAND) return wayland_sync_ime_cursor(s, next);
+    if (s->kind == UI_SURFACE_XCB) return ui_linux_ibus_cursor(s, next);
     return 0u;
 #endif
 #if !UI_LINUX_HAS_TEXT_INPUT
@@ -2364,6 +2402,7 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     uint64_t n = 0u;
     pthread_mutex_lock(&s->mu);
     n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
+    ui_linux_drop_next_locked(s);
     pthread_mutex_unlock(&s->mu);
     return n;
 #endif

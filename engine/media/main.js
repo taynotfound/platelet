@@ -193,6 +193,7 @@ function dress(s) {
     s.registerPreloadScript({ type: 'frame', id: 'guard', filePath: path.join(__dirname, 'guard-page.js') });
     // With the session too, as a window takes only one script of its own, which is that for passkeys.
     s.registerPreloadScript({ type: 'frame', id: 'push', filePath: path.join(__dirname, 'page.js') });
+    s.registerPreloadScript({ type: 'frame', id: 'caret', filePath: path.join(__dirname, 'caret.js') });
     // Twice the same language would be a mark of its own.
     const tongues = [...new Set(app.getPreferredSystemLanguages().slice(0, 2).flatMap(l => [l, l.split('-')[0]]))];
     s.setUserAgent(app.userAgentFallback, tongues.join(',') || 'en');
@@ -277,7 +278,7 @@ function open(id, alone, jar) {
 }
 
 function adopt(id, win, alone, jar) {
-    const wc = win.webContents, v = { id, win, wc, alone, jar, hushed: false, held: [], entries: null, kids: new Map() };
+    const wc = win.webContents, v = { id, win, wc, alone, jar, hushed: false, held: [], pressed: new Set(), mods: 0, entries: null, kids: new Map() };
     views.set(id, v);
     wc.setFrameRate(60);
     const hush = () => wc.setAudioMuted(quiet || !!v.muted || decided.get(`sound ${host(wc.getURL())}`) === false);
@@ -469,7 +470,7 @@ async function under(v, x, y, holder = null) {
 }
 
 function feed(v, e) {
-    if (!v.kids.size && !v.feeding) { if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else v.wc.sendInputEvent(e); return; }
+    if (!v.kids.size && !v.feeding && e.type !== 'drop') { if (e.type === 'text') v.wc.insertText(e.text); else if (e.type === 'edit') v.wc[e.what](); else if (e.type === 'compose') tell(v, null, 'Input.imeSetComposition', e.more).catch(() => { }); else v.wc.sendInputEvent(e); return; }
     // One after the other, but a frame that hangs does not hold up the rest for long. Of moves that have to wait, only the last one counts.
     if (e.type === 'mouseMove' && v.moving) { Object.assign(v.moving, e); return; }
     if (e.type === 'mouseMove') v.moving = e; else v.moving = null;
@@ -500,29 +501,63 @@ async function deliver(v, e) {
         if (e.type === 'mouseWheel') done.catch(() => { }); else await done;
         return;
     }
+    if (e.type === 'drop') {
+        const x = e.x / zoom, y = e.y / zoom, kid = await under(v, x, y);
+        for (const type of ['dragEnter', 'dragOver', 'dragOver', 'drop']) await tell(v, kid, 'Input.dispatchDragEvent', { type, x: x - (kid?.x || 0), y: y - (kid?.y || 0), data: { items: [], files: e.files, dragOperationsMask: 1 } });
+        return;
+    }
     const kid = v.typing, k = e.keyCode;
-    if (!kid) { if (e.type === 'text') return v.wc.insertText(e.text); if (e.type === 'edit') return v.wc[e.what](); return v.wc.sendInputEvent(e); }
+    if (!kid) { if (e.type === 'text') return v.wc.insertText(e.text); if (e.type === 'compose') return tell(v, null, 'Input.imeSetComposition', e.more); if (e.type === 'edit') return v.wc[e.what](); return v.wc.sendInputEvent(e); }
     if (e.type === 'text') return tell(v, kid, 'Input.insertText', { text: e.text });
+    if (e.type === 'compose') return tell(v, kid, 'Input.imeSetComposition', e.more);
     if (e.type === 'edit') return tell(v, kid, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: [e.what] });
     if (e.type === 'char') return tell(v, kid, 'Input.dispatchKeyEvent', { type: 'char', text: k, key: k, modifiers });
-    const vk = CODES[k] || (/^F\d+$/.test(k) ? 111 + +k.slice(1) : /^[a-z0-9]$/i.test(k) ? k.toUpperCase().charCodeAt(0) : 0);
+    const vk = CODES[k] || { Shift: 16, Control: 17, Alt: 18 }[k] || (/^F\d+$/.test(k) ? 111 + +k.slice(1) : /^[a-z0-9]$/i.test(k) ? k.toUpperCase().charCodeAt(0) : 0);
     const name = { Space: ' ', Left: 'ArrowLeft', Up: 'ArrowUp', Right: 'ArrowRight', Down: 'ArrowDown' }[k] || k;
-    const code = /^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : k === 'Space' || !vk ? k : name;
-    return tell(v, kid, 'Input.dispatchKeyEvent', { type: e.type === 'keyDown' ? 'rawKeyDown' : 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers });
+    const code = /^(Shift|Control|Alt)$/.test(k) ? k + 'Left' : /^[a-z]$/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : k === 'Space' || !vk ? k : name;
+    return tell(v, kid, 'Input.dispatchKeyEvent', { type: e.type === 'keyDown' ? 'rawKeyDown' : 'keyUp', key: name, code, windowsVirtualKeyCode: vk, modifiers, autoRepeat: !!e.modifiers?.includes('isautorepeat') });
+}
+
+// Where the caret of the page is, from caret.js. Each frame counts from its own corner. One within the page's own
+// process is found by its place in its parent; the corner of one with a process of its own is known from the click.
+ipcMain.on('caret', (event, line) => {
+    const v = of(event.sender), frame = event.senderFrame;
+    if (!v || !frame || typeof line !== 'string' || !/^(-?\d+( -?\d+){3})?$/.test(line)) return;
+    const mine = `${frame.processId} ${frame.routingId}`;
+    if (!line) { if (v.caret === mine) { v.caret = null; say(`caret ${v.id} 0`); } return; }
+    v.caret = mine;
+    const [x, y, w, h] = line.split(' ').map(Number), kid = frame.parent ? v.typing : null;
+    say(`caret ${v.id} 1 ${[x + (kid?.x || 0), y + (kid?.y || 0), w, h].map(n => Math.round(n * zoom)).join(' ')}`);
+});
+
+const named = sym => NAMES[sym] || (sym >= 65470 && sym <= 65481 ? 'F' + (sym - 65469) : String.fromCodePoint(sym >= 0x01000000 ? sym - 0x01000000 : sym));
+
+// A key goes down; `char` is what it types. Down again before it was let go, it repeats.
+function press(v, code, m, char) {
+    const modifiers = v.pressed.has(code) ? [...m, 'isautorepeat'] : m;
+    v.pressed.add(code);
+    feed(v, { type: 'keyDown', keyCode: code, modifiers });
+    if (char) feed(v, { type: 'char', keyCode: char, modifiers });
+}
+
+function let_go(v, code, m) { if (v.pressed.delete(code)) feed(v, { type: 'keyUp', keyCode: code, modifiers: m }); }
+
+// Shift, Control and Alt are keys to a page too. They come as the set of those that are down now.
+function hold_mods(v, mods) {
+    for (const [bit, code] of [[1, 'Shift'], [4, 'Control'], [8, 'Alt']]) if ((mods ^ v.mods) & bit) {
+        v.mods ^= bit;
+        feed(v, { type: mods & bit ? 'keyDown' : 'keyUp', keyCode: code, modifiers: held(v.mods) });
+    }
+}
+
+function let_all_go(v) {
+    for (const code of [...v.pressed]) let_go(v, code, []);
+    hold_mods(v, 0);
 }
 
 function key(v, sym, mods) {
-    const m = held(mods);
-    let code = NAMES[sym];
-    if (!code && sym >= 65470 && sym <= 65481) code = 'F' + (sym - 65469);
-    if (!code) code = String.fromCodePoint(sym >= 0x01000000 ? sym - 0x01000000 : sym);
-    feed(v, { type: 'keyDown', keyCode: code, modifiers: m });
-    if (!(mods & 12)) {
-        if (code === 'Enter') feed(v, { type: 'char', keyCode: '\r', modifiers: m });
-        else if (code === 'Space') feed(v, { type: 'char', keyCode: ' ', modifiers: m });
-        else if (code.length === 1) feed(v, { type: 'char', keyCode: code, modifiers: m });
-    }
-    feed(v, { type: 'keyUp', keyCode: code, modifiers: m });
+    const m = held(mods), code = named(sym);
+    press(v, code, m, mods & 12 ? '' : code === 'Enter' ? '\r' : code === 'Space' ? ' ' : code.length === 1 ? code : '');
     if (mods === 4) {
         if (code === 'a') feed(v, { type: 'edit', what: 'selectAll' });
         if (code === 'c') { feed(v, { type: 'edit', what: 'copy' }); copied(); }
@@ -533,14 +568,20 @@ function key(v, sym, mods) {
     if (mods === 5 && /^z$/i.test(code)) feed(v, { type: 'edit', what: 'redo' });
 }
 
+// What an input method puts together, with the caret as a place in its bytes.
+function compose(v, line) {
+    const cut = line.indexOf(' '), text = cut < 0 ? '' : line.slice(cut + 1);
+    if (!text && !v.composing) return;
+    v.composing = !!text;
+    const at = Buffer.from(text).subarray(0, parseInt(line) || 0).toString().length;
+    feed(v, { type: 'compose', more: { text, selectionStart: at, selectionEnd: at } });
+}
+
 function type(v, text) {
-    for (const c of text) {
-        if (c < ' ' || c > '~') { feed(v, { type: 'text', text: c }); continue; }
-        const m = /[A-Z]/.test(c) ? ['shift'] : [];
-        feed(v, { type: 'keyDown', keyCode: c, modifiers: m });
-        feed(v, { type: 'char', keyCode: c, modifiers: m });
-        feed(v, { type: 'keyUp', keyCode: c, modifiers: m });
-    }
+    // The end of a composition is one piece, more than a letter was no key, and Chromium knows only the keys of
+    // an English keyboard.
+    if (v.composing || [...text].length > 1 || text < ' ' || text > '~') { v.composing = false; feed(v, { type: 'text', text }); return; }
+    press(v, text, /[A-Z]/.test(text) ? ['shift'] : [], text);
 }
 
 const BUTTONS = [, 'left', 'middle', 'right'];
@@ -558,7 +599,7 @@ if (p && pass) put(p, pass);`;
 
 function show(v) {
     if (active === v) return;
-    if (active && !active.wc.isDestroyed()) active.wc.stopPainting();
+    if (active && !active.wc.isDestroyed()) { let_all_go(active); active.wc.stopPainting(); }
     active = v;
     fresh = null;
     if (v) { v.win.setContentSize(width, height); v.wc.startPainting(); v.wc.invalidate(); }
@@ -684,7 +725,11 @@ function run(line) {
         case 'reload': wc.reload(); return;
         case 'shield': guard.tell(v); return;
         case 'stop': wc.stop(); return;
-        case 'focus': if (arg === '1') wc.focus(); return;
+        case 'focus':
+            if (arg === '1') wc.focus(); else let_all_go(v);
+            // The window behind the page is never shown, so Chromium would say that nothing in it has the focus.
+            tell(v, null, 'Emulation.setFocusEmulationEnabled', { enabled: arg === '1' }).catch(() => { });
+            return;
         case 'mute': v.muted = arg === '1'; v.hush(); return;
         case 'print': wc.print(); return;
         case 'pip': pip(v); return;
@@ -701,7 +746,13 @@ function run(line) {
         case 'move': { const [x, y, m] = n; feed(v, { type: 'mouseMove', x, y, modifiers: [...held(m), ...v.held] }); return; }
         case 'wheel': { const [x, y, dx, dy, m] = n; feed(v, { type: 'mouseWheel', x, y, deltaX: -dx / 10, deltaY: -dy / 10, canScroll: true, modifiers: held(m) }); return; }
         case 'key': key(v, n[0], n[1]); return;
+        case 'drop-file': (v.files ??= []).push(arg); return;
+        case 'drop': if (v.files) feed(v, { type: 'drop', x: n[0], y: n[1], files: v.files }); v.files = null; return;
+        case 'key-up': let_go(v, named(n[0]), held(n[1])); return;
+        case 'mods': hold_mods(v, n[0]); return;
+        case 'tap': key(v, n[0], 0); let_go(v, named(n[0]), []); return;
         case 'text': type(v, arg); return;
+        case 'preedit': compose(v, arg); return;
         case 'fill': {
             const [where, user, pass] = arg.split('\t');
             if (wc.getURL().startsWith('https://') && host(wc.getURL()) === where && pass !== undefined)

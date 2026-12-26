@@ -115,6 +115,8 @@ pub enum Event {
     Jar { id: u64, had: bool, url: str }
     /// What the pointer is over: 1 for a link, 2 for a text field.
     Hover { id: u64, kind: u32, link: str }
+    /// The caret of the field that is typed in, or that there is none.
+    Caret { id: u64, on: bool, x: f32, y: f32, w: f32, h: f32 }
     MenuOpen { id: u64, x: f32, y: f32, w: f32 }
     MenuItem { id: u64, item: Item }
     MenuClosed
@@ -254,6 +256,12 @@ pub fn parse(line: str) -> Event {
         "hop" => .Hop { url: move rest }
         "jar" => { let had = num(mut rest) == 1; .Jar { id, had, url: move rest } }
         "hover" => { let kind = num(mut rest).to_u32(); .Hover { id, kind, link: move rest } }
+        "caret" => {
+            let on = num(mut rest) == 1
+            let at: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            for i in 0..4 { at[i] = (word(mut rest).parse_i64() ?? 0).to_f32() }
+            .Caret { id, on, x: at[0], y: at[1], w: at[2], h: at[3] }
+        }
         "menu" => {
             let x = num(mut rest).to_f32()
             let y = num(mut rest).to_f32()
@@ -277,6 +285,9 @@ pub fn mods(m: ui.Mods) -> u32 {
     if m.opt { bits += 8 }
     bits
 }
+
+/// What tells the page where the mouse is or that a key was let go, which closes nothing of the browser's.
+pub fn in_passing(verb: str) -> bool { verb == "move" || verb == "key-up" || verb == "mods" }
 
 /// The X keysym of a key, or 0 for one pages never see.
 pub fn keysym(k: ui.KeyIn) -> u32 {

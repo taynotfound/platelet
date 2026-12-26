@@ -1,0 +1,45 @@
+namespace platelet.state
+
+test "an input method learns where a page is typed in" {
+    let a = App { helper: .On, scale: 2.0, w: 1000.0, h: 700.0 }
+    a.visit("https://a.org/x")
+    a.status = .Web
+    let id = a.tabs[a.active].id
+    let cmds = ui.Cmds.new<Msg>()
+    a.update(.PageFocus { on: true, x: 10.0, y: 100.0 }, mut cmds)
+    assert a.typing_spot() is .None
+    a.accept_event(.Caret { id, on: true, x: 40.0, y: 60.0, w: 2.0, h: 36.0 })
+    if a.typing_spot() is .Some(r) { assert r.x == 30.0 && r.y == 130.0 && r.h == 18.0 } else { assert false }
+    a.update(.Compose { line: "2 ni", x: 0.0, y: 0.0 }, mut cmds)
+    assert a.out[a.out.len() - 1] == "preedit $id 2 ni"
+    // The page has lost the keys, or another field, such as one for a password, has them.
+    a.update(.PageFocus { on: false, x: 0.0, y: 0.0 }, mut cmds)
+    assert a.typing_spot() is .None
+    a.update(.PageFocus { on: true, x: 0.0, y: 0.0 }, mut cmds)
+    a.accept_event(.Caret { id, on: false, x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    assert a.typing_spot() is .None
+}
+
+test "keys go down and up apart, and letting go closes nothing" {
+    let a = App { helper: .On }
+    a.visit("https://a.org/x")
+    a.status = .Web
+    let id = a.tabs[a.active].id
+    let cmds = ui.Cmds.new<Msg>()
+    a.update(.Web { verb: "key", rest: "65361 0" }, mut cmds)
+    a.editing = true
+    a.update(.Web { verb: "key-up", rest: "65361 0" }, mut cmds)
+    assert a.editing && a.out[a.out.len() - 1] == "key-up $id 65361 0"
+    assert !platelet.web.in_passing("key") && platelet.web.in_passing("mods")
+}
+
+test "a dropped file arrives as its path and its place" {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: ui.engine.COMMIT_DROPPED, a: 160, b: 40, t_ns: 1u64 }
+    assert ev.ime_input("/home/a/b c.txt") is .Some(ui.Input.Drop { x, y, text }) && x == 10.0 && y == 2.5 && text == "/home/a/b c.txt"
+}
+
+test "pages are drawn with the dots of the screen and of Platelet's own size" {
+    let a = App { helper: .On, w: 1000.0, h: 700.0, size: 150 }
+    a.rescale(2.0)
+    assert a.scale == 3.0 && a.out[a.out.len() - 3] == "dense 3.0" && a.out[a.out.len() - 1] == "zoom 3.0"
+}

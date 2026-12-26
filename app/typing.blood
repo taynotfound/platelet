@@ -1,0 +1,21 @@
+namespace platelet.state
+
+/// Where a page is typed in: the caret in the page's own picture, for an input method to put its list at.
+@derive(Copy)
+pub struct Typing {
+    id: u64
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+/// The caret in the page, in points of the window. `.None` while nothing is typed in a page. The engines
+/// say nothing of password fields, so none is offered for those.
+pub fn App.typing_spot(a: App) -> Option<ui.Rect> {
+    let .Some(t) = a.typing else { return .None }
+    let aside = t.id == platelet.aside.ID && a.aside.keys && a.aside_on()
+    if !aside && !(a.page_keys && a.status is .Web && a.tabs[a.active].id == t.id) { return .None }
+    let k = std.num.max<f32>(a.scale, 1.0)
+    .Some(ui.Rect.new(a.page_x + t.x / k, a.page_y + t.y / k, std.num.max<f32>(t.w / k, 1.0), std.num.max<f32>(t.h / k, 1.0)))
+}

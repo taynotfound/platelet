@@ -11,6 +11,8 @@
 #include "third_party/xdg-shell-client-protocol.h"
 #include "third_party/xdg-decoration-unstable-v1-client-protocol.h"
 #include "third_party/cursor-shape-v1-client-protocol.h"
+#include "third_party/fractional-scale-v1-client-protocol.h"
+#include "third_party/viewporter-client-protocol.h"
 #if UI_LINUX_HAS_TEXT_INPUT
 #include "third_party/text-input-unstable-v3-client-protocol.h"
 #endif
@@ -133,6 +135,12 @@ typedef struct LinuxShell {
     struct wl_compositor *wl_comp;
     uint32_t              wl_comp_ver;
     int32_t               wl_buffer_scale;
+    // Scales between whole numbers: the window is drawn at just that many dots, and the viewport tells its size.
+    struct wp_viewporter                    *port_mgr;
+    struct wp_viewport                      *port;
+    struct wp_fractional_scale_manager_v1   *frac_mgr;
+    struct wp_fractional_scale_v1           *frac;
+    int32_t               port_w, port_h;
     bool                  wl_scale_pending; // a new buffer scale waits for a buffer that fits it
     struct xdg_wm_base   *xdg_base;
     struct zxdg_decoration_manager_v1 *deco_mgr;
@@ -166,6 +174,8 @@ typedef struct LinuxShell {
     struct zwp_text_input_manager_v3 *ti_mgr;
     struct zwp_text_input_v3         *ti;
     bool                              ti_pending_preedit;
+    bool                              ti_on; // the compositor knows of a field, the one at `ti_at`
+    UiImeCursor                       ti_at;
     bool                              ti_pending_commit;
     char                              ti_preedit_pend[UI_IME_BUF_CAP];
     uint32_t                          ti_preedit_pend_len;
@@ -188,6 +198,8 @@ typedef struct LinuxShell {
     struct xkb_keymap    *xkb_map;
     struct xkb_state     *xkb_st;
     struct xkb_compose_state *compose; // NULL without a Compose table: keys then type as they are
+    uint8_t               key_now;       // the keycode being pressed
+    int32_t               down_as[256];  // what each held key was sent as, so that its release names the same
     bool                  compose_held; // the last key went into a sequence, so its repeats type nothing
     int32_t               rep_rate;
     int32_t               rep_delay_ms;
@@ -206,6 +218,11 @@ typedef struct LinuxShell {
     uint32_t          x11_last_rel_time;
     uint8_t           x11_last_rel_detail;
     bool              x11_has_rel;
+    // A release that may be the first half of a repeat, until the next event tells.
+    bool              x11_up_due;
+    uint8_t           x11_up_detail;
+    uint16_t          x11_up_state;
+    uint32_t          x11_mods_told;
     // Latched by X11 expose/map and Wayland frame_done on skipped frames; drained as EV_RESIZE
     // with the current dimensions.
     bool              repaint_pending;
@@ -260,6 +277,12 @@ typedef struct LinuxShell {
     char         ime_preedit[UI_IME_BUF_CAP];
     uint32_t     ime_preedit_len;
     UiImeCommitQueue ime_commits;
+    // Dropped files the host has not taken yet: paths with a NUL after each, and one more at the end.
+    char  *drop;
+    size_t drop_at;
+    double drop_x, drop_y;
+    struct X11Drop *x11_drop;
+    struct UiLinuxIbus *ibus; // the X11 input method, once a text field had the caret
 #endif
 
     bool      theme_light;
@@ -306,10 +329,45 @@ UI_LINUX_INTERNAL void     shell_die(LinuxShell *s);
 UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st);
 UI_LINUX_INTERNAL void     compose_reset(LinuxShell *s);
 UI_LINUX_INTERNAL void     key_down(LinuxShell *s, uint32_t key);
+UI_LINUX_INTERNAL void     key_up(LinuxShell *s, uint32_t key);
 UI_LINUX_INTERNAL void     key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat);
 UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat);
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL void     ui_linux_ime_queue_commit_locked(LinuxShell *s, const uint8_t *bytes, uint32_t len, bool composed, uint64_t ts);
+#endif
+
+// Files dropped onto the window (drop_linux.c).
+#if defined(UI_LINUX_SHELL_UNITY) && UI_LINUX_HAS_SHELL && UI_LINUX_HAS_TEXT_INPUT
+UI_LINUX_INTERNAL void     ui_linux_drop_next_locked(LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_drop(LinuxShell *s, const char *list, size_t len, double x, double y);
+UI_LINUX_INTERNAL void     ui_linux_x11_drop_open(LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_x11_drop_message(LinuxShell *s, const xcb_client_message_event_t *m);
+UI_LINUX_INTERNAL bool     ui_linux_x11_drop_data(LinuxShell *s, const xcb_selection_notify_event_t *sn);
+#else
+static inline void ui_linux_drop(LinuxShell *s, const char *list, size_t len, double x, double y) { (void)s; (void)list; (void)len; (void)x; (void)y; }
+static inline void ui_linux_x11_drop_open(LinuxShell *s) { (void)s; }
+static inline void ui_linux_x11_drop_message(LinuxShell *s, const xcb_client_message_event_t *m) { (void)s; (void)m; }
+static inline bool ui_linux_x11_drop_data(LinuxShell *s, const xcb_selection_notify_event_t *sn) { (void)s; (void)sn; return false; }
+#endif
+
+// Input methods on X11 (ibus_linux.c).
+#if UI_LINUX_HAS_TEXT_INPUT
+typedef struct UiLinuxIbus UiLinuxIbus;
+UI_LINUX_INTERNAL uint64_t ui_linux_ibus_cursor(LinuxShell *s, UiImeCursor at);
+UI_LINUX_INTERNAL void     ui_linux_ibus_focus(LinuxShell *s, bool on);
+UI_LINUX_INTERNAL bool     ui_linux_ibus_key(LinuxShell *s, uint8_t detail, uint16_t state, uint32_t sym, bool repeat, bool down);
+UI_LINUX_INTERNAL int      ui_linux_ibus_fd(const LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_ibus_pump(LinuxShell *s);
+UI_LINUX_INTERNAL void     ui_linux_ibus_free(LinuxShell *s);
+#else
+static inline uint64_t ui_linux_ibus_cursor(LinuxShell *s, UiImeCursor at) { (void)s; (void)at; return 0u; }
+static inline void ui_linux_ibus_focus(LinuxShell *s, bool on) { (void)s; (void)on; }
+static inline bool ui_linux_ibus_key(LinuxShell *s, uint8_t detail, uint16_t state, uint32_t sym, bool repeat, bool down) {
+    (void)s; (void)detail; (void)state; (void)sym; (void)repeat; (void)down; return false;
+}
+static inline int ui_linux_ibus_fd(const LinuxShell *s) { (void)s; return -1; }
+static inline void ui_linux_ibus_pump(LinuxShell *s) { (void)s; }
+static inline void ui_linux_ibus_free(LinuxShell *s) { (void)s; }
 #endif
 
 // Wayland backend (wayland_linux.c).
@@ -338,6 +396,7 @@ UI_LINUX_INTERNAL void     sync_x11_min_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     open_x11(LinuxShell *s);
 UI_LINUX_INTERNAL void     teardown_x11(LinuxShell *s);
 UI_LINUX_INTERNAL void     pump_x11(LinuxShell *s);
+UI_LINUX_INTERNAL void     x11_key_plain(LinuxShell *s, uint8_t detail, uint16_t state, bool is_rep);
 UI_LINUX_INTERNAL void     x11_wait(LinuxShell *s, uint64_t host, int timeout);
 UI_LINUX_INTERNAL void     x11_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_window_level(LinuxShell *s, uint64_t level);

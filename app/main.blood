@@ -475,6 +475,7 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
     if a.size != a.size_told {
         a.size_told = a.size
         let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ui_scale(a.size * 10) }
+        a.rescale(a.screen)
         changed = true
     }
     a.want_backdrop()
@@ -530,6 +531,8 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<ui.app.Main, platelet.st
         let _ = r.with_window(ui.app.MAIN) { mut sh => for id in dead { sh.release_image(id) } }
     }
     if changed { r.invalidate(ui.app.MAIN) }
+    let at = match a.typing_spot() { .Some(r1) => ui.ImeCursor.at(r1, 0, 0), .None => ui.ImeCursor.inactive() }
+    let _ = r.with_window(ui.app.MAIN) { mut sh => sh.set_ime_spot(at) }
 }
 
 /// Reads the saved settings and finds the folders Platelet uses.

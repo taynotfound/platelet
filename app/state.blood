@@ -239,6 +239,7 @@ pub struct App {
     pub w: f32 = 1100.0
     pub h: f32 = 760.0
     pub scale: f32 = 1.0
+    pub screen: f32 = 1.0
     /// Work for the network tasks, and textures to free; the main loop drains both.
     pub jobs: Vec<platelet.net.Job> = []
     pub dead: Vec<ui.ImageId> = []
@@ -259,6 +260,11 @@ pub struct App {
     /// The tab whose video is in the small window; 0 for none.
     pub pip: u64 = 0
     pub link: str = ""
+    typing: Option<Typing> = .None
+    /// The page has the keys, and where the part of the window that has them is.
+    page_keys: bool = false
+    page_x: f32 = 0.0
+    page_y: f32 = 0.0
     pub copy: Option<str> = Option.None
     /// A code that is on the clipboard, and when it has to be gone from there. 0 is never.
     pub lent: str = ""
@@ -618,7 +624,10 @@ pub enum Msg {
     Tick
     /// Input for the page in the full engine: a line without its tab number.
     Web { verb: str, rest: str }
-    PageFocus { on: bool }
+    /// The page has the keys, or lost them; `x` and `y` are where it is in the window.
+    PageFocus { on: bool, x: f32, y: f32 }
+    /// What an input method is putting together: `CARET TEXT`, without text once it is done.
+    Compose { line: str, x: f32, y: f32 }
     Paste
     Choose { ix: i32 }
     Zoom { by: f32 }
@@ -831,11 +840,18 @@ fn App.update_switch(mut a: App, ix: u64) {
     a.save()
 }
 
+/// Dots to a point: those of the screen, times the size Platelet itself is set to.
+pub fn App.rescale(mut a: App, screen: f32) {
+    a.screen = screen
+    a.scale = screen * a.size.to_f32() / 100.0
+    a.push_size()
+}
+
 pub fn App.push_size(mut a: App) {
     let k = std.num.max<f32>(a.scale, 1.0)
     let size = "size ${(a.page_w() * k).to_u32()} ${(a.page_h() * k).to_u32()}"
     let zoom = "zoom ${k * a.zoom}"
-    if a.helper is .On || a.helper is .Starting { a.out.push(size.clone()); a.out.push(zoom.clone()) }
+    if a.helper is .On || a.helper is .Starting { a.out.push("dense $k"); a.out.push(size.clone()); a.out.push(zoom.clone()) }
     if a.media is .On || a.media is .Starting { a.media_out.push(size); a.media_out.push(zoom) }
 }
 
@@ -1491,11 +1507,11 @@ fn App.step(mut a: App, forward: bool) {
 
 /// What the pointer does in passing, which closes nothing.
 fn passing_by(what: AsideDo) -> bool {
-    match what { .Input { verb, .. } => verb == "move", .Drag { .. } => true, .NoteDrag { .. } => true, _ => false }
+    match what { .Input { verb, .. } => platelet.web.in_passing(verb), .Drag { .. } => true, .NoteDrag { .. } => true, _ => false }
 }
 
 pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => verb == "move", .PageFocus { on } => !on, .HintMove { .. } => true, _ => false }
+    let passing = match msg { .Edit { .. } => true, .Aside { what } => passing_by(what), .Web { verb, .. } => platelet.web.in_passing(verb), .PageFocus { on, .. } => !on, .HintMove { .. } => true, _ => false }
     // Timers and engines speak up at any moment. That closes no menu and ends no typing.
     let clockwork = msg is .Tick || msg is .Wire || msg is .MediaWire || msg is .Idle || msg is .FullTick || msg is .AutoTick || msg is .ToastGone || msg is .Knock || msg is .Press { .. }
     if !passing && !clockwork { a.editing = false; a.tabs_moved = true }
@@ -1506,7 +1522,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if leaves { a.to_page = true; cmds.focus(ui.Id.none()) }
     else if msg is .FocusBar || msg is .NewTab || msg is .Edit { .. } || msg is .FindOpen || msg is .Type { .. } { a.to_page = false }
     else if a.to_page && a.status is .Web && a.framed && !a.editing && !a.deck.open { a.to_page = false; cmds.focus(page_id()) }
-    if !clockwork && !(msg is .Web { .. } || msg is .PageFocus { .. }) { a.spot = .None }
+    if !clockwork && !(msg is .Web { .. } || msg is .Compose { .. } || msg is .PageFocus { .. }) { a.spot = .None }
     match move msg {
         .Edit { change } => {
             let before = kept_in(a.omni)
@@ -1643,8 +1659,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 a.h = info.h
                 a.stale = true
             }
-            a.scale = info.scale
-            a.push_size()
+            a.rescale(info.scale)
         }
         .Tick => {
             for x in std.mem.replace(mut a.todo, []) { if x.starts_with("press ") { a.press(x[6..x.len()], mut cmds) } else { a.obey(x, mut cmds) } }
@@ -1667,7 +1682,8 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .AutoTick => a.auto_tick()
         .Web { verb, rest } => { if a.status is .Web && !a.catches(verb, rest) { a.tell("$verb ${a.tabs[a.active].id} $rest") } }
         .Aside { what } => a.aside_do(move what)
-        .PageFocus { on } => { if on { a.aside.keys = false }; if a.status is .Web { a.tell("focus ${a.tabs[a.active].id} ${bit(on)}") } }
+        .PageFocus { on, x, y } => { a.page_keys = on; if on { a.aside.keys = false; a.page_x = x; a.page_y = y }; if a.status is .Web { a.tell("focus ${a.tabs[a.active].id} ${bit(on)}") } }
+        .Compose { line, x, y } => { a.page_x = x; a.page_y = y; if a.status is .Web { a.tell("preedit ${a.tabs[a.active].id} $line") } }
         .Paste => a.paste = true
         .Choose { ix } => { a.menu = .None; if a.status is .Web { a.tell("option ${a.tabs[a.active].id} $ix") } }
         .Zoom { by } => {
@@ -2225,6 +2241,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Hop { url } => a.visit(url)
         .Jar { id, had, url } => a.jar_wanted(id, had, url)
         .Hover { id, kind, link } => { if id == shown { a.hover = kind; a.link = move link } }
+        .Caret { id, on, x, y, w, h } => { if on { a.typing = .Some(Typing { id, x, y, w, h }) } else if a.typing is .Some(t) && t.id == id { a.typing = .None } }
         .MenuOpen { id, x, y, w } => { if id == shown { a.menu = .Some(platelet.web.Menu { x, y, w, items: [] }) } }
         .MenuItem { id, item } => {
             if id != shown { return }

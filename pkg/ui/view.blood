@@ -1121,6 +1121,7 @@ priv fn clone_input_kind(k: ui.InputKind) -> ui.InputKind {
     match k {
         .Text { text } => .Text { text: text.clone() }
         .Composing { text, caret } => .Composing { text: text.clone(), caret }
+        .Dropped { text } => .Dropped { text: text.clone() }
         _ => k
     }
 }
@@ -1713,6 +1714,8 @@ pub enum InputKind {
     Text { text: str }
     /// Active IME composition text while this node holds keyboard focus; empty `text` clears composition, and `caret` is the byte offset.
     Composing { text: str, caret: u64 }
+    /// A file dropped onto the node from another program: its path, or a line break after the last one.
+    Dropped { text: str }
     /// This node gained keyboard focus.
     Focus
     /// This node lost keyboard focus.
