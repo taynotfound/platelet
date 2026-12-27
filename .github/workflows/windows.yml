@@ -64,6 +64,10 @@ jobs:
       - name: Open a page twice without a window, and look whether the sign-in stays
         if: always()
         run: python pack/check-windows.py packed/Platelet page.png
+      - name: Use it for a while, with a picture of each step
+        if: always()
+        continue-on-error: true
+        run: pack/tour-windows.ps1 packed/Platelet tour
       - if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -71,5 +75,6 @@ jobs:
           path: |
             screen.png
             page.png
+            tour
           if-no-files-found: ignore
           retention-days: 7
