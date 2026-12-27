@@ -10,6 +10,20 @@
         css: "", ignoreInlineStyle: [], ignoreImageAnalysis: [], disableStyleSheetsProxy: false, disableCustomElementRegistryProxy: false, ignoreCSSUrl: [] };
     const theme = { brightness: 100, contrast: 95, darkSchemeBackgroundColor: "#1a1110", darkSchemeTextColor: "#f1dfdc" };
 
+    // Sites with dark colours of their own that wait for a mark on the page. Theirs cost nothing, while Dark Reader
+    // copies every style sheet, which on such large pages takes seconds and hundreds of megabytes.
+    const html = document.documentElement, at = location.hostname;
+    const own = /(^|\.)youtube(-nocookie|kids)?\.com$/.test(at) ? () => { if (!html.hasAttribute("dark")) html.setAttribute("dark", ""); }
+        : wiki.test(at) ? () => {
+            if (html.classList.contains("skin-theme-clientpref-day")) html.classList.replace("skin-theme-clientpref-day", "skin-theme-clientpref-night");
+            if (html.classList.contains("skin-theme-clientpref-os")) html.classList.replace("skin-theme-clientpref-os", "skin-theme-clientpref-night");
+        } : null;
+    if (own) {
+        own();
+        // Their scripts set the mark anew once they know what the visitor chose.
+        new MutationObserver(own).observe(html, { attributes: true, attributeFilter: ["dark", "class"] });
+    }
+
     // What Dark Reader watches the page with. A page that changes all the time would be held up by it at every
     // change, so it hears of them together, after the next picture and ten times a second at most. New style
     // sheets cannot wait: the page would be seen light for a moment.
