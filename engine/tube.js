@@ -32,13 +32,16 @@
 
     // YouTube sets its own switch up late, sometimes after the video has started, so for a few seconds
     // of playing it is put right again. A click by the reader ends that at once: they mean it.
-    let until = 0;
+    let until = 0, again = 0;
     const calm = () => {
         const toggle = document.querySelector(".ytp-autonav-toggle-button");
         if (!toggle || !toggle.offsetParent) return;
         until ||= Date.now() + 6000;
         if (Date.now() > until) return;
-        if ((toggle.getAttribute("aria-checked") === "true") !== on.has("autoplay")) toggle.click();
+        // It answers a click late at times. A second click before that would undo the first.
+        if (Date.now() < again || (toggle.getAttribute("aria-checked") === "true") === on.has("autoplay")) return;
+        again = Date.now() + 1500;
+        toggle.click();
     };
     document.addEventListener("click", (e) => { if (e.isTrusted && e.target.closest?.(".ytp-autonav-toggle-button, [data-tooltip-target-id='ytp-autonav-toggle-button']")) until = 1; }, true);
     document.addEventListener("yt-navigate-finish", () => { dress(); straighten(); });
