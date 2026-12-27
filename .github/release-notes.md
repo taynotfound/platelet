@@ -18,6 +18,7 @@
 - A YouTube tab takes about a quarter less memory: about 600 MB in place of 785 on our laptop
 - Settings open in a tab of their own, and the built-in tools are listed under Extensions
 - The desktop's own title bar can be switched off
+- Fixed: autoplay on YouTube. The next video did not start after the last part of one was skipped as a sponsor segment, or when a silenced video ended out of view
 - Fixed: pages that stayed blank after the engine changed
 
 From 0.1.0-alpha.2 or later, Platelet offers this version by itself on Linux. From 0.1.0-alpha.1, download it by hand once.
