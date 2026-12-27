@@ -15,6 +15,8 @@ Speed and memory come first, then the gaps listed under [known problems](README.
 - Extensions in the calls engine
 - Several windows, tried on several real screens
 - Dark pages without the loss of speed on pages that change all the time
+- Pages handed to the window inside the graphics card, not copied through memory. On a laptop from 2017, films with 60 pictures a second reach
+  the full screen at about 45 on YouTube, and the copies are part of why
 
 ## Later
 

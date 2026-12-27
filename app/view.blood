@@ -1553,6 +1553,7 @@ fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
                 setting(mut v, s, "promos", "Hide promotions", "Banners, merchandise and ad boxes", x.tube_promos, look, .TubePart { part: .Promos })
                 setting(mut v, s, "ends", "Hide end cards", "Those laid over a video's last seconds", x.tube_ends, look, .TubePart { part: .Ends })
                 setting(mut v, s, "autoplay", "Autoplay", "Start the next video by itself", x.tube_autoplay, look, .TubePart { part: .Autoplay })
+                setting(mut v, s, "sharp", "Sharp videos", "As sharp as the player is large, up to 1080p", x.tube_sharp, look, .TubePart { part: .Sharp })
             }
         }
         setting(mut v, s, "news", "Hacker News reader", "Story cards, and threads that fold", x.news, extra_row(s, 5, .Chat, 4, wide), .News)

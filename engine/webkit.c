@@ -326,8 +326,17 @@ static gboolean paint_now(void) {
     uint8_t *to = pixels + (size_t)picture() * BUFFER_BYTES;
     cairo_surface_t *surface = cairo_image_surface_create_for_data(to, CAIRO_FORMAT_ARGB32, w, h, w * 4);
     cairo_t *cr = cairo_create(surface);
-    if (scr->beside) cairo_set_source_rgb(cr, 0.5, 0.5, 0.5); else cairo_set_source_rgb(cr, 1, 1, 1);
-    cairo_paint(cr);
+    // The page covers all of it. Only a part it may not have drawn yet needs a ground, so the same page at the same
+    // size goes over its own last picture: at full screen, white alone takes a tenth of the time there is for one.
+    static struct { int id, w, h; } had[2 + 2 * SCREENS];
+    int id = scr->beside || pip_holds(scr->active->window) ? 0 : scr->active->id, at = picture();
+    if (!id || had[at].id != id || had[at].w != w || had[at].h != h) {
+        if (scr->beside) cairo_set_source_rgb(cr, 0.5, 0.5, 0.5); else cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_paint(cr);
+    }
+    had[at].id = id;
+    had[at].w = w;
+    had[at].h = h;
     draw_page(cr, scr->active);
     if (scr->beside) draw_page(cr, scr->beside);
     cairo_destroy(cr);
@@ -1159,7 +1168,7 @@ static gboolean on_choose(WebKitWebView *web, WebKitFileChooserRequest *r, gpoin
 }
 
 // GDK gives a window in memory no news of its state, which WebKit waits for.
-static char *film_script;
+static char *film_script, *sharp_script;
 static gboolean tell_state(gpointer u) {
     View *v = find(GPOINTER_TO_INT(u) >> 1);
     if (!v) return G_SOURCE_REMOVE;
@@ -1901,6 +1910,12 @@ static void dress(View *v) {
         WebKitUserScript *s = webkit_user_script_new_for_world(source, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
             WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, youtube, NULL);
         g_free(source);
+        webkit_user_content_manager_add_script(m, s);
+        webkit_user_script_unref(s);
+    }
+    // Needs YouTube's player itself, which only the page's own world has.
+    if (tube_on && sharp_script && tube_parts && strstr(tube_parts, "sharp")) {
+        WebKitUserScript *s = webkit_user_script_new(sharp_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, youtube, NULL);
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
@@ -3296,9 +3311,10 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "pip-script") || !strcmp(c, "pip-page-script")) { pip_script(rest, c[4] == 'p'); dress_all(); return; }
-    if (!strcmp(c, "film-script")) {
-        g_clear_pointer(&film_script, g_free);
-        if (!g_file_get_contents(rest, &film_script, NULL, NULL)) say("log cannot read %s", rest);
+    if (!strcmp(c, "film-script") || !strcmp(c, "sharp-script")) {
+        char **script = *c == 'f' ? &film_script : &sharp_script;
+        g_clear_pointer(script, g_free);
+        if (!g_file_get_contents(rest, script, NULL, NULL)) say("log cannot read %s", rest);
         dress_all();
         return;
     }

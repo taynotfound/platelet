@@ -220,10 +220,10 @@ test "only an installed extension gets its question shown" {
 test "the parts of the calmer YouTube are remembered and told to the engine" {
     let a = App {}
     a.config = "x"
-    assert a.tube_line().contains("shorts") && !a.tube_line().contains("autoplay")
+    assert a.tube_line().contains("shorts") && a.tube_line().contains("autoplay") && a.tube_line().contains("sharp")
     send(mut a, .TubePart { part: .Autoplay })
     send(mut a, .TubePart { part: .Shorts })
-    assert a.tube_line().contains("autoplay") && !a.tube_line().contains("shorts")
+    assert !a.tube_line().contains("autoplay") && !a.tube_line().contains("shorts")
 }
 
 test "looks, engines and tiles are kept in the settings" {

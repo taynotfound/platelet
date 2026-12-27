@@ -118,7 +118,7 @@ Numbers compared to Firefox, Zen and Chromium are under [Benchmarks](#benchmarks
 
 - Ad and tracker blocking with EasyList and EasyPrivacy, plus your own lists and rules. Also blocks YouTube's video ads
 - Dark mode for every site (uses Dark Reader)
-- SponsorBlock, and switches to hide Shorts, promotions, end cards and autoplay on YouTube
+- SponsorBlock, and switches for YouTube: hide Shorts, promotions and end cards, autoplay, and videos as sharp as the player is large
 - Picture-in-picture (Alt+P)
 - Reader view, save as PDF, spell checking, split view
 - Change how a site looks (Ctrl+Shift+S): click a part of the page and change its colours, size or font, hide it, or write CSS

@@ -169,6 +169,7 @@ jobs:
           xvfb-run -a python3 engine/tests/cookies_test.py out/run.sh
           node engine/tests/modules_test.js
           node engine/tests/film_test.js
+          node engine/tests/sharp_test.js
           PLATELET_ENGINE=$PWD/out xvfb-run -a python3 engine/tests/modules_test.py
           python3 engine/tests/update_test.py out/platelet-webkit
           python3 engine/tests/push_note_test.py out/platelet-push

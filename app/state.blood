@@ -120,7 +120,8 @@ pub struct Extras {
     pub tube_shorts: bool = true
     pub tube_promos: bool = true
     pub tube_ends: bool = true
-    pub tube_autoplay: bool = false
+    pub tube_autoplay: bool = true
+    pub tube_sharp: bool = true
     pub news: bool = true
     /// Rules in the ad filter, and when it was fetched in seconds since 1970.
     pub rules: u64 = 0
@@ -149,7 +150,7 @@ pub struct Tint {
 
 /// A part of the calmer YouTube that has a switch of its own.
 @derive(Copy)
-pub enum TubePart { Shorts, Promos, Ends, Autoplay }
+pub enum TubePart { Shorts, Promos, Ends, Autoplay, Sharp }
 
 /// An extension that wants more than it was installed with.
 pub struct Ask { pub slug: str, pub name: str, pub wants: Vec<str> }
@@ -1192,6 +1193,7 @@ fn App.tube_line(a: App) -> str {
     if x.tube_promos { line.push("promos ") }
     if x.tube_ends { line.push("ends ") }
     if x.tube_autoplay { line.push("autoplay ") }
+    if x.tube_sharp { line.push("sharp ") }
     line
 }
 
@@ -1209,7 +1211,7 @@ fn App.settings_text(a: App) -> str {
     // Kept so that the window opens in the right colours at once.
     text.push("tint-found ${a.tint.found.rgb} ${match a.tint.found.from { .Wallpaper => 1u64, .Accent => 2, .Desktop => 3, .Platelet => 0 }} ${a.tint.found.path}\n")
     text.push("vault-server ${a.vault.server.value}\nvault-email ${a.vault.email.value}\n")
-    text.push("tube-shorts ${bit(a.extras.tube_shorts)}\ntube-promos ${bit(a.extras.tube_promos)}\ntube-ends ${bit(a.extras.tube_ends)}\ntube-autoplay ${bit(a.extras.tube_autoplay)}\n")
+    text.push("tube-shorts ${bit(a.extras.tube_shorts)}\ntube-promos ${bit(a.extras.tube_promos)}\ntube-ends ${bit(a.extras.tube_ends)}\ntube-autoplay ${bit(a.extras.tube_autoplay)}\ntube-sharp ${bit(a.extras.tube_sharp)}\n")
     text.push("reports ${bit(a.reports.on)}\n")
     text.push("updates ${bit(a.look_updates)} ${a.update_asked}\n")
     text.push("setup ${bit(!a.first)}\nkeep-tabs ${bit(a.past.tabs)}\nkeep-history ${bit(a.past.history)}\nfollow ${bit(a.past.follow)} ${a.past.since}\nhttps-first ${bit(a.guard.first)}\nguard ${a.guard.level}\nbad-sites ${bit(a.guard.bad)} ${a.guard.bad_at}\nsleep ${bit(a.sleep)}\nlittle ${bit(a.little_links)}\nagents ${bit(a.agents)}\nlook ${a.style.write()}\nsearch ${a.search.main}\ntiles ${a.tiles.len()}\n")
@@ -1275,6 +1277,7 @@ pub fn App.restore_settings(mut a: App, text: str) {
             "tube-promos" => a.extras.tube_promos = on
             "tube-ends" => a.extras.tube_ends = on
             "tube-autoplay" => a.extras.tube_autoplay = on
+            "tube-sharp" => a.extras.tube_sharp = on
             "news" => a.extras.news = on
             "setup" => a.first = !on
             "keep-tabs" => a.past.tabs = on
@@ -1990,6 +1993,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 .Promos => a.extras.tube_promos = !a.extras.tube_promos
                 .Ends => a.extras.tube_ends = !a.extras.tube_ends
                 .Autoplay => a.extras.tube_autoplay = !a.extras.tube_autoplay
+                .Sharp => a.extras.tube_sharp = !a.extras.tube_sharp
             }
             a.save()
             a.youtube_switch(a.tube_line())
