@@ -855,6 +855,13 @@ fn recent_pages(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pl
     }
 }
 
+/// Opens the settings of the start page on it, and closes them.
+fn change_start(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    v.row("change", ui.Box { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        tonal(mut v, s, "b", if a.home_edit { "Done" } else { "Change this page" }, if a.home_edit { 96.0 } else { 168.0 }, .Do { text: "home-edit" })
+    }
+}
+
 fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     let room = a.page_w() - 32.0
     let across: u64 = if room < 420.0 { 1 } else if room < 700.0 { 2 } else { 4 }
@@ -865,8 +872,14 @@ fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     let greet = a.style.greeting
     let below = a.recent_pages().len().to_f32() / (if room < 520.0 { 1.0 } else { 2.0 }) * 64.0
     let tall = rows.to_f32() * 148.0 + 76.0 + 56.0 + below + if a.home_edit { 500.0 } else { 0.0 } + if greet { 290.0 } else { 0.0 }
-    v.scroll("home", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { left: 16.0, top: std.num.max<f32>((a.page_h() - tall) / 2.0, 16.0), right: 16.0, bottom: 24.0 } }) { mut v =>
+    // By another name it starts at its top, where the settings are.
+    v.scroll(if a.home_edit { "home-edit" } else { "home" }, ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { left: 16.0, top: std.num.max<f32>((a.page_h() - tall) / 2.0, 16.0), right: 16.0, bottom: 24.0 } }) { mut v =>
         v.col("mid", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            if a.home_edit {
+                let line = std.num.min<f32>(room, 176.0 * 4.0 + 36.0)
+                change_start(a, mut v, s)
+                v.col("edit", ui.Box { w: .Fixed(line), gap: 6.0 }) { mut v => start_settings(a, mut v, s, line) }
+            }
             if greet {
                 cells(mut v, "sign", 1.0, s.tertiary, s.primary_container, platelet.theme.state(s.primary_container, s.surface, 0.35), s.primary, s.on_primary, .Drop, 1.0)
                 v.text("name", "Platelet", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(57.0, ui.FACE_BOLD) }))
@@ -892,10 +905,7 @@ fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
                 }
             }
             recent_pages(a, mut v, s, line)
-            v.row("change", ui.Box { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                tonal(mut v, s, "b", if a.home_edit { "Done" } else { "Change this page" }, if a.home_edit { 96.0 } else { 168.0 }, .Do { text: "home-edit" })
-            }
-            if a.home_edit { v.col("edit", ui.Box { w: .Fixed(line), gap: 6.0 }) { mut v => start_settings(a, mut v, s, line) } }
+            if !a.home_edit { change_start(a, mut v, s) }
         }
     }
 }
