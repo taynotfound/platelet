@@ -774,6 +774,8 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     if own && !a.media_version.is_empty() && a.media_version != platelet.chores.MEDIA_VERSION { a.media_new = .Old }
     let calls = std.sys.Fs.exists("${std.sys.Env.var("PLATELET_MEDIA") ?? a.media_folder}/electron") catch { _ => false }
     if calls { a.media = .Off }
+    // The full engine is Chromium already there, and this one is made for Linux.
+    if std.os.windows() { a.media_folder = "" }
     if std.sys.Fs.exists("$engine/hemo") catch { _ => false } {
         a.swift.state = .Off
         a.swift.jar = "$data/$place/webkit/cookies.sqlite"

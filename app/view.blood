@@ -1890,10 +1890,10 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                 let half = (width - 12.0) / 2.0
                 v.row("engines", ui.Box { gap: 12.0 }) { mut v =>
                     engine_card(mut v, s, "light", half, .Leaf, s.tertiary_container, s.on_tertiary_container, "Light", "Platelet's own, for simple pages.", "Text, links and pictures. No scripts.")
-                    engine_card(mut v, s, "full", half, .Globe, s.secondary_container, s.on_secondary_container, "Full", if a.helper is .Missing { "WebKitGTK. Not installed." } else { "WebKitGTK${if a.webkit.is_empty() { "" } else { " ${a.webkit}" }}, for everything else." }, "Started only when a page needs it.")
+                    engine_card(mut v, s, "full", half, .Globe, s.secondary_container, s.on_secondary_container, "Full", if a.helper is .Missing { "${platelet.places.full()}. Not installed." } else { "${platelet.places.full()}${if a.webkit.is_empty() { "" } else { " ${a.webkit}" }}, for everything else." }, "Started only when a page needs it.")
                 }
                 v.spacer("air", .Fixed(1.0), .Fixed(6.0))
-                v.row("third", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.all(20.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(28.0) }) }) { mut v =>
+                if !std.os.windows() { v.row("third", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.all(20.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(28.0) }) }) { mut v =>
                     badge(mut v, "b", .Phone, 6, s.primary_container, s.on_primary_container)
                     v.col("w", ui.Box { w: .Fixed(width - 240.0), gap: 2.0 }) { mut v =>
                         v.text("t", "Calls", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
@@ -1902,7 +1902,7 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
                     }
                     v.space()
                     if a.media is .Missing { tonal(mut v, s, "get", "Get it", 96.0, .GetMedia) }
-                }
+                } }
                 heading(mut v, s, "h-by", "Made by")
                 v.col("by", ui.Box { gap: 10.0, pad: ui.Insets.all(20.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(28.0) }) }) { mut v =>
                     note(mut v, s, "m", "Tay März")

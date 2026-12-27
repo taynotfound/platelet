@@ -37,3 +37,6 @@ pub fn session() -> str needs { std.sys.Env } {
 
 /// The program that starts the full engine.
 pub fn starter(engine: str) -> str { if std.os.windows() { "$engine/start.exe" } else { "$engine/run.sh" } }
+
+/// What the full engine is made of.
+pub fn full() -> str { if std.os.windows() { "Chromium" } else { "WebKitGTK" } }
