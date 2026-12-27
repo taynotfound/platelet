@@ -33,10 +33,11 @@ pub struct Reply { pub seq: u64, pub got: Got }
 /// The same words as those of the full engine. A name of our own would point out the few who use this browser, and
 /// a site would see two programs where one reader is.
 pub const AGENT: str = "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15"
+pub const AGENT_WINDOWS: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
 
 pub fn request(url: str, limit: u64) -> http.ClientRequest fails { http.InvalidHeader } {
     http.ClientRequest.get(url)
-        .with_header("User-Agent", AGENT)?
+        .with_header("User-Agent", if std.os.windows() { AGENT_WINDOWS } else { AGENT })?
         .with_header("Accept", "text/html,application/xhtml+xml,image/png,image/jpeg,image/webp,text/plain;q=0.8,*/*;q=0.5")?
         .with_timeout(http.ClientTimeout { total_ms: 20_000 })
         .with_max_response_bytes(limit)
