@@ -1494,8 +1494,7 @@ fn panel(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
         v.scroll("rest", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
             if a.status is .Web && !a.tabs[a.active].media { this_site(a, mut v, s) }
             extras(a, mut v, s, false)
-            heading(mut v, s, "bw", "Bitwarden")
-            vault(a, mut v, s)
+            if platelet.places.whole() { heading(mut v, s, "bw", "Bitwarden"); vault(a, mut v, s) }
             v.row("more", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v => tonal(mut v, s, "more", "More extensions", 152.0, .Open { url: "platelet://extensions" }); tonal(mut v, s, "all", "All settings", 120.0, .Open { url: "platelet://settings" }) }
         }
     }
@@ -1505,20 +1504,20 @@ fn panel(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
 fn this_site(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     heading(mut v, s, "site", "This site")
     if a.extras.block { setting(mut v, s, "ads", "Allow ads", platelet.url.host(a.tabs[a.active].url), a.ads_here(), Row { radii: .None, room: 220.0 }, .Do { text: "ads" }) }
-    setting(mut v, s, "scripts", "Scripts", "Most sites need them", a.site_may("scripts"), Row { radii: .None, room: 220.0 }, .Do { text: "scripts" })
-    if a.sleep { setting(mut v, s, "awake", "Never unload", "Stays in memory while its tab is open", a.stays_awake(a.tabs[a.active].url), Row { radii: .None, room: 220.0 }, .Do { text: "awake" }) }
+    if platelet.places.whole() { setting(mut v, s, "scripts", "Scripts", "Most sites need them", a.site_may("scripts"), Row { radii: .None, room: 220.0 }, .Do { text: "scripts" }) }
+    if a.sleep && platelet.places.whole() { setting(mut v, s, "awake", "Never unload", "Stays in memory while its tab is open", a.stays_awake(a.tabs[a.active].url), Row { radii: .None, room: 220.0 }, .Do { text: "awake" }) }
     setting(mut v, s, "sound", "Sound", "Whatever this site plays", a.site_may("sound"), Row { radii: .None, room: 220.0 }, .Do { text: "hush" })
     if a.sweep_on { setting(mut v, s, "keep", "Keep this site", "Signed in, when the others are forgotten", " ${a.kept_sites()} ".contains(" ${platelet.url.host(a.tabs[a.active].url)} "), Row { radii: .None, room: 220.0 }, .Do { text: "keep-site" }) }
     v.row("a1", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
-        tonal(mut v, s, "read", "Reader", 88.0, .Do { text: "reader" })
+        if platelet.places.whole() { tonal(mut v, s, "read", "Reader", 88.0, .Do { text: "reader" }) }
         tonal(mut v, s, "split", "Side by side", 116.0, .Do { text: "split" })
-        tonal(mut v, s, "pdf", "PDF", 68.0, .Do { text: "pdf" })
+        if platelet.places.whole() { tonal(mut v, s, "pdf", "PDF", 68.0, .Do { text: "pdf" }) }
     }
-    v.row("a2", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+    if platelet.places.whole() { v.row("a2", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
         tonal(mut v, s, "zap", "Hide a part", 112.0, .Do { text: "zap" })
         tonal(mut v, s, "back", "Undo", 72.0, .Do { text: "unzap" })
         tonal(mut v, s, "css", "Style", 76.0, .Do { text: "style" })
-    }
+    } }
     heading(mut v, s, "all", "All sites")
 }
 
@@ -1534,8 +1533,8 @@ fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
         setting(mut v, s, "dark", "Dark mode everywhere", "Darkens sites that are not dark", x.dark, extra_row(s, 1, .Moon, 4, wide), .DarkPages)
         if x.dark && wide { setting(mut v, s, "dark-apps", "Dark mode in heavy web apps", "Google Docs, Discord and the like. Makes them about a third slower", x.dark_apps, extra_row(s, 1, .Moon, 6, wide), .DarkApps) }
         setting(mut v, s, "clean", "Clean links", "Drops tracking tags from addresses", x.clean, extra_row(s, 2, .Link, 6, wide), .Clean)
-        setting(mut v, s, "sponsor", "SponsorBlock", "Skips sponsored parts on YouTube", x.sponsor, extra_row(s, 3, .Skip, 10, wide), .Sponsor)
-        setting(mut v, s, "tube", "Calmer YouTube", "Choose what it takes away", x.tube, extra_row(s, 4, .Play, 8, wide), .Tube)
+        if platelet.places.whole() { setting(mut v, s, "sponsor", "SponsorBlock", "Skips sponsored parts on YouTube", x.sponsor, extra_row(s, 3, .Skip, 10, wide), .Sponsor) }
+        if platelet.places.whole() { setting(mut v, s, "tube", "Calmer YouTube", "Choose what it takes away", x.tube, extra_row(s, 4, .Play, 8, wide), .Tube) }
         // The side panel has little room, so there they only show beside YouTube itself.
         if x.tube && (wide || platelet.url.host(a.tabs[a.active].url).ends_with("youtube.com")) {
             v.col("parts", ui.Box { gap: 3.0, pad: ui.Insets { left: if wide { 56.0 } else { 16.0 }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -1633,6 +1632,7 @@ fn offer_card(o: platelet.chores.Addon, mut v: ui.View<platelet.state.Msg>, s: p
 
 fn addons(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
     let x = a.addons
+    if !platelet.places.whole() { note(mut v, s, "n", "Extensions cannot be added on Windows yet."); return }
     if a.helper is .Missing { note(mut v, s, "n", "Extensions need the full engine, which is not installed."); return }
     if x.offer is .Some(o) { offer_card(o, mut v, s, width) }
     let n = x.list.len()
@@ -1712,6 +1712,7 @@ fn places(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, page: st
     let each = (width - 150.0) / 8.0 - 6.0
     v.row("places", ui.Box { gap: 6.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
         for i in 0..PLACES.len() / 2 {
+            if !platelet.places.whole() && PLACES[i * 2] == "vault" { continue }
             let here = PLACES[i * 2] == page
             let bg = if here { s.primary } else { s.surface_container }
             let ink = if here { s.on_primary } else { s.on_surface_variant }
@@ -1849,6 +1850,7 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
             "history" => { banner(mut v, s, width, "History", "Where you have been. It never leaves this computer.", false); history_page(a, mut v, s, width) }
             "downloads" => { banner(mut v, s, width, "Downloads", "What this session has saved.", true); downloads_page(a, mut v, s, width) }
             "shortcuts" => { banner(mut v, s, width, "Shortcuts", "For fingers that know the way.", false); shortcuts_page(a, mut v, s, width) }
+            "vault" if !platelet.places.whole() => note(mut v, s, "none", "Bitwarden cannot be opened from Platelet on Windows yet.")
             "vault" => {
                 banner(mut v, s, width, "Passwords", if a.vault.state is .Open { "Bitwarden is unlocked." } else { "Your Bitwarden vault, filled in for you." }, false)
                 v.spacer("air", .Fixed(1.0), .Fixed(6.0))
@@ -2144,6 +2146,7 @@ fn search_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pla
 
 /// Platelet as the desktop's browser, and in its task bar where that can be done.
 pub fn at_home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, room: f32) {
+    if !platelet.places.whole() { return }
     let rows: u64 = if a.pinned_here is .Some(_) { 2 } else { 1 }
     v.col("at-home", ui.Box { gap: 3.0 }) { mut v =>
         setting(mut v, s, "default", "Default browser", "Links from mail, chats and other programs open in Platelet", a.links_here, Row { icon: .Some(.Globe), petals: 9, radii: .Some(joined(s, 0, rows)), room }, .AtHome { what: if a.links_here { "undefault" } else { "default" } })

@@ -130,7 +130,7 @@ pub const LETTERS: [str; 84] = [
 /// Every command and what it does, one on each line.
 pub fn names() -> str {
     let out = ""
-    for i in 0..COMMANDS.len() / 3 { out.push("${COMMANDS[i * 3]}\t${COMMANDS[i * 3 + 1]}\n") }
+    for i in 0..COMMANDS.len() / 3 { if platelet.places.lacks(COMMANDS[i * 3]) { continue }; out.push("${COMMANDS[i * 3]}\t${COMMANDS[i * 3 + 1]}\n") }
     out
 }
 
@@ -251,7 +251,7 @@ fn App.fill_deck(mut a: App) {
     }
     if kind == .All {
         for i in 0..COMMANDS.len() / 3 {
-            if platelet.keep.fits(want, COMMANDS[i * 3], COMMANDS[i * 3 + 1]) { out.push(Item { label: COMMANDS[i * 3 + 1].clone(), note: a.keys_of(COMMANDS[i * 3], COMMANDS[i * 3 + 2]), act: COMMANDS[i * 3].clone() }) }
+            if !platelet.places.lacks(COMMANDS[i * 3]) && platelet.keep.fits(want, COMMANDS[i * 3], COMMANDS[i * 3 + 1]) { out.push(Item { label: COMMANDS[i * 3 + 1].clone(), note: a.keys_of(COMMANDS[i * 3], COMMANDS[i * 3 + 2]), act: COMMANDS[i * 3].clone() }) }
         }
     }
     if kind != .All || !want.is_empty() {
@@ -346,6 +346,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
     let gap = line.find(" ") ?? line.len()
     let name: str = line[0..gap].clone()
     let rest: str = if gap < line.len() { line[gap + 1..line.len()].trim().clone() } else { "" }
+    if platelet.places.lacks(name) { a.toast = "Platelet cannot do that on Windows yet."; return }
     let t = a.active
     let id = a.tabs[t].id
     let url = a.tabs[t].url.clone()

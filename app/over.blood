@@ -398,10 +398,10 @@ fn main_menu(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
         Entry { label: "Bookmarks", msg: .Open { url: "platelet://bookmarks" }, icon: .Some(.Star), keys: "Ctrl+B" }
         Entry { label: "History", msg: .Open { url: "platelet://history" }, icon: .Some(.Clock), keys: "Ctrl+H" }
         Entry { label: "Downloads", msg: .Open { url: "platelet://downloads" }, icon: .Some(.Down), keys: "Ctrl+J" }
-        Entry { label: "Passwords", msg: .Open { url: "platelet://vault" }, icon: .Some(.Keys) }
         Entry { label: "Extensions", msg: .Open { url: "platelet://extensions" }, icon: .Some(.Puzzle) }
         Entry { label: "Open file", msg: .AskFile, icon: .Some(.Link), keys: "Ctrl+O" }
     ]
+    if platelet.places.whole() { list.insert(6, Entry { label: "Passwords", msg: .Open { url: "platelet://vault" }, icon: .Some(.Keys) }) catch { _ => {} } }
     if web {
         list.push(Entry { label: "Find in page", msg: .FindOpen, icon: .Some(.Search), keys: "Ctrl+F" })
         list.push(Entry { label: "Zoom in", msg: .Zoom { by: 0.1 }, icon: .Some(.Plus), keys: "Ctrl +" })
@@ -589,12 +589,12 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
         setting(mut v, s, "tabs", "Open my tabs again", "Tabs of the last run come back, and load when you look at them", a.past.tabs, Row { icon: .Some(.Reload), petals: 6, radii: .Some(joined(s, 0, 7)), room }, .KeepPart { part: .Tabs })
         setting(mut v, s, "history", "Keep history", "For suggestions while you type. Kept on this computer only", a.past.history, Row { icon: .Some(.Clock), petals: 8, radii: .Some(joined(s, 1, 7)), room }, .KeepPart { part: .History })
         setting(mut v, s, "follow", "Follow my other browsers", "New bookmarks and history come over at each start", a.past.follow, Row { icon: .Some(.Star), petals: 10, radii: .Some(joined(s, 2, 7)), room }, .KeepPart { part: .Follow })
-        setting(mut v, s, "sleep", "Let tabs sleep", "Pages in the background leave memory, and wake where they were. Pinned ones stay", a.sleep, Row { icon: .Some(.Moon), petals: 6, radii: .Some(joined(s, 3, 7)), room }, .Sleep)
+        if platelet.places.whole() { setting(mut v, s, "sleep", "Let tabs sleep", "Pages in the background leave memory, and wake where they were. Pinned ones stay", a.sleep, Row { icon: .Some(.Moon), petals: 6, radii: .Some(joined(s, 3, 7)), room }, .Sleep) }
         setting(mut v, s, "https", "Safe connections first", "Asks you before a site opens without encryption", a.guard.first, Row { icon: .Some(.Lock), petals: 4, radii: .Some(joined(s, 4, 7)), room }, .HttpsOnly)
         setting(mut v, s, "little", "Small window for links", "Links from other programs open in one, and you choose which to keep", a.little_links, Row { icon: .Some(.Open), petals: 8, radii: .Some(joined(s, 5, 7)), room }, .LittleLinks)
         setting(mut v, s, "sweep", "Forget sites when I leave", "Sign-ins and what sites stored. The site menu has a switch for those to keep", a.sweep_on, Row { icon: .Some(.Lock), petals: 10, radii: .Some(joined(s, 6, 7)), room }, .Do { text: "sweep" })
     }
-    if a.sleep { awake_sites(a, mut v, s, width) }
+    if a.sleep && platelet.places.whole() { awake_sites(a, mut v, s, width) }
     v.row("age-note", ui.Box { pad: ui.Insets { left: 16.0, top: 10.0, right: 0.0, bottom: 4.0 } }) { mut v =>
         note(mut v, s, "n", fit(mut v, if a.tab_age == 0 { "Tabs stay open until you close them." } else { "Tabs not looked at for this long close by themselves. Pinned ones and those with sound stay." }, width - 32.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
     }
@@ -620,7 +620,7 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
         let room = width - 172.0
         setting(mut v, s, "wm", "Window manager mode", "The page and one line, no bars. For Hyprland, Sway, i3 and the like", a.wm, Row { icon: .Some(.Open), petals: 4, radii: .Some(joined(s, 0, 12)), room }, .Do { text: "wm" })
         setting(mut v, s, "line", "Line at the bottom", "Tab, page and keys pressed, in window manager mode", a.status_line, Row { icon: .Some(.Tune), petals: 6, radii: .Some(joined(s, 1, 12)), room }, .Do { text: "status" })
-        setting(mut v, s, "letters", "Letter keys", "j and k scroll, f follows a link, o opens, : has the rest", a.letters, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 2, 12)), room }, .Do { text: "letters" })
+        if platelet.places.whole() { setting(mut v, s, "letters", "Letter keys", "j and k scroll, f follows a link, o opens, : has the rest", a.letters, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 2, 12)), room }, .Do { text: "letters" }) }
         setting(mut v, s, "finish", "Finish addresses", "From your bookmarks and history, as you type", a.finish_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 3, 12)), room }, .Do { text: "finish" })
         setting(mut v, s, "guess", "Suggestions while typing", "Sends what you type to your search engine as you type it", a.suggest_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 4, 12)), room }, .Do { text: "suggest" })
         setting(mut v, s, "gestures", "Mouse gestures", "Hold the right button and draw: left goes back, down opens a tab", a.gestures, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 5, 12)), room }, .Do { text: "gestures" })
@@ -859,7 +859,7 @@ fn network(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
     heading(mut v, s, "o4", "Other computers")
     note(mut v, s, "sync-note", if a.shared.is_empty() { "Bookmarks, tabs, history and more can be the same on all of them, sealed on the way." } else { "In step through ${a.shared}" })
     v.row("move-row", gap) { mut v =>
-        tonal(mut v, s, "sync", "Keep in step", 136.0, .Open { url: "platelet://sync" })
+        if platelet.places.whole() { tonal(mut v, s, "sync", "Keep in step", 136.0, .Open { url: "platelet://sync" }) }
         tonal(mut v, s, "export", "Write settings to a file", 192.0, .Do { text: "export" })
         tonal(mut v, s, "take", "Take them from it", 152.0, .Do { text: "take" })
         if !a.far.is_empty() { tonal(mut v, s, "far", "Their tabs", 104.0, .Do { text: "far" }) }
