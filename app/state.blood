@@ -1635,9 +1635,9 @@ pub fn App.holds(a: App) -> bool {
 
 /// Asks for the picture that came too early, once it may be shown.
 pub fn App.catch_up(mut a: App) {
-    if !a.missed || a.holds() { return }
+    if !a.missed || a.holds() || !(a.status is .Web) { return }
     a.missed = false
-    if a.status is .Web && a.tabs[a.active].live { a.tell("show ${a.tabs[a.active].id}") }
+    if a.tabs[a.active].live { a.tell("show ${a.tabs[a.active].id}") }
 }
 
 /// Opens an address from a menu or a button. One of Platelet's own pages does not take the place of a site: it has

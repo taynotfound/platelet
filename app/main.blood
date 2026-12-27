@@ -419,12 +419,18 @@ fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
     if e is .Frame { id, buffer, w, h } {
         if l.of != id { l.look_back(mut a) }
         if a.shown_in(id) is .Some(w1) { a.attend(w1) }
-        if a.tabs[a.active].id == id && a.holds() { a.missed = true }
-        let mine = a.status is .Web && a.tabs[a.active].id == id && !a.holds() && l.fetch(buffer, w, h)
+        let front = a.tabs[a.active].id == id
+        let early = a.holds() || !(a.status is .Web)
+        let mine = front && !early && l.fetch(buffer, w, h)
+        // A window that has just come up takes no picture yet, and a page that stands still sends no other by itself.
+        if mine && ui.ExternalSlot.new(platelet.view.SLOT) is .Some(slot) {
+            let taken = false
+            let _ = r.with_window(a.win) { mut sh => taken = sh.upload_external(slot, l.pixels.view_of(), w, h, .Bgra8) }
+            mine = taken
+            early = !taken
+        }
+        if front && early { a.missed = true }
         if mine {
-            if ui.ExternalSlot.new(platelet.view.SLOT) is .Some(slot) {
-                let _ = r.with_window(a.win) { mut sh => let _ = sh.upload_external(slot, l.pixels.view_of(), w, h, .Bgra8) }
-            }
             a.framed = true
             a.framed_by = id
             l.of = id
