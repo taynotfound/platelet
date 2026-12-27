@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Stands in for clang when Blood builds for Windows on Linux: BLOOD_CC=pack/clang-win blood build --target windows-x64 ...
+
+Blood asks for the target whose libraries are Microsoft's. This asks llvm-mingw, found in LLVM_MINGW, for the same
+program with its own free headers and libraries. Whatever is not for Windows goes to CLANG_NATIVE.
+"""
+import os, sys
+
+args = sys.argv[1:]
+if not any(a.startswith("--target=") and "windows" in a for a in args):
+    native = os.environ.get("CLANG_NATIVE", "clang")
+    os.execvp(native, [native] + args)
+DROP = {"-fms-runtime-lib=dll", "-llegacy_stdio_definitions", "-lmsvcrt", "-lucrt", "-lvcruntime", "-mno-incremental-linker-compatible"}
+out = []
+for a in args:
+    if a.startswith("--target="):
+        out.append("--target=x86_64-w64-windows-gnu")
+    elif a.startswith("-Wl,/"):
+        o = a[4:].upper()
+        if o.startswith("/STACK:"):
+            out.append("-Wl,--stack," + o[7:])
+        elif o.startswith("/SUBSYSTEM:WINDOWS"):
+            out.append("-mwindows")
+    elif a not in DROP:
+        out.append(a)
+cc = os.path.join(os.environ["LLVM_MINGW"], "bin", "clang")
+os.execv(cc, [cc] + out)
