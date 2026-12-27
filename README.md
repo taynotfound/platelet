@@ -38,7 +38,7 @@ itself, brings in WebKit for real web apps, and Chromium for calls and protected
 
 ## Download
 
-You need Linux on x86-64 with glibc 2.39 or newer, such as Ubuntu 24.04, Fedora 40 or a current Arch.
+**Linux:** you need x86-64 with glibc 2.39 or newer, such as Ubuntu 24.04, Fedora 40 or a current Arch.
 
 1. Get `Platelet-x86_64.AppImage` from the [releases](https://github.com/taynotfound/platelet/releases).
 2. Make it executable and start it:
@@ -52,6 +52,11 @@ If it says that it cannot mount the AppImage, install `fuse3`, or start it with 
 From 0.1.0-alpha.2 on, Platelet asks GitHub once a day whether there is a newer version, and tells you. It fetches nothing
 before you say so, checks the file's SHA-256, and uses the new version from the next start on. You can turn this off or look
 yourself on `platelet://about`. If you have 0.1.0-alpha.1, download the new version by hand once.
+
+**Windows:** a first test version for 64-bit Windows 10 and 11. Get `Platelet-windows-x64.zip` from the same place, unpack all of
+it and open `platelet.exe`. It is not signed, so Windows will probably warn about an unknown publisher: "More info", then "Run
+anyway". It shows pages with Chromium, does not update itself, and lacks extensions, Bitwarden, sync and more. The notes of the
+release list what is missing.
 
 ### What to test
 
@@ -624,7 +629,7 @@ nothing about you.
 - Touch screens have only been tried with simulated fingers, on Wayland and in the full engine. On X11 a touch counts as a mouse.
 - Screen readers cannot read pages in the full engine or the calls engine yet.
 - Text fields in notifications, for answering right there, are missing.
-- No Windows or macOS version. The updater asks before it fetches anything, and only works in the AppImage.
+- The Windows version is a first test and lacks a lot, see the notes of its release. There is none for macOS. The updater asks before it fetches anything, and only works in the AppImage.
 - A crash of a single page in the engine for calls leaves no report.
 
 These are finished but have only been tested with simulated devices or test servers: USB security keys, passkeys by phone,

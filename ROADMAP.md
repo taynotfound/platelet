@@ -18,7 +18,7 @@ Speed and memory come first, then the gaps listed under [known problems](README.
 
 ## Later
 
-- Windows, using WebView2, once the Linux version is complete
+- Windows: what is still missing there, among it extensions, Bitwarden, sync, tabs that unload, and updates
 - Claude's browser extension. It controls pages through `chrome.debugger`, which WebKit does not have, so those parts would have
   to be rebuilt. Until then, `platelet --mcp` lets Claude Code read tabs and, with your permission, click and type.
 

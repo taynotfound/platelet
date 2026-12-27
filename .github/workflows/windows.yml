@@ -4,6 +4,8 @@ name: windows
 
 on:
   workflow_dispatch:
+  # By `release`, for a version tag.
+  workflow_call:
   push:
     branches: [windows]
 
