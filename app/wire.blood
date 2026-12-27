@@ -10,6 +10,10 @@ pub extern service Pipes {
     fn pipe_read(wire: i32, mut out: [u8], wait: u32) -> i32 = "platelet_pipe_read"
     fn pipe_write(wire: i32, text: [u8]) -> i32 = "platelet_pipe_write"
     fn pipe_close(wire: i32) = "platelet_pipe_close"
+    /// Pictures that stay on the graphics card: pkg/ui/linux/direct_linux.c. 0 for what did not work.
+    fn direct_open(host: u64, path: [u8]) -> i32 = "platelet_direct_open"
+    fn direct_show(host: u64, which: u32, x: i32, y: i32, w: i32, h: i32) -> i32 = "platelet_direct_show"
+    fn direct_hide(host: u64) = "platelet_direct_hide"
 }
 
 /// Opens a door at `path`, where nothing may be yet, for this user alone.

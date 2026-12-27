@@ -13,6 +13,7 @@
 #include "third_party/cursor-shape-v1-client-protocol.h"
 #include "third_party/fractional-scale-v1-client-protocol.h"
 #include "third_party/viewporter-client-protocol.h"
+void ui_direct_close(struct wl_display *display); // direct_linux.c
 #include "third_party/xdg-toplevel-icon-v1-client-protocol.h"
 #include "app_icon.h"
 #if UI_LINUX_HAS_TEXT_INPUT

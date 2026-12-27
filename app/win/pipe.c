@@ -210,4 +210,9 @@ void platelet_pipe_close(int32_t wire) {
     ReleaseSRWLockExclusive(&g_mu);
     if (w) drop(w);
 }
+
+// Only on Linux.
+int32_t platelet_direct_open(uint64_t host, const uint8_t *path, size_t n) { (void)host; (void)path; (void)n; return 0; }
+int32_t platelet_direct_show(uint64_t host, uint32_t which, int32_t x, int32_t y, int32_t w, int32_t h) { (void)host; (void)which; (void)x; (void)y; (void)w; (void)h; return 0; }
+void platelet_direct_hide(uint64_t host) { (void)host; }
 #endif

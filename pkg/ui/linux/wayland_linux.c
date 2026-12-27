@@ -1203,6 +1203,7 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
         else
             wl_proxy_destroy((struct wl_proxy *)reg->manager);
     }
+    ui_direct_close(s->wl_dpy);
     destroy_toplevel(s);
     wayland_drop_frame(s);
     if (s->frac) { wp_fractional_scale_v1_destroy(s->frac); s->frac = NULL; }

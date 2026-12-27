@@ -110,6 +110,9 @@ Pages in the full engine are drawn without the graphics card at first, because i
 A page that is too slow that way is loaded again with the card, and its site has it from then on until you close Platelet. If
 you have already typed something or been there for a while, Platelet only tells you, so that nothing is lost.
 
+In full screen on Wayland, a page the graphics card draws goes to the desktop without a copy through memory. That takes about half
+the processor time for a film on YouTube. If pictures look wrong there, start Platelet with `PLATELET_COPY=1`, and please report it.
+
 Numbers compared to Firefox, Zen and Chromium are under [Benchmarks](#benchmarks).
 
 ## Features

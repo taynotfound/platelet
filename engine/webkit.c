@@ -16,6 +16,7 @@
 #include "guard.h"
 #include "ime.h"
 #include "pip.h"
+#include "direct.h"
 #include "resume.h"
 #include "way.h"
 #include <gtk/gtk.h>
@@ -318,12 +319,44 @@ static void draw_page(cairo_t *cr, View *v) {
     cairo_restore(cr);
 }
 
+static void want_paint(void);
+
+// The window has taken a picture that stayed on the graphics card.
+static int direct_id; // whose picture that was
+static void after_direct(void) {
+    Screen *had = scr;
+    scr = &screens[0];
+    scr->waiting = false;
+    if (scr->dirty) want_paint();
+    scr = had;
+}
+
+// For a page alone in full screen: its picture stays on the card. False if there is no new one, or no way for it.
+static bool paint_direct(int w, int h) {
+    if (scr != &screens[0] || scr->beside || !direct_on() || pip_holds(scr->active->window)) return false;
+    static uint32_t dot;
+    cairo_surface_t *surface = cairo_image_surface_create_for_data((uint8_t *)&dot, CAIRO_FORMAT_ARGB32, 1, 1, 4);
+    cairo_t *cr = cairo_create(surface);
+    direct_begin(w, h);
+    draw_page(cr, scr->active);
+    int which = direct_end();
+    cairo_destroy(cr);
+    cairo_surface_finish(surface);
+    cairo_surface_destroy(surface);
+    if (which < 0) return false;
+    direct_id = scr->active->id;
+    scr->waiting = true;
+    say("direct %d %d %d %d", direct_id, which, w, h);
+    return true;
+}
+
 static gboolean paint_now(void) {
     scr->paint_queued = false;
     if (!scr->active || scr->waiting || !scr->dirty) return G_SOURCE_REMOVE;
     if (!gtk_widget_get_mapped(scr->active->window)) return G_SOURCE_REMOVE;
     scr->dirty = false;
     int w = MIN(scr->width, MAX_W), h = MIN(scr->height, MAX_H);
+    if (paint_direct(w, h)) return G_SOURCE_REMOVE;
     uint8_t *to = pixels + (size_t)picture() * BUFFER_BYTES;
     cairo_surface_t *surface = cairo_image_surface_create_for_data(to, CAIRO_FORMAT_ARGB32, w, h, w * 4);
     cairo_t *cr = cairo_create(surface);
@@ -338,10 +371,14 @@ static gboolean paint_now(void) {
     had[at].id = id;
     had[at].w = w;
     had[at].h = h;
+    direct_plain(scr->active->id == direct_id);
     draw_page(cr, scr->active);
+    direct_plain(false);
     if (scr->beside) draw_page(cr, scr->beside);
     cairo_destroy(cr);
     cairo_surface_finish(surface);
+    // Its last picture never came into memory, and there was no new one.
+    if (scr->active->id == direct_id && !scr->beside) direct_read(to, w, h);
     cairo_surface_destroy(surface);
     scr->waiting = true;
     say("frame %d %d %d %d", scr->active->id, picture(), w, h);
@@ -3165,6 +3202,7 @@ static void run(char *line) {
         if (scr->active) focus(scr->active, true);
         return;
     }
+    if (!strcmp(c, "direct")) { direct_set(atoi(rest) == 1, after_direct); scr->dirty = true; want_paint(); return; }
     if (!strcmp(c, "aside-ack")) { aside_waiting = false; if (aside_dirty) want_aside(); return; }
     if (!strcmp(c, "size")) { int w, h; if (sscanf(rest, "%d %d", &w, &h) == 2) resize(w, h); return; }
     // How many dots the screen has to a point. The sizes that follow are in dots.
@@ -3657,6 +3695,7 @@ int main(int argc, char **argv) {
     // limit of one byte is the kernel's word for none. The page processes inherit it.
     if (!g_getenv("PLATELET_CORE")) setrlimit(RLIMIT_CORE, &(struct rlimit){ 1, 1 });
     struct sockaddr_un to = { .sun_family = AF_UNIX };
+    direct_listen(argv[1]);
     char *frames = g_build_filename(argv[1], "frames", NULL);
     if (snprintf(to.sun_path, sizeof to.sun_path, "%s/s", argv[1]) >= (int)sizeof to.sun_path) { fprintf(stderr, "platelet-webkit: path too long\n"); return 1; }
     int link = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);

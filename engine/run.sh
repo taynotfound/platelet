@@ -4,10 +4,10 @@
 here=$(dirname "$(readlink -f "$0")")
 helper=${PLATELET_HELPER:-$here/platelet-webkit}
 [ -z "${WEBKIT_ROOT:-}" ] && [ -d "$here/usr" ] && WEBKIT_ROOT=$here/usr
-# Frames are wanted in plain memory, not in GPU buffers an offscreen window cannot open.
+# PLATELET_COPY=1 takes all pictures through plain memory, for a card whose buffers make trouble. See direct.c.
 # Wayland keeps the clipboard from programs without a focused window; X11 does not.
 [ -n "${DISPLAY:-}" ] && export GDK_BACKEND=x11
-export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
+[ "${PLATELET_COPY:-}" = 1 ] && export WEBKIT_DMABUF_RENDERER_FORCE_SHM=1
 # File and print dialogs are the desktop's own.
 export GTK_USE_PORTAL=1
 if [ -n "${WEBKIT_ROOT:-}" ]; then

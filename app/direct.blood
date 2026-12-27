@@ -1,0 +1,16 @@
+/// Films in full screen without a detour: the page's picture stays on the graphics card, and the desktop shows it
+/// above the window. Nothing of ours could be seen over it, so it is only for a page that has the window to itself.
+namespace platelet.state
+
+/// Whether the page has the window to itself. Has to know of everything `over` and `web_page` in the view put on top.
+pub fn App.alone(a: App) -> bool {
+    if !a.bare() || a.holds() || a.aside_on() || a.pip_in_front() { return false }
+    if a.find.open || a.deck.open || a.editing || a.parting == .Asked || !a.outside.is_empty() { return false }
+    if a.question() is .Some(_) || a.passkey_shown() || a.addons.asks.len() > 0 { return false }
+    if a.vault.fresh is .Some(_) { return false }
+    if a.code_offered() || a.guard.card || a.steer.card || a.reports.card || a.sorting || a.jarring || a.main_menu { return false }
+    if a.news is .Out { .. } || a.news is .Failed { .. } { return false }
+    if a.offer is .Open || a.offer is .Busy || a.offer is .Failed { .. } { return false }
+    if a.menu is .Some(_) || a.glimpse is .Some(_) || a.tab_menu is .Some(_) || a.spot is .Some(_) { return false }
+    true
+}

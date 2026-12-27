@@ -14,6 +14,8 @@ pub enum Event {
     Frame { id: u64, buffer: u64, w: u64, h: u64 }
     /// A picture of the page in the side panel.
     AsideFrame { id: u64, buffer: u64, w: u64, h: u64 }
+    /// A picture that is still on the graphics card.
+    Direct { id: u64, which: u64, w: u64, h: u64 }
     /// The text picked on a page, as it was asked for.
     Picked { id: u64, text: str }
     /// Whether quoted text went into the panel's writing field.
@@ -206,6 +208,11 @@ pub fn parse(line: str) -> Event {
         "picked" => .Picked { id, text: unescape(rest) }
         "handed" => .Handed { id, ok: rest == "ok" }
         "ask-aside" => .AskAside { id, picked: rest == "picked" }
+        "direct" => {
+            let which = num(mut rest)
+            let w = num(mut rest)
+            .Direct { id, which, w, h: num(mut rest) }
+        }
         "frame" => {
             let buffer = num(mut rest)
             let w = num(mut rest)

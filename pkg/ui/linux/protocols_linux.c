@@ -13,6 +13,9 @@ UI_LINUX_DEP_LIB("wayland-client");
 #include "third_party/fractional-scale-v1-protocol.c"
 #undef WL_PRIVATE
 #include "third_party/viewporter-protocol.c"
+#undef WL_PRIVATE
+#include "third_party/linux-dmabuf-v1-protocol.c"
+#undef WL_PRIVATE
 #include "third_party/xdg-toplevel-icon-v1-protocol.c"
 // Only get_pointer is used. Let real tablet-v2 bindings override this unused request type.
 WL_PRIVATE __attribute__((weak)) const struct wl_interface zwp_tablet_tool_v2_interface = {

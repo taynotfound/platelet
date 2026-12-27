@@ -24,6 +24,10 @@ struct Link {
     going: u32 = 0
     /// The engine is to use the graphics card. It learns that from a file, as it has to know before it hears anything.
     graphics: bool = false
+    /// Pictures may stay on the graphics card, as the engine was told; one of them is on the screen; there is no way for them.
+    direct: bool = false
+    direct_up: bool = false
+    direct_not: bool = false
     /// The window the last lines were about, as the engine was told.
     whose: str = ""
 }
@@ -79,6 +83,7 @@ fn Link.close(mut l: Link) needs { std.sys.Fs, platelet.wire.Pipes } {
     platelet.wire.close(mut l.wire)
     shut(mut l.frames)
     l.whose = ""
+    l.direct = false
     l.unread.clear()
     l.pixels = std.bytes.Bytes.with_capacity(0)
     l.of = 0
@@ -321,6 +326,7 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
     if l.of != a.tabs[a.active].id { l.look_back(mut a) }
     a.tell_tabs()
     l.send_all(move std.mem.take(mut a.out))
+    straight(a, mut r, mut l)
     changed
 }
 
@@ -401,6 +407,20 @@ fn trade_push(mut a: platelet.state.App, mut l: Link, dirs: std.sync.Channel<str
     for line in move std.mem.take(mut a.push.out) { l.send(line) }
 }
 
+/// Lets the pictures of a page that is alone on the screen stay on the graphics card, and ends that.
+fn straight(a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link) needs { ui.WindowHost, std.sys.Fs, platelet.wire.Pipes } {
+    let want = !l.direct_not && l.wire >= 0 && a.alone()
+    if want == l.direct { return }
+    if want {
+        let path = "${l.dir}/pictures"
+        let open = false
+        let _ = r.with_window(a.win) { mut sh => open = platelet.wire.Pipes.direct_open(sh.host_handle(), std.bytes.of_str(path)) == 1 }
+        if !open { l.direct_not = true; return }
+    }
+    l.direct = want
+    l.send("direct ${if want { 1u64 } else { 0u64 }}")
+}
+
 /// Takes one line from an engine; frames of the tab in front go to the window.
 fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, line: str) -> bool needs { ui.WindowHost, std.sys.Fs, platelet.wire.Pipes } {
     let e = platelet.web.parse(line)
@@ -415,6 +435,16 @@ fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
         }
         l.send("aside-ack")
         return mine
+    }
+    if e is .Direct { id, which, w, h } {
+        // Too late, the page is no longer alone: the engine was told, and sends it anew.
+        if !l.direct || a.tabs[a.active].id != id || w == 0 || h == 0 { return false }
+        let shown = false
+        let _ = r.with_window(a.win) { mut sh =>
+            shown = platelet.wire.Pipes.direct_show(sh.host_handle(), which.to_u32(), 0, 0, a.page_w().to_i32(), a.page_h().to_i32()) == 1
+        }
+        if shown { l.direct_up = true } else { l.direct_not = true }
+        return false
     }
     if e is .Frame { id, buffer, w, h } {
         if l.of != id { l.look_back(mut a) }
@@ -437,6 +467,10 @@ fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
             l.of_w = w
             l.of_h = h
             a.holding = .None
+        }
+        if l.direct_up && mine {
+            l.direct_up = false
+            let _ = r.with_window(a.win) { mut sh => platelet.wire.Pipes.direct_hide(sh.host_handle()) }
         }
         a.attend(a.key)
         l.send("ack ${if buffer < 4 { 0u64 } else { (buffer - 2) / 2 }}")

@@ -1,6 +1,7 @@
 namespace platelet.web
 
 test "events are read back" {
+    if parse("direct 3 2 1920 1080") is .Direct { id, which, w, h } { assert id == 3 && which == 2 && w == 1920 && h == 1080 } else { assert false }
     if parse("frame 3 1 1000 640") is .Frame { id, buffer, w, h } { assert id == 3 && buffer == 1 && w == 1000 && h == 640 } else { assert false }
     if parse("title 2 Hello  wide world") is .Title { id, text } { assert id == 2 && text == "Hello  wide world" } else { assert false }
     if parse("item 1 4 1 0 New York") is .MenuItem { item, .. } { assert item.ix == 4 && item.on && !item.picked && item.label == "New York" } else { assert false }

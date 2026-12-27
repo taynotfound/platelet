@@ -2568,6 +2568,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Ready => {}
         .Version { text } => { if text != a.webkit && good_version(text) { a.webkit = move text; a.save() } }
         .Frame { .. } => {}
+        .Direct { .. } => {}
         .AsideFrame { .. } => {}
         .Picked { .. } => {}
         .Handed { .. } => {}

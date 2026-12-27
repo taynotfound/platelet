@@ -1,0 +1,20 @@
+namespace platelet.direct_tests
+
+test "a page is alone only in full screen and with nothing over it" {
+    let a = platelet.state.App {}
+    assert !a.alone()
+    a.status = .Web
+    assert !a.alone()
+    a.page_full = true
+    assert a.alone()
+    a.deck.open = true
+    assert !a.alone()
+    a.deck.open = false
+    a.find.open = true
+    assert !a.alone()
+    a.find.open = false
+    a.main_menu = true
+    assert !a.alone()
+    a.main_menu = false
+    assert a.alone()
+}

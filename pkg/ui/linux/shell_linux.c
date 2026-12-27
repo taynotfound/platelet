@@ -2808,3 +2808,6 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
     (void)host; (void)text; (void)len; (void)size; (void)face; (void)bytes; (void)count; (void)out; (void)cap;
     return 0uLL;
 }
+
+// Last, as it wants the table of windows.
+#include "direct_linux.c"
