@@ -93,6 +93,8 @@ fn App.tell_swift(mut a: App, line: str) {
         a.fill_swift()
     }
     if line.starts_with("print ") || line.starts_with("inspect ") { a.toast = "That takes the full engine: click the engine's name beside the address first."; return }
+    // The last number says that it was a notch of a wheel, which glides there.
+    if !a.glides && line.starts_with("wheel ") && line.ends_with(" 1") { a.swift.out.push("${line[0..line.len() - 1]}0"); return }
     a.swift.out.push(line.clone())
 }
 

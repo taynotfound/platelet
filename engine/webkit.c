@@ -851,12 +851,12 @@ static gboolean on_policy(WebKitWebView *web, WebKitPolicyDecision *d, WebKitPol
     if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
         WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
         View *v = view_of(web);
-        // Middle click and Ctrl+click open a tab behind this one, Shift+click one in front.
+        // Middle click and Ctrl+click open a tab behind this one, Shift+click a small window, and both one in front.
         guint held = webkit_navigation_action_get_modifiers(a);
         if (v && webkit_navigation_action_get_navigation_type(a) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED && on_web(webkit_uri_request_get_uri(webkit_navigation_action_get_request(a)))
             && (webkit_navigation_action_get_mouse_button(a) == 2 || (held & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)))) {
-            bool front = (held & GDK_SHIFT_MASK) != 0;
-            say("%s %d %s", front ? "open" : "open-behind", v->id, webkit_uri_request_get_uri(webkit_navigation_action_get_request(a)));
+            bool shift = (held & GDK_SHIFT_MASK) != 0, tab = webkit_navigation_action_get_mouse_button(a) == 2 || (held & GDK_CONTROL_MASK);
+            say("%s %d %s", !shift ? "open-behind" : tab ? "open" : "peek", v->id, webkit_uri_request_get_uri(webkit_navigation_action_get_request(a)));
             webkit_policy_decision_ignore(d);
             return TRUE;
         }
@@ -1378,7 +1378,7 @@ static void on_selection(GObject *o, GAsyncResult *r, gpointer u) {
     View *v = find(s->id);
     if (!v || v->web != WEBKIT_WEB_VIEW(o)) { free_spot(s); return; }
     filling = s;
-    if (s->link) { add_entry(NULL, "open-link", "Open link in new tab"); add_entry(NULL, "copy-link", "Copy link"); add_entry(NULL, "save-link", "Save link"); }
+    if (s->link) { add_entry(NULL, "open-link", "Open link in new tab"); add_entry(NULL, "peek-link", "Peek in a small window"); add_entry(NULL, "copy-link", "Copy link"); add_entry(NULL, "save-link", "Save link"); }
     if (s->image) { add_entry(NULL, "open-image", "Open image in new tab"); add_entry(NULL, "copy-image", "Copy image address"); add_entry(NULL, "save-image", "Save image"); }
     if (s->editable && s->selected) add_entry(NULL, "Cut", "Cut");
     if (s->selected) add_entry(NULL, "Copy", "Copy");
@@ -1560,6 +1560,7 @@ static void pick_entry(View *v, int ix) {
             webkit_web_view_execute_editing_command(v->web, "SelectWord");
             webkit_web_view_evaluate_javascript(v->web, "(e => 'selectionStart' in e ? e.value.slice(e.selectionStart, e.selectionEnd) : String(getSelection()))(document.activeElement)", -1, WORLD, NULL, NULL, on_new_word, NULL);
         }
+        else if (!strcmp(e->act, "peek-link")) { if (on_web(to)) say("peek %d %s", v->id, to); }
         else if (g_str_has_prefix(e->act, "open-")) { if (on_web(to)) say("open-behind %d %s", v->id, to); }
         else if (g_str_has_prefix(e->act, "ask-")) say("ask-aside %d %s", v->id, e->act + 4);
         else if (!strcmp(e->act, "search")) { char *t = escape(s->selection); say("search %d %.500s", v->id, t); g_free(t); }
@@ -1769,6 +1770,7 @@ static const char *const OWN_DARK[] = {
 // Ads are let through on the sites in `free_sites`, each between spaces.
 static char *free_sites;
 static bool gpc;
+static bool glides; // a notch of the wheel moves a page over a few frames, and not at once
 static void set_filter(View *v) {
     const char *url = webkit_web_view_get_uri(v->web);
     GUri *u = url ? g_uri_parse(url, G_URI_FLAGS_NONE, NULL) : NULL;
@@ -2116,7 +2118,7 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
         : g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", home, "user-content-manager", webkit_user_content_manager_new(), NULL);
     if (!v->web) { v->id = 0; return NULL; }
     WebKitSettings *s = webkit_web_view_get_settings(v->web);
-    webkit_settings_set_enable_smooth_scrolling(s, TRUE);
+    webkit_settings_set_enable_smooth_scrolling(s, glides);
     // A window opened by a page shares its process, and so has the card if that has it.
     if (from) from->kin = v->kin = true;
     set_card(v, from ? from->brisk : !v->own && brisk_site(url));
@@ -2640,20 +2642,20 @@ static bool wake(View *v, const char *url) {
 // Whether files someone picked may still be on their way from page `v`. It has a minute to begin.
 static bool uploads(View *v) { return v->chose && (v->sending > 0 || g_get_monotonic_time() - v->chose < 60 * G_USEC_PER_SEC); }
 
-// Closes a page to save memory, unless someone has begun to write something in it: WebKit does not
-// bring that back. One that must go does so with files picked but not sent.
+// Closes a page to save memory, unless someone has begun to write something in it, or stopped a film
+// midway: WebKit does not bring that back. One that must go does so with files picked but not sent.
 static void on_nap(GObject *o, GAsyncResult *r, gpointer u) {
     JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
     View *v = find(GPOINTER_TO_INT(u));
     int wrote = value ? jsc_value_to_int32(value) : 0;
-    bool go = v && v != scr->active && value && !uploads(v) && (wrote == 1 ? v->must : !(v->typed && wrote));
+    bool go = v && v != scr->active && value && !uploads(v) && wrote != 3 && (wrote == 1 ? v->must : !(v->typed && wrote));
     if (go) { keep_nap(v); close_view(v); }
     say("napped %d %d", GPOINTER_TO_INT(u), go);
     g_clear_object(&value);
 }
-// 0 for nothing, 1 for files picked, 2 for something written. Pages often hide the field for files
+// 0 for nothing, 1 for files picked, 2 for something written, 3 for a film or song somebody is in the middle of. Pages often hide the field for files
 // behind a button of their own.
-static const char *WRITING = "Math.max(0, ...[...document.querySelectorAll('input,textarea,[contenteditable]')].map(e => e.type === 'file' ? +(e.files.length > 0)"
+static const char *WRITING = "Math.max([...document.querySelectorAll('video,audio')].some(e => isFinite(e.duration) && e.duration > 60 && e.currentTime > 5 && !e.ended && e.checkVisibility()) ? 3 : 0, ...[...document.querySelectorAll('input,textarea,[contenteditable]')].map(e => e.type === 'file' ? +(e.files.length > 0)"
     " : !e.checkVisibility() || e.offsetWidth <= 1 ? 0 : e.isContentEditable ? (e.innerText.trim() ? 2 : 0)"
     " : e.value !== e.defaultValue && !/^(hidden|button|submit|checkbox|radio|range|color)$/.test(e.type) ? 2 : 0))";
 
@@ -3330,6 +3332,11 @@ static void run(char *line) {
         if (vault_open != (*rest == '1')) { vault_open = *rest == '1'; dress_all(); keys_all(); }
         return;
     }
+    if (!strcmp(c, "glides")) {
+        glides = *rest == '1';
+        for (int i = 0; i < MAX_VIEWS; i++) if (views[i].id) webkit_settings_set_enable_smooth_scrolling(webkit_web_view_get_settings(views[i].web), glides);
+        return;
+    }
     if (!strcmp(c, "signal")) {
         if (gpc == (*rest == '1')) return;
         gpc = *rest == '1';
@@ -3583,6 +3590,11 @@ int fetch_main(const char *url, const char *sum, const char *folder);
 int update_main(const char *url, const char *sum, const char *file);
 
 int main(int argc, char **argv) {
+    // JavaScript cleans up as on a computer with 1 GB, and lets its memory grow by less in between. Measured on a
+    // YouTube video: about 370 MB for the page in place of 750 to 810.
+    g_setenv("JSC_forceRAMSize", "1073741824", FALSE);
+    g_setenv("JSC_smallHeapGrowthFactor", "1.4", FALSE);
+    g_setenv("JSC_mediumHeapGrowthFactor", "1.25", FALSE);
     if (argc == 5 && !strcmp(argv[1], "get")) { use_door(argv[4]); return get_main(argv[2], argv[3]); }
     if (argc == 6 && !strcmp(argv[1], "fetch")) { use_door(argv[5]); return fetch_main(argv[2], argv[3], argv[4]); }
     if (argc == 6 && !strcmp(argv[1], "update")) { use_door(argv[5]); return update_main(argv[2], argv[3], argv[4]); }

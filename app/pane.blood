@@ -48,6 +48,8 @@ pub struct Pane {
     pub window_is: bool = false
     pub find: Finder = Finder {}
     pub tab_menu: Option<TabMenu> = Option.None
+    pub glimpse: Option<Glimpse> = Option.None
+    pub glimpse_pic: Held = Held {}
     pub main_menu: bool = false
     pub spot: Option<Spot> = Option.None
     pub faces: Vec<Face> = []
@@ -128,6 +130,8 @@ fn App.trade_places(mut a: App, i: u64) {
     std.mem.swap(mut a.window_is, mut p.window_is)
     std.mem.swap(mut a.find, mut p.find)
     std.mem.swap(mut a.tab_menu, mut p.tab_menu)
+    std.mem.swap(mut a.glimpse, mut p.glimpse)
+    std.mem.swap(mut a.glimpse_pic, mut p.glimpse_pic)
     std.mem.swap(mut a.main_menu, mut p.main_menu)
     std.mem.swap(mut a.spot, mut p.spot)
     std.mem.swap(mut a.faces, mut p.faces)

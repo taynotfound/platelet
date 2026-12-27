@@ -33,6 +33,8 @@ pub enum Event {
     Opened { id: u64, url: str }
     /// The same, without leaving the tab in front.
     OpenedBehind { id: u64, url: str }
+    /// A link to look at in a small window: Shift was held.
+    Peek { id: u64, url: str }
     /// A page opened a window, which the engine already runs under the number `made`.
     Popup { id: u64, made: u64, url: str }
     /// A link meant for another program.
@@ -222,6 +224,7 @@ pub fn parse(line: str) -> Event {
         "slow" => .Slow { id }
         "open" => .Opened { id, url: move rest }
         "open-behind" => .OpenedBehind { id, url: move rest }
+        "peek" => .Peek { id, url: move rest }
         "popup" => { let made = num(mut rest); .Popup { id, made, url: move rest } }
         "external" => .External { id, url: move rest }
         "full" => .Full { id, on: rest == "1" }

@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 315] = [
+pub const COMMANDS: [str; 330] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -67,6 +67,11 @@ pub const COMMANDS: [str; 315] = [
     "gestures", "Mouse gestures on or off", ""
     "swipe", "Back and forward by touchpad swipe, on or off", ""
     "lively", "Animations, on or off", ""
+    "glides", "Smooth scrolling, on or off", ""
+    "titlebar", "Title bar of the desktop, on or off", ""
+    "awake", "Never unload this site, or let it sleep again", ""
+    "recent", "Last viewed pages on the start page, on or off", ""
+    "home-edit", "Change the start page", ""
     "autoscroll", "Scroll by middle click, on or off", ""
     "insert", "Send all keys to the page, until Escape", ""
     "letters", "Letter keys on or off", ""
@@ -196,6 +201,13 @@ pub fn same_chord(keys: str, k: ui.KeyIn, m: ui.Mods) -> bool {
 }
 
 /// Window manager mode shows the page and nothing else.
+/// Whether the window's buttons are in our own rows, and not in a title bar of the desktop. Where no row of ours
+/// shows, the desktop has to help.
+pub fn App.own_buttons(a: App) -> bool {
+    let welcome = if a.status is .Own { page } { page == "welcome" } else { false }
+    !a.titlebar && !welcome && !a.wm && !a.at_app()
+}
+
 pub fn App.slim(a: App) -> bool { a.wm }
 /// An app at its own site needs no bar. Anywhere else the address has to be seen.
 pub fn App.at_app(a: App) -> bool {
@@ -420,6 +432,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "restyle" => { a.style_do(.Open); return }
         "style" => { a.edit_style(); return }
         "ads" => { a.toggle_ads(); return }
+        "awake" => { a.toggle_awake(if rest.is_empty() { a.tabs[a.active].url.clone() } else { rest }); return }
         "engine" => .SwitchEngine
         "webgpu" => .ToGraphics
         "zoom-in" => .Zoom { by: 0.1 }
@@ -438,6 +451,16 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "insert" => { a.set_insert(true); return }
         "gestures" => { a.gestures = !a.gestures; a.trail = Trail {}; a.save(); return }
         "lively" => { a.lively = !a.lively; a.save(); return }
+        "recent" => { a.recent_on = !a.recent_on; a.save(); return }
+        "home-edit" => { if a.status is .Home { a.home_edit = !a.home_edit } else { a.home_edit = true; a.new_tab() }; return }
+        "titlebar" => { a.titlebar = !a.titlebar; a.save(); return }
+        "glides" => {
+            a.glides = !a.glides
+            a.save()
+            if a.helper is .On { a.out.push("glides ${platelet.state.bit(a.glides)}") }
+            if a.media is .On { a.media_out.push("glides ${platelet.state.bit(a.glides)}") }
+            return
+        }
         "swipe" => { a.swipe_on = !a.swipe_on; a.swipe = Swipe {}; a.save(); return }
         "autoscroll" => { a.autoscroll = !a.autoscroll; a.auto = Auto {}; a.save(); return }
         "letters" => { a.letters = !a.letters; a.set_insert(false); a.save(); return }

@@ -117,6 +117,7 @@ fn App.unpack(mut a: App, move files: Vec<platelet.keep.Kept>) {
     for f in files {
         if f.name == "settings" {
             a.free = []
+            a.awake = []
             a.zooms = []
             a.kept = []
             a.search.own = []

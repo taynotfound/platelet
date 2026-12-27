@@ -94,7 +94,7 @@ const GLIDE: f32 = 0.14
 /// then ever slower, as pages of the full engine do. More on the way adds up.
 pub fn App.glide_by(mut a: App, dy: f32) {
     if !std.f32.is_finite(dy) { return }
-    if !a.lively { let _ = a.list.scroll_by(dy); return }
+    if !a.lively || !a.glides { let _ = a.list.scroll_by(dy); return }
     // Turning back does not wait for the rest of the way there.
     if a.glide * dy < 0.0 { a.glide = 0.0 }
     a.glide += dy

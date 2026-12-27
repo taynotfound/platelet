@@ -45,6 +45,7 @@ fn over(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     if a.offer is .Open || a.offer is .Busy || a.offer is .Failed { .. } { media_card(a, mut v, s, top, left) }
     if a.sorting { group_sheet(a, mut v, s, top, left); return }
     if a.jarring { jar_sheet(a, mut v, s, top, left); return }
+    if a.glimpse is .Some(g) { glimpse_card(a, g, mut v, s) }
     if a.tab_menu is .Some(m) { tab_menu(a, m, mut v, s) }
     if a.spot is .Some(m) { spot_menu(a, m, mut v, s) }
     if a.main_menu { main_menu(a, mut v, s) }
@@ -80,6 +81,7 @@ fn comes(st: ui.Style, dy: f32) -> ui.Style { ui.Style { fade_enter: true, fade_
 const POPPING: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.32, bounce: 0.28 }, exit: ui.motion.Spring { duration: 0.2, bounce: 0.0 } }
 
 /// The rows of a menu, quick enough to be there before the pointer is.
+const RESTING: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.7, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.1, bounce: 0.0 } }
 const FOLLOWING: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.34, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.2, bounce: 0.0 } }
 
 /// Between nothing and whole, for the opacity of what `go` moves.
@@ -412,6 +414,30 @@ fn main_menu(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     menu_at(a, mut v, s, a.w, a.top_h() + a.bar_h(), move list)
 }
 
+/// What is in a tab, while the pointer rests on it: how the page looked last, its name and its site.
+fn glimpse_card(a: platelet.state.App, g: platelet.state.Glimpse, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
+    let ix = a.tab_at(g.tab) ?? return
+    let t = a.tabs[ix]
+    let pic = if a.glimpse_pic.tab == g.tab && !a.in_front(ix) { a.glimpse_pic.id } else { ui.ImageId.none() }
+    let tall: f32 = if pic.is_none() { 64.0 } else { 244.0 }
+    let left = std.num.max<f32>(std.num.min<f32>(g.x, a.w - 304.0), 4.0)
+    let top = std.num.max<f32>(std.num.min<f32>(g.y, a.h - tall - 8.0), 0.0)
+    v.col("glimpse", ui.Box { pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        // Nothing for the first third of a second, so that it stays away from a pointer on its way elsewhere.
+        let go = v.spring_from("rest", 0.0, 1.0, RESTING)
+        let st = ui.Style { overlay: true, bg: .Some(s.surface_container_high), radius: s.r(12.0), clip_children: true, border: .Some(s.outline_variant), border_w: 1.0, opacity: seen((go - 0.75) * 5.0) }
+        v.col("card", ui.Box { w: .Fixed(296.0), h: .Fixed(tall), style: v.style(st) }) { mut v =>
+            if !pic.is_none() { v.image_styled("look", ui.Size { w: 296.0, h: 180.0 }, pic, v.style(ui.Style {})) }
+            v.col("words", ui.Box { gap: 4.0, pad: ui.Insets.xy(12.0, 11.0) }) { mut v =>
+                words(mut v, "name", fit(mut v, if t.title.is_empty() { "New tab".clone() } else { t.title.clone() }, 270.0, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)), 13.0, ui.FACE_SEMIBOLD, s.on_surface)
+                let site = if platelet.keep.on_web(t.url) { platelet.url.host(t.url) } else { "Platelet".clone() }
+                if a.asleep(ix) { site.push(" · unloaded, loads when opened") }
+                words(mut v, "site", fit(mut v, site, 270.0, ui.Font.sized(12.0, ui.FACE_MEDIUM)), 12.0, ui.FACE_MEDIUM, s.on_surface_variant)
+            }
+        }
+    }
+}
+
 fn tab_menu(a: platelet.state.App, m: platelet.state.TabMenu, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     let ix = m.ix
     if ix >= a.tabs.len() { return }
@@ -428,6 +454,7 @@ fn tab_menu(a: platelet.state.App, m: platelet.state.TabMenu, mut v: ui.View<pla
         Entry { label: "Bring back closed tab", msg: .Undo }
         Entry { label: "New private tab", msg: .NewPrivate }
     ]
+    if platelet.keep.on_web(t.url) { list.insert(4, Entry { label: if a.stays_awake(t.url) { "Let this site sleep" } else { "Never unload this site" }, msg: .Do { text: "awake ${t.url}" } }) catch { _ => {} } }
     menu_at(a, mut v, s, m.x, m.y, move list)
 }
 
@@ -435,6 +462,7 @@ fn spot_menu(a: platelet.state.App, m: platelet.state.Spot, mut v: ui.View<plate
     let list: Vec<Entry> = []
     if !m.link.is_empty() {
         list.push(Entry { label: "Open in new tab", msg: .OpenBehind { url: m.link.clone() } })
+        list.push(Entry { label: "Peek in a small window", msg: .Peek { url: m.link.clone() } })
         list.push(Entry { label: "Copy link address", msg: .CopyText { text: m.link.clone() } })
     }
     list.push(Entry { label: "Back", msg: .Back })
@@ -534,6 +562,25 @@ fn hint_list(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     }
 }
 
+/// The sites that never sleep: each with a cross, and a field for one more.
+fn awake_sites(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    heading(mut v, s, "awake-h", "Never unload these sites")
+    v.col("awake-list", ui.Box { gap: 3.0 }) { mut v =>
+        for i in 0..a.awake.len() {
+            v.row_ix(i, ui.Box { h: .Fixed(52.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radii: .Some(joined(s, i, a.awake.len())) }) }) { mut v =>
+                v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Globe, s.on_surface_variant) }
+                v.text("t", fit(mut v, a.awake[i], width - 130.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
+                v.space()
+                icon_button(mut v, s, "x", .Close, 36.0, true, s.surface_container, .Do { text: "awake ${a.awake[i]}" })
+            }
+        }
+    }
+    v.row("awake-row", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        typed(mut v, s, "awake", "A site, such as music.youtube.com", width - 88.0, a.form.awake, .Awake, .Do { text: "awake ${a.form.awake.value} " })
+        tonal(mut v, s, "awake-add", "Add", 80.0, .Do { text: "awake ${a.form.awake.value} " })
+    }
+}
+
 /// The part of the settings about using Platelet every day.
 fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
     heading(mut v, s, "d1", "Every day")
@@ -547,6 +594,7 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
         setting(mut v, s, "little", "Small window for links", "Links from other programs open in one, and you choose which to keep", a.little_links, Row { icon: .Some(.Open), petals: 8, radii: .Some(joined(s, 5, 7)), room }, .LittleLinks)
         setting(mut v, s, "sweep", "Forget sites when I leave", "Sign-ins and what sites stored. The site menu has a switch for those to keep", a.sweep_on, Row { icon: .Some(.Lock), petals: 10, radii: .Some(joined(s, 6, 7)), room }, .Do { text: "sweep" })
     }
+    if a.sleep { awake_sites(a, mut v, s, width) }
     v.row("age-note", ui.Box { pad: ui.Insets { left: 16.0, top: 10.0, right: 0.0, bottom: 4.0 } }) { mut v =>
         note(mut v, s, "n", fit(mut v, if a.tab_age == 0 { "Tabs stay open until you close them." } else { "Tabs not looked at for this long close by themselves. Pinned ones and those with sound stay." }, width - 32.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
     }
@@ -570,16 +618,18 @@ fn daily(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
     heading(mut v, s, "d2", "Keyboard and window managers")
     v.col("keyboard", ui.Box { gap: 3.0 }) { mut v =>
         let room = width - 172.0
-        setting(mut v, s, "wm", "Window manager mode", "The page and one line, no bars. For Hyprland, Sway, i3 and the like", a.wm, Row { icon: .Some(.Open), petals: 4, radii: .Some(joined(s, 0, 10)), room }, .Do { text: "wm" })
-        setting(mut v, s, "line", "Line at the bottom", "Tab, page and keys pressed, in window manager mode", a.status_line, Row { icon: .Some(.Tune), petals: 6, radii: .Some(joined(s, 1, 10)), room }, .Do { text: "status" })
-        setting(mut v, s, "letters", "Letter keys", "j and k scroll, f follows a link, o opens, : has the rest", a.letters, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 2, 10)), room }, .Do { text: "letters" })
-        setting(mut v, s, "finish", "Finish addresses", "From your bookmarks and history, as you type", a.finish_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 3, 10)), room }, .Do { text: "finish" })
-        setting(mut v, s, "guess", "Suggestions while typing", "Sends what you type to your search engine as you type it", a.suggest_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 4, 10)), room }, .Do { text: "suggest" })
-        setting(mut v, s, "gestures", "Mouse gestures", "Hold the right button and draw: left goes back, down opens a tab", a.gestures, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 5, 10)), room }, .Do { text: "gestures" })
-        setting(mut v, s, "swipe", "Swipe to go back and forward", "Two fingers sideways on a touchpad", a.swipe_on, Row { icon: .Some(.Back), petals: 6, radii: .Some(joined(s, 6, 10)), room }, .Do { text: "swipe" })
-        setting(mut v, s, "autoscroll", "Scroll by middle click", "On an empty spot, then move the mouse. A middle click no longer pastes there", a.autoscroll, Row { icon: .Some(.Tune), petals: 4, radii: .Some(joined(s, 7, 10)), room }, .Do { text: "autoscroll" })
-        setting(mut v, s, "spell", "Check spelling", "In text fields, in your system's languages. A right click offers words", a.spell_on, Row { icon: .Some(.Chat), petals: 6, radii: .Some(joined(s, 8, 10)), room }, .Do { text: "spell" })
-        setting(mut v, s, "lively", "Animations", "Cards, menus, tabs and switches move into place", a.lively, Row { icon: .Some(.Leaf), petals: 8, radii: .Some(joined(s, 9, 10)), room }, .Do { text: "lively" })
+        setting(mut v, s, "wm", "Window manager mode", "The page and one line, no bars. For Hyprland, Sway, i3 and the like", a.wm, Row { icon: .Some(.Open), petals: 4, radii: .Some(joined(s, 0, 12)), room }, .Do { text: "wm" })
+        setting(mut v, s, "line", "Line at the bottom", "Tab, page and keys pressed, in window manager mode", a.status_line, Row { icon: .Some(.Tune), petals: 6, radii: .Some(joined(s, 1, 12)), room }, .Do { text: "status" })
+        setting(mut v, s, "letters", "Letter keys", "j and k scroll, f follows a link, o opens, : has the rest", a.letters, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 2, 12)), room }, .Do { text: "letters" })
+        setting(mut v, s, "finish", "Finish addresses", "From your bookmarks and history, as you type", a.finish_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 3, 12)), room }, .Do { text: "finish" })
+        setting(mut v, s, "guess", "Suggestions while typing", "Sends what you type to your search engine as you type it", a.suggest_on, Row { icon: .Some(.Chat), petals: 10, radii: .Some(joined(s, 4, 12)), room }, .Do { text: "suggest" })
+        setting(mut v, s, "gestures", "Mouse gestures", "Hold the right button and draw: left goes back, down opens a tab", a.gestures, Row { icon: .Some(.Link), petals: 8, radii: .Some(joined(s, 5, 12)), room }, .Do { text: "gestures" })
+        setting(mut v, s, "swipe", "Swipe to go back and forward", "Two fingers sideways on a touchpad", a.swipe_on, Row { icon: .Some(.Back), petals: 6, radii: .Some(joined(s, 6, 12)), room }, .Do { text: "swipe" })
+        setting(mut v, s, "autoscroll", "Scroll by middle click", "On an empty spot, then move the mouse. A middle click no longer pastes there", a.autoscroll, Row { icon: .Some(.Tune), petals: 4, radii: .Some(joined(s, 7, 12)), room }, .Do { text: "autoscroll" })
+        setting(mut v, s, "spell", "Check spelling", "In text fields, in your system's languages. A right click offers words", a.spell_on, Row { icon: .Some(.Chat), petals: 6, radii: .Some(joined(s, 8, 12)), room }, .Do { text: "spell" })
+        setting(mut v, s, "lively", "Animations", "Cards, menus, tabs and switches move into place", a.lively, Row { icon: .Some(.Leaf), petals: 8, radii: .Some(joined(s, 9, 12)), room }, .Do { text: "lively" })
+        setting(mut v, s, "glides", "Smooth scrolling", "The wheel glides through pages. Off, they move at once", a.glides, Row { icon: .Some(.Down), petals: 10, radii: .Some(joined(s, 10, 12)), room }, .Do { text: "glides" })
+        setting(mut v, s, "titlebar", "Title bar of the desktop", "Off, its buttons are beside the tabs", a.titlebar, Row { icon: .Some(.Open), petals: 10, radii: .Some(joined(s, 11, 12)), room }, .Do { text: "titlebar" })
     }
     heading(mut v, s, "d3", "AI tools")
     setting(mut v, s, "agents", "Let AI tools in (MCP)", "Programs you connect can list, open and read your tabs, but no private ones", a.agents, Row { icon: .Some(.Chat), petals: 8, radii: .None, room: width - 172.0 }, .Agents)

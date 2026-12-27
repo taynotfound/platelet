@@ -57,6 +57,48 @@ pub enum KeepPart { Tabs, History, Follow }
 
 /// The menu of tab `ix`, at a place in the window.
 pub struct TabMenu { pub ix: u64, pub x: f32, pub y: f32 }
+
+/// The tab whose card is shown, and where the card goes.
+pub struct Glimpse { pub tab: u64, pub x: f32, pub y: f32 }
+
+/// Which of them a window holds as an image.
+pub struct Held { pub tab: u64 = 0, pub at: u64 = 0, pub id: ui.ImageId = ui.ImageId.none() }
+
+/// A small picture of a page, `LOOK_W` by `LOOK_H`, and the second it was taken.
+pub struct Look { pub tab: u64, pub at: u64, pub rgba: Vec<u8> }
+pub const LOOK_W: u64 = 400
+pub const LOOK_H: u64 = 243
+/// So many are kept, 400 KB each.
+const MOST_LOOKS: u64 = 20
+
+/// Keeps a small picture of the page of tab `id` from the `w` by `h` pixels it drew last. It lives in memory only.
+pub fn App.keep_look(mut a: App, id: u64, bgra: [u8], w: u64, h: u64) {
+    if w < LOOK_W || h == 0 || bgra.len() < w * h * 4 { return }
+    let rgba: Vec<u8> = Vec.with_capacity(LOOK_W * LOOK_H * 4)
+    for y in 0..LOOK_H {
+        let top = y * w / LOOK_W
+        let low = (y * 2 + 1) * w / (LOOK_W * 2)
+        for x in 0..LOOK_W {
+            if low >= h { for _ in 0u64..4 { rgba.push(0) }; continue }
+            // Four points of what falls together, so that writing stays readable.
+            let p = (top * w + x * w / LOOK_W) * 4
+            let q = (top * w + (x * 2 + 1) * w / (LOOK_W * 2)) * 4
+            let r = (low * w + x * w / LOOK_W) * 4
+            let t = (low * w + (x * 2 + 1) * w / (LOOK_W * 2)) * 4
+            for c in [2u64, 1, 0] { rgba.push(((bgra[p + c].to_u32() + bgra[q + c].to_u32() + bgra[r + c].to_u32() + bgra[t + c].to_u32()) / 4).to_u8()) }
+            rgba.push(255)
+        }
+    }
+    let rest: Vec<Look> = []
+    let old = std.mem.take(mut a.looks_of)
+    for l in move old { if l.tab != id && a.tab_at(l.tab) is .Some(_) { rest.push(move l) } }
+    if rest.len() >= MOST_LOOKS { let _ = rest.remove(0) ?? return }
+    rest.push(Look { tab: id, at: a.now, rgba: move rgba })
+    a.looks_of = move rest
+}
+
+/// Whether tab `ix` has a page that is not in memory and loads when somebody looks at it.
+pub fn App.asleep(a: App, ix: u64) -> bool { !a.tabs[ix].live && !a.in_front(ix) && platelet.keep.on_web(a.tabs[ix].url) }
 /// The light engine's menu: over a link, or over none.
 pub struct Spot { pub link: str, pub x: f32, pub y: f32 }
 /// A site's picture.
@@ -382,13 +424,34 @@ pub fn App.session(a: App) -> str {
 const NAP: u64 = 30
 const SLOW_NAP: u64 = 180
 
+/// Whether pages at `url` are never put to sleep. A site counts with everything below it, as youtube.com with m.youtube.com.
+pub fn App.stays_awake(a: App, url: str) -> bool {
+    let host = platelet.url.host(url)
+    a.awake.any({ h => h == host || host.ends_with(".$h") })
+}
+
+/// Puts a site on that list, or takes it off when it is there. `asked` is an address or a name, as somebody types it.
+pub fn App.toggle_awake(mut a: App, asked: str) {
+    let words = asked.trim().lower()
+    let host = platelet.url.host(if words.contains("://") { words.clone() } else { "https://$words" })
+    if host.starts_with("www.") { host = host[4..].clone() }
+    if !host.contains(".") && host != "localhost" { a.toast = "Which site? For example music.youtube.com"; return }
+    // A page may be on the list through the site above it, and comes off with that.
+    let had = [h.clone() for h in a.awake if h == host || host.ends_with(".$h")]
+    if had.is_empty() { a.awake.push(host.clone()) } else { a.awake = [h.clone() for h in a.awake if !had.contains(h)] }
+    if had.is_empty() { a.off_record("awake $host", false) } else { for h in had { a.off_record("awake $h", true) } }
+    a.form.awake.set("")
+    a.toast = if had.is_empty() { "$host stays loaded from now on." } else { "$host may sleep again." }
+    a.save()
+}
+
 /// Lets pages go that have not been looked at. Sound, calls, pins and open questions keep one awake.
 pub fn App.doze(mut a: App) {
     a.tabs[a.active].seen = a.now
     a.give_up()
     if !a.sleep { return }
     for i in 0..a.tabs.len() {
-        if !a.tabs[i].live || (a.in_front(i) && !(i == a.active && a.reading)) || a.tabs[i].loud || a.tabs[i].id == a.pip || a.tabs[i].media || a.tabs[i].pinned || a.tabs[i].alone || a.listens(i) || a.pair_of(a.tabs[a.active].id) == .Some(i) { continue }
+        if !a.tabs[i].live || a.stays_awake(a.tabs[i].url) || (a.in_front(i) && !(i == a.active && a.reading)) || a.tabs[i].loud || a.tabs[i].id == a.pip || a.tabs[i].media || a.tabs[i].pinned || a.tabs[i].alone || a.listens(i) || a.pair_of(a.tabs[a.active].id) == .Some(i) { continue }
         if a.tabs[i].seen == 0 { a.tabs[i].seen = a.now }
         if a.now < a.tabs[i].seen + if a.tabs[i].percent < 100 { SLOW_NAP } else { NAP } { continue }
         let asks = false
@@ -615,7 +678,9 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Outside { yes } => { let url = std.mem.replace(mut a.outside, ""); if yes && platelet.keep.elsewhere(url) { a.chore(.Outside { what: move url }) } }
         .LeaveFull => a.leave_full()
         .FullWindow => { if a.page_full { a.leave_full() } else { a.window_full = !a.window_full } }
-        .TabMenu { ix, x, y } => { if ix < a.tabs.len() { a.tab_menu = .Some(TabMenu { ix, x, y }) } }
+        .Over { id, x, y } => { a.glimpse = if a.tab_menu is .None { .Some(Glimpse { tab: id, x, y }) } else { .None } }
+        .Out { id } => { if a.glimpse is .Some(g) { if g.tab == id { a.glimpse = .None } } }
+        .TabMenu { ix, x, y } => { a.glimpse = .None; if ix < a.tabs.len() { a.tab_menu = .Some(TabMenu { ix, x, y }) } }
         .MenusAway => {}
         .Pin { ix } => {
             if ix >= a.tabs.len() { return }
@@ -765,6 +830,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.media is .On { a.media_out.push(line) }
             a.save()
         }
+        .Peek { url } => { let id = a.tabs[a.active].id; a.peek(id, url) }
         .OpenBehind { url } => a.open_from(a.tabs[a.active].id, url, false)
         .FollowBehind { link, front } => { if a.link_to(link) is .Some(url) { if platelet.keep.elsewhere(url) { a.outside = url } else { a.open_from(a.tabs[a.active].id, url, front) } } }
         .SpotAt { link, x, y } => a.ask_spot(link.clone(), x, y)

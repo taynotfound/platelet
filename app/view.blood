@@ -7,7 +7,7 @@ pub const SLOT: u32 = 1
 pub const ASIDE_SLOT: u32 = 2
 
 @derive(Copy, Eq)
-enum Icon { Back, Forward, Reload, Close, Plus, Minus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye }
+enum Icon { Square, Back, Forward, Reload, Close, Plus, Minus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye }
 
 fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
 
@@ -36,6 +36,12 @@ fn paint_at(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color, k: f32, dx: f32, dy
         .Close => {
             c.line(spot(k, dx, dy, 5.5, 5.5), spot(k, dx, dy, 14.5, 14.5), st)
             c.line(spot(k, dx, dy, 14.5, 5.5), spot(k, dx, dy, 5.5, 14.5), st)
+        }
+        .Square => {
+            c.line(spot(k, dx, dy, 5.0, 5.0), spot(k, dx, dy, 15.0, 5.0), st)
+            c.line(spot(k, dx, dy, 15.0, 5.0), spot(k, dx, dy, 15.0, 15.0), st)
+            c.line(spot(k, dx, dy, 15.0, 15.0), spot(k, dx, dy, 5.0, 15.0), st)
+            c.line(spot(k, dx, dy, 5.0, 15.0), spot(k, dx, dy, 5.0, 5.0), st)
         }
         .Minus => c.line(spot(k, dx, dy, 4.0, 10.0), spot(k, dx, dy, 16.0, 10.0), st)
         .Plus => {
@@ -383,6 +389,7 @@ fn speak_tab(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, i: u64) 
     let t = a.tabs[i]
     let name = if t.title.is_empty() { "New tab".clone() } else { t.title.clone() }
     if t.pinned { name.push(", pinned") }
+    if a.asleep(i) { name.push(", unloaded") }
     if t.muted { name.push(", muted") } else if t.loud { name.push(", playing sound") }
     v.describe_as(.Tab, name, if i == a.active { ui.SELECTED } else { 0u8 })
 }
@@ -392,14 +399,14 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     let shown: Vec<u64> = []
     let here: u64 = 0
     for i in 0..a.tabs.len() { if a.here(i) { if i == a.active { here = shown.len() }; shown.push(i) } }
-    let most = std.num.max<u64>(((a.w - 72.0 - group_w(a)) / 56.0).to_u64(), 1)
+    let most = std.num.max<u64>(((a.w - 72.0 - window_w(a) - group_w(a)) / 56.0).to_u64(), 1)
     let from = if shown.len() <= most || here < most / 2 { 0 } else { std.num.min<u64>(here - most / 2, shown.len() - most) }
     shown = shown[from..std.num.min<u64>(shown.len(), from + most)].to_vec()
     let n = shown.len()
     let small: u64 = 0
     for i in shown { if a.tabs[i].pinned { small += 1 } }
     // Pinned tabs show their picture only.
-    let each = std.num.min<f32>(220.0, std.num.max<f32>(52.0, (a.w - 72.0 - group_w(a) - small.to_f32() * 52.0) / std.num.max<u64>(n - small, 1).to_f32() - 4.0))
+    let each = std.num.min<f32>(220.0, std.num.max<f32>(52.0, (a.w - 72.0 - window_w(a) - group_w(a) - small.to_f32() * 52.0) / std.num.max<u64>(n - small, 1).to_f32() - 4.0))
     v.row("tabs", ui.Box { h: .Fixed(a.top_h()), style: v.style(ui.Style { bg: .Some(s.frame) }), gap: 4.0, align: .End, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } }) { mut v =>
         if a.groups.len() > 0 { group_chip(a, mut v, s, group_w(a) - 4.0, a.top_h() - 12.0) }
         for i in shown {
@@ -427,13 +434,30 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                 load_line(a, mut v, s, i, if a.tabs[i].pinned { 48.0 } else { each })
             }
             speak_tab(a, mut v, i)
-            v.on_input { move e => tab_input(e, i) }
+            let tab = a.tabs[i].id
+            let over = a.glimpse is .Some(g) && g.tab == tab
+            v.on_input { move e => tab_input(e, i, tab, over, false) }
             if !a.tabs[i].pinned { v.on_drag { e => drop_tab(e, i, each + 4.0, false) } }
         }
         icon_button(mut v, s, "new", .Plus, if a.style.tight { 30.0 } else { 36.0 }, true, s.frame, .NewTab)
+        if a.own_buttons() { window_buttons(mut v, s, s.frame, true) }
     }
     v.describe_as(.TabList, "Tabs", 0u8)
 }
+
+/// What the title bar of the desktop has otherwise: a part to move the window by, which takes all the room there is if it is `free`,
+/// and three buttons.
+fn window_buttons(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, bg: ui.Color, free: bool) {
+    v.row("hold", ui.Box { w: if free { .Fill } else { .Fixed(28.0) }, h: .Fill }) { mut v => v.space() }
+    v.on_input { move e => if e.kind is .Down { button, .. } && button is .Left { .Send(.Window { act: 1 }) } else { .Pass } }
+    icon_button(mut v, s, "least", .Minus, WINDOW_BUTTON, true, bg, .Window { act: 2 })
+    icon_button(mut v, s, "most", .Square, WINDOW_BUTTON, true, bg, .Window { act: 3 })
+    icon_button(mut v, s, "end", .Close, WINDOW_BUTTON, true, bg, .Window { act: 6 })
+}
+
+/// How large the buttons of the window are, and how much room they and a part to hold it by take in the tab row.
+const WINDOW_BUTTON: f32 = 32.0
+fn window_w(a: platelet.state.App) -> f32 { if a.own_buttons() { 3.0 * (WINDOW_BUTTON + 4.0) + 48.0 } else { 0.0 } }
 
 /// The tabs down one side, from top to bottom.
 fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
@@ -482,7 +506,9 @@ fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                     }
                 }
                 speak_tab(a, mut v, i)
-                v.on_input { move e => tab_input(e, i) }
+            let tab = a.tabs[i].id
+            let over = a.glimpse is .Some(g) && g.tab == tab
+                v.on_input { move e => tab_input(e, i, tab, over, true) }
                 v.on_drag { e => drop_tab(e, i, if thin { 44.0 } else { h + 4.0 }, true) }
             }
         }
@@ -502,13 +528,15 @@ fn group_chip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
 }
 
 /// Middle and right clicks on a tab. The left button picks it.
-fn tab_input(e: ui.InputEvent, ix: u64) -> ui.Reply<platelet.state.Msg> {
+fn tab_input(e: ui.InputEvent, ix: u64, id: u64, over: bool, side: bool) -> ui.Reply<platelet.state.Msg> {
     match e.kind {
         .Down { button, .. } => match button {
             .Middle => .Send(.CloseTab { ix })
             .Right => .Send(.TabMenu { ix, x: e.rect.x + e.x, y: e.rect.y + e.y })
             _ => .Pass
         }
+        .Move => if over { .Pass } else { .Send(.Over { id, x: if side { e.rect.x + e.rect.w + 8.0 } else { e.rect.x }, y: if side { e.rect.y } else { e.rect.y + e.rect.h + 4.0 } }) }
+        .Leave => if over { .Send(.Out { id }) } else { .Pass }
         _ => .Pass
     }
 }
@@ -535,7 +563,15 @@ fn face(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
 fn bare_face(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64) {
     if a.tabs[i].alone { v.canvas_static("eye", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Eye, s.tertiary) }; return }
     if platelet.url.own(a.tabs[i].url) is .Some(_) { v.canvas_static("own", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, tile_icon(a.tabs[i].url), s.primary) }; return }
-    picture(a, mut v, s, platelet.url.host(a.tabs[i].url))
+    if !a.asleep(i) { picture(a, mut v, s, platelet.url.host(a.tabs[i].url)); return }
+    // Paler, with a moon in the corner: this page is not in memory.
+    v.stack("asleep", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0) }) { mut v =>
+        v.col("pale", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: v.style(ui.Style { opacity: 0.45 }) }) { mut v => picture(a, mut v, s, platelet.url.host(a.tabs[i].url)) }
+        v.canvas_static("moon", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+            c.arc(ui.canvas.Pt { x: 15.0, y: 15.0 }, 3.2, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 6.4, ink: s.surface_container_highest })
+            paint_at(mut c, .Moon, s.on_surface, 0.6, 9.0, 9.0)
+        }
+    }
 }
 
 fn picture(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, host: str) {
@@ -603,6 +639,7 @@ fn toolbar(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platele
         if roomy && a.style.theme_button { icon_button(mut v, s, "theme", if a.dark { Icon.Sun } else { Icon.Moon }, k, true, s.surface, .Theme) }
         if roomy && a.style.side_button { icon_button(mut v, s, "side", .Chat, k, true, if a.aside.open { s.secondary_container } else { s.surface }, .Aside { what: .Toggle }) }
         icon_button(mut v, s, "extras", .Tune, k, true, if a.main_menu || a.panel { s.secondary_container } else { s.surface }, if a.panel { .Panel } else { .MainMenu })
+        if a.own_buttons() && (a.style.strip != .Top || a.little) { window_buttons(mut v, s, s.surface, false) }
     }
 }
 
@@ -754,6 +791,70 @@ fn card(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, key: str, 
     v.on_click(.Open { url: url.clone() })
 }
 
+/// What the start page shows, for the look page and for the start page itself.
+fn start_settings(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    heading(mut v, s, "h6", "Start page")
+    setting(mut v, s, "backdrop", "My wallpaper behind it", "The picture your desktop shows", a.backdrop == "wallpaper", Row { radii: .None, room: width - 112.0 }, .Do { text: if a.backdrop == "wallpaper" { "backdrop" } else { "backdrop wallpaper" } })
+    v.col("start-parts", ui.Box { gap: 3.0 }) { mut v =>
+        setting(mut v, s, "recent", "Last viewed pages", "Below your tiles. They stay on this computer", a.recent_on, Row { radii: .Some(joined(s, 0, 2)), room: width - 112.0 }, .Do { text: "recent" })
+        setting(mut v, s, "greeting", "Name on the start page", "And Platelet's sign", a.style.greeting, Row { radii: .Some(joined(s, 1, 2)), room: width - 112.0 }, .LookPart { part: .Greeting })
+    }
+    v.row("backdrop-row", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        typed(mut v, s, "picture", "Or another picture, such as ~/Pictures/sea.jpg", width - 88.0, a.form.backdrop, .Backdrop, .Do { text: "backdrop ${a.form.backdrop.value}" })
+        tonal(mut v, s, "picture-set", "Use", 80.0, .Do { text: "backdrop ${a.form.backdrop.value}" })
+    }
+    v.col("tiles", ui.Box { gap: 3.0 }) { mut v =>
+        let n = a.tiles.len()
+        for i in 0..n {
+            v.row_ix(i, ui.Box { h: .Fixed(60.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radii: .Some(joined(s, i, n)) }) }) { mut v =>
+                v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, tile_icon(a.tiles[i].url), s.on_surface_variant) }
+                v.col("w", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("t", fit(mut v, a.tiles[i].name, width - 130.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
+                    note(mut v, s, "u", fit(mut v, a.tiles[i].url, width - 130.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                }
+                v.space()
+                icon_button(mut v, s, "x", .Close, 36.0, true, s.surface_container, .DropTile { ix: i })
+            }
+        }
+    }
+    v.row("tile", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let half = (width - 112.0) / 2.0
+        typed(mut v, s, "name", "Name", half, a.form.tile_name, .TileName, .AddTile)
+        typed(mut v, s, "url", "Address", half, a.form.tile_url, .TileUrl, .AddTile)
+        filled(mut v, s, "add", "Add", 96.0, .AddTile)
+    }
+    complaint(mut v, s, a.form.tile_why, width)
+}
+
+/// The pages looked at last, newest first, one row or two to a line.
+fn recent_pages(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, line: f32) {
+    let list = a.recent_pages()
+    if list.is_empty() { return }
+    let across: u64 = if line < 520.0 { 1 } else { 2 }
+    let w = (line - (across - 1).to_f32() * 8.0) / across.to_f32()
+    v.col("recent", ui.Box { w: .Fixed(line), gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text("h", "Last viewed", v.style(ui.Style { color: .Some(s.primary), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }))
+        for k in 0..(list.len() + across - 1) / across {
+            v.row_ix(k, ui.Box { gap: 8.0 }) { mut v =>
+                for i in k * across..std.num.min<u64>(list.len(), (k + 1) * across) {
+                    let x = list[i]
+                    let bg = s.surface_container
+                    let st = v.style(ui.Style { bg: .Some(bg), radius: s.r(16.0), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)), pressed_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.12)) })
+                    v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(56.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: st }) { mut v =>
+                        v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, tile_icon(x.url), s.on_surface_variant) }
+                        v.col("w", ui.Box { gap: 2.0 }) { mut v =>
+                            let title = if x.title.is_empty() { platelet.url.host(x.url) } else { x.title.clone() }
+                            v.text("t", fit(mut v, title, w - 64.0, ui.Font.sized(14.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }))
+                            note(mut v, s, "u", fit(mut v, platelet.url.host(x.url), w - 64.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                        }
+                    }
+                    v.on_click(.Open { url: x.url.clone() })
+                }
+            }
+        }
+    }
+}
+
 fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme) {
     let room = a.page_w() - 32.0
     let across: u64 = if room < 420.0 { 1 } else if room < 700.0 { 2 } else { 4 }
@@ -762,7 +863,8 @@ fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     let n = a.tiles.len()
     let rows = (n + across - 1) / across
     let greet = a.style.greeting
-    let tall = rows.to_f32() * 148.0 + 76.0 + if greet { 290.0 } else { 0.0 }
+    let below = a.recent_pages().len().to_f32() / (if room < 520.0 { 1.0 } else { 2.0 }) * 64.0
+    let tall = rows.to_f32() * 148.0 + 76.0 + 56.0 + below + if a.home_edit { 500.0 } else { 0.0 } + if greet { 290.0 } else { 0.0 }
     v.scroll("home", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { left: 16.0, top: std.num.max<f32>((a.page_h() - tall) / 2.0, 16.0), right: 16.0, bottom: 24.0 } }) { mut v =>
         v.col("mid", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             if greet {
@@ -789,6 +891,11 @@ fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
                     }
                 }
             }
+            recent_pages(a, mut v, s, line)
+            v.row("change", ui.Box { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                tonal(mut v, s, "b", if a.home_edit { "Done" } else { "Change this page" }, if a.home_edit { 96.0 } else { 168.0 }, .Do { text: "home-edit" })
+            }
+            if a.home_edit { v.col("edit", ui.Box { w: .Fixed(line), gap: 6.0 }) { mut v => start_settings(a, mut v, s, line) } }
         }
     }
 }
@@ -1399,6 +1506,7 @@ fn this_site(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     heading(mut v, s, "site", "This site")
     if a.extras.block { setting(mut v, s, "ads", "Allow ads", platelet.url.host(a.tabs[a.active].url), a.ads_here(), Row { radii: .None, room: 220.0 }, .Do { text: "ads" }) }
     setting(mut v, s, "scripts", "Scripts", "Most sites need them", a.site_may("scripts"), Row { radii: .None, room: 220.0 }, .Do { text: "scripts" })
+    if a.sleep { setting(mut v, s, "awake", "Never unload", "Stays in memory while its tab is open", a.stays_awake(a.tabs[a.active].url), Row { radii: .None, room: 220.0 }, .Do { text: "awake" }) }
     setting(mut v, s, "sound", "Sound", "Whatever this site plays", a.site_may("sound"), Row { radii: .None, room: 220.0 }, .Do { text: "hush" })
     if a.sweep_on { setting(mut v, s, "keep", "Keep this site", "Signed in, when the others are forgotten", " ${a.kept_sites()} ".contains(" ${platelet.url.host(a.tabs[a.active].url)} "), Row { radii: .None, room: 220.0 }, .Do { text: "keep-site" }) }
     v.row("a1", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
@@ -1732,6 +1840,8 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
             "search" => { banner(mut v, s, width, "Search", "Pick an engine, or bring your own.", false); search_page(a, mut v, s, width) }
             "extensions" => {
                 banner(mut v, s, width, "Extensions", "Made for Firefox and Chrome, at home here.", true)
+                heading(mut v, s, "ours", "Built in")
+                extras(a, mut v, s, true)
                 addons(a, mut v, s, width)
             }
             "permissions" => { banner(mut v, s, width, "What sites may do", "You decide, and can take it back.", false); permissions_page(a, mut v, s, width) }
@@ -1960,33 +2070,7 @@ fn look_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
             setting(mut v, s, "p$i", parts[i * 2], parts[i * 2 + 1], on, Row { radii: .Some(joined(s, i, 8)), room: width - 112.0 }, .LookPart { part })
         }
     }
-    heading(mut v, s, "h6", "Start page")
-    setting(mut v, s, "backdrop", "My wallpaper behind it", "The picture your desktop shows", a.backdrop == "wallpaper", Row { radii: .None, room: width - 112.0 }, .Do { text: if a.backdrop == "wallpaper" { "backdrop" } else { "backdrop wallpaper" } })
-    v.row("backdrop-row", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
-        typed(mut v, s, "picture", "Or another picture, such as ~/Pictures/sea.jpg", width - 88.0, a.form.backdrop, .Backdrop, .Do { text: "backdrop ${a.form.backdrop.value}" })
-        tonal(mut v, s, "picture-set", "Use", 80.0, .Do { text: "backdrop ${a.form.backdrop.value}" })
-    }
-    v.col("tiles", ui.Box { gap: 3.0 }) { mut v =>
-        let n = a.tiles.len()
-        for i in 0..n {
-            v.row_ix(i, ui.Box { h: .Fixed(60.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radii: .Some(joined(s, i, n)) }) }) { mut v =>
-                v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, tile_icon(a.tiles[i].url), s.on_surface_variant) }
-                v.col("w", ui.Box { gap: 2.0 }) { mut v =>
-                    v.text("t", fit(mut v, a.tiles[i].name, width - 130.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)), v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(15.0, ui.FACE_MEDIUM) }))
-                    note(mut v, s, "u", fit(mut v, a.tiles[i].url, width - 130.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
-                }
-                v.space()
-                icon_button(mut v, s, "x", .Close, 36.0, true, s.surface_container, .DropTile { ix: i })
-            }
-        }
-    }
-    v.row("tile", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        let half = (width - 112.0) / 2.0
-        typed(mut v, s, "name", "Name", half, a.form.tile_name, .TileName, .AddTile)
-        typed(mut v, s, "url", "Address", half, a.form.tile_url, .TileUrl, .AddTile)
-        filled(mut v, s, "add", "Add", 96.0, .AddTile)
-    }
-    complaint(mut v, s, a.form.tile_why, width)
+    start_settings(a, mut v, s, width)
     heading(mut v, s, "h7", "Keep and share")
     v.row("keep", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         typed(mut v, s, "look", "Name this look", width - 128.0, a.form.look_name, .LookName, .KeepLook)

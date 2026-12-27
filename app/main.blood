@@ -15,6 +15,10 @@ struct Link {
     since: u64 = 0
     unread: std.bytes.Bytes = std.bytes.Bytes.with_capacity(0)
     pixels: std.bytes.Bytes = std.bytes.Bytes.with_capacity(0)
+    /// The tab those are of, or 0, and their size.
+    of: u64 = 0
+    of_w: u64 = 0
+    of_h: u64 = 0
     starts: u32 = 0
     /// Started and not yet reported as ended. The end of the last one may be reported after the next was started.
     going: u32 = 0
@@ -77,6 +81,16 @@ fn Link.close(mut l: Link) needs { std.sys.Fs } {
     l.whose = ""
     l.unread.clear()
     l.pixels = std.bytes.Bytes.with_capacity(0)
+    l.of = 0
+}
+
+/// Keeps a small picture of the page drawn last, once another tab is in front or its pixels are about to go.
+fn Link.look_back(mut l: Link, mut a: platelet.state.App) {
+    if l.of == 0 { return }
+    // Two windows that both move would have this done for every frame.
+    let fresh = a.looks_of.any({ k => k.tab == l.of && a.now < k.at + 2 })
+    if !fresh && l.pixels.len() == l.of_w * l.of_h * 4 { a.keep_look(l.of, l.pixels.view_of(), l.of_w, l.of_h) }
+    l.of = 0
 }
 
 /// Opens the socket the engine will connect to, and asks for the engine.
@@ -176,6 +190,8 @@ fn declare(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, plate
         kind: .Standard { initial_size: if a.little { ui.app.Size { w: 960.0, h: 700.0 } } else { ui.app.Size { w: 1100.0, h: 760.0 } }, min: .Some(ui.app.Size { w: 480.0, h: 360.0 }) }
         theme: if a.dark { .Dark } else { .Light }
         motion: if a.lively { .Full } else { .Instant }
+        glides: a.glides
+        titlebar: !a.own_buttons()
     })
     sh.on_change { info => platelet.state.Msg.Resized { info } }
     // One of several goes alone. The last one takes the browser with it.
@@ -190,6 +206,7 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platele
             kind: .Standard { initial_size: ui.app.Size { w: 460.0, h: 560.0 }, min: .Some(ui.app.Size { w: 320.0, h: 260.0 }) }
             theme: if a.dark { .Dark } else { .Light }
             motion: if a.lively { .Full } else { .Instant }
+            glides: a.glides
         })
         sh.on_close(.LoginsAway)
     }
@@ -276,6 +293,7 @@ fn serve_page(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win
             if !beside && a.tabs[a.active].media { a.media_out.push(line) } else if !beside && a.tabs[a.active].swift { a.swift.out.push(line) } else { a.out.push(line) }
         }
     }
+    for act in move std.mem.take(mut a.acts) { let _ = r.with_window(a.win) { mut sh => let _ = ui.WindowHost.window_act(sh.host_handle(), act) } }
     let want = if a.status is .Web { a.hover } else { 0 }
     if want != a.cursor {
         a.cursor = want
@@ -312,6 +330,7 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
     if move got is .Some(lines) {
         for line in lines { if event(mut a, mut r, mut l, line) { changed = true } }
     }
+    if l.of != a.tabs[a.active].id { l.look_back(mut a) }
     a.tell_tabs()
     l.send_all(move std.mem.take(mut a.out))
     changed
@@ -336,6 +355,7 @@ fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
         return true
     }
     if move got is .Some(lines) { for line in lines { if event(mut a, mut r, mut l, line) { changed = true } } }
+    if l.of != a.tabs[a.active].id { l.look_back(mut a) }
     l.send_all(move std.mem.take(mut a.media_out))
     changed
 }
@@ -359,6 +379,7 @@ fn trade_swift(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
         return true
     }
     if move got is .Some(lines) { for line in lines { if event(mut a, mut r, mut l, line) { changed = true } } }
+    if l.of != a.tabs[a.active].id { l.look_back(mut a) }
     a.swift_settings()
     // It waits for the cookies.
     if a.swift.bare { return changed }
@@ -396,6 +417,7 @@ fn trade_push(mut a: platelet.state.App, mut l: Link, dirs: std.sync.Channel<str
 fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, line: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let e = platelet.web.parse(line)
     if e is .AsideFrame { id, buffer, w, h } {
+        l.look_back(mut a)
         let mine = id == platelet.aside.ID && a.aside_on() && !a.aside.told.is_empty() && buffer < 2 && l.fetch(buffer + 2, w, h)
         if mine {
             if ui.ExternalSlot.new(platelet.view.ASIDE_SLOT) is .Some(slot) {
@@ -407,13 +429,19 @@ fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
         return mine
     }
     if e is .Frame { id, buffer, w, h } {
+        if l.of != id { l.look_back(mut a) }
         if a.shown_in(id) is .Some(w1) { a.attend(w1) }
-        let mine = a.status is .Web && a.tabs[a.active].id == id && l.fetch(buffer, w, h)
+        let mine = a.status is .Web && a.tabs[a.active].id == id && !a.holds() && l.fetch(buffer, w, h)
         if mine {
             if ui.ExternalSlot.new(platelet.view.SLOT) is .Some(slot) {
                 let _ = r.with_window(a.win) { mut sh => let _ = sh.upload_external(slot, l.pixels.view_of(), w, h, .Bgra8) }
             }
             a.framed = true
+            a.framed_by = id
+            l.of = id
+            l.of_w = w
+            l.of_h = h
+            a.holding = .None
         }
         a.attend(a.key)
         l.send("ack ${if buffer < 4 { 0u64 } else { (buffer - 2) / 2 }}")
@@ -546,6 +574,16 @@ fn tend_window(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
         let _ = r.with_window(a.win) { mut sh => at = find_letter(a, sh, p) }
         a.pick_letter(p, at)
         changed = true
+    }
+    if a.glimpse is .Some(g) {
+        for l in a.looks_of {
+            if l.tab != g.tab || (a.glimpse_pic.tab == l.tab && a.glimpse_pic.at == l.at) { continue }
+            let id = ui.ImageId.none()
+            let _ = r.with_window(a.win) { mut sh => id = sh.upload_image(l.rgba, platelet.state.LOOK_W, platelet.state.LOOK_H) }
+            if !a.glimpse_pic.id.is_none() { a.dead.push(a.glimpse_pic.id) }
+            a.glimpse_pic = platelet.state.Held { tab: l.tab, at: l.at, id }
+            changed = true
+        }
     }
     if a.dead.len() > 0 {
         let dead = std.mem.take(mut a.dead)
