@@ -1,0 +1,71 @@
+/// Lines between the browser and its other programs, and from a second start to the first. They go through Unix
+/// sockets, and on Windows, for which Blood has none, through named pipes: win/pipe.c. A wire is known by its number.
+namespace platelet.wire
+
+/// Returns negative numbers for what did not work.
+pub extern service Pipes {
+    fn pipe_listen(path: [u8]) -> i32 = "platelet_pipe_listen"
+    fn pipe_accept(door: i32) -> i32 = "platelet_pipe_accept"
+    fn pipe_connect(path: [u8]) -> i32 = "platelet_pipe_connect"
+    fn pipe_read(wire: i32, mut out: [u8], wait: u32) -> i32 = "platelet_pipe_read"
+    fn pipe_write(wire: i32, text: [u8]) -> i32 = "platelet_pipe_write"
+    fn pipe_close(wire: i32) = "platelet_pipe_close"
+}
+
+/// Opens a door at `path`, where nothing may be yet, for this user alone.
+pub fn listen(path: str, backlog: i32) -> i32 needs { std.sys.Unix, Pipes } {
+    if std.os.windows() { return Pipes.pipe_listen(std.bytes.of_str(path)) }
+    let fd = std.sys.Unix.listen_with_mode(path, backlog, 0o600) catch { _ => return -1 }
+    std.os.into_raw(move fd)
+}
+
+/// Lets in who is at the door. Only called when somebody is, as it would wait otherwise.
+pub fn accept(door: i32) -> i32 needs { std.sys.Unix, Pipes } {
+    if std.os.windows() { return Pipes.pipe_accept(door) }
+    let from = std.os.from_raw(door)
+    let got: i32 = -1
+    try {
+        let fd = std.sys.Unix.accept(from)?
+        got = std.os.into_raw(move fd)
+    } catch { _ => {} }
+    let _ = std.os.into_raw(move from)
+    got
+}
+
+pub fn connect(path: str) -> i32 needs { std.sys.Unix, Pipes } {
+    if std.os.windows() { return Pipes.pipe_connect(std.bytes.of_str(path)) }
+    let fd = std.sys.Unix.connect(path) catch { _ => return -1 }
+    std.os.into_raw(move fd)
+}
+
+/// Adds what has arrived to `into`. False once the other side has hung up. On Windows it comes back with nothing if
+/// there is nothing, unless told to `wait`.
+pub fn read(wire: i32, mut into: std.bytes.Bytes, wait: bool) -> bool needs { std.sys.Fs, Pipes } {
+    if std.os.windows() {
+        let part = std.bytes.Bytes.zeroed(65536)
+        let n = Pipes.pipe_read(wire, mut part.slice_mut(0, 65536), if wait { 1 } else { 0 })
+        if n > 0 { into.push_bytes(part.view_range(0, n.to_u64())) }
+        return n != 0
+    }
+    let fd = std.os.from_raw(wire)
+    let n = std.sys.Fs.read_some(fd, mut into) catch { _ => 0 }
+    let _ = std.os.into_raw(move fd)
+    n > 0
+}
+
+pub fn write(wire: i32, text: str) -> bool needs { std.sys.Fs, Pipes } {
+    if std.os.windows() { return Pipes.pipe_write(wire, std.bytes.of_str(text)) == 0 }
+    let fd = std.os.from_raw(wire)
+    let ok = true
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text)) catch { _ => ok = false }
+    let _ = std.os.into_raw(move fd)
+    ok
+}
+
+pub fn close(mut wire: i32) needs { std.sys.Fs, Pipes } {
+    if wire >= 0 {
+        if std.os.windows() { Pipes.pipe_close(wire) }
+        else { std.sys.Fs.close(std.os.from_raw(wire)) catch { _ => {} } }
+    }
+    wire = -1
+}

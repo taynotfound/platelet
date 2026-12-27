@@ -15,7 +15,7 @@ mkdir -p "$app/engine/media" "$app/licences"
 cd "$src"
 BLOOD_CC=$src/pack/clang-win blood build platelet.main --target windows-x64 -o "$app/platelet.exe"
 "$LLVM_MINGW/bin/x86_64-w64-mingw32-clang" -std=c17 -Wall -Wextra -Werror -Os -s -municode -mwindows engine/win/start.c \
-    -o "$app/engine/start.exe" -lws2_32 -lbcrypt -lcomdlg32 -lshell32 -lole32 -ladvapi32 -luser32
+    -o "$app/engine/start.exe" -lcomdlg32 -lshell32 -lole32 -ladvapi32 -luser32
 # Without this the browser would open with a console beside it.
 python3 -I - "$app/platelet.exe" <<'END'
 import struct, sys

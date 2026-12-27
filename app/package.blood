@@ -10,4 +10,9 @@ Package {
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
     ]
+    ffi: .Some { value: Ffi {
+        symbols: ["platelet_pipe_*"]
+        common: Link { c_sources: ["win/pipe.c"], c_flags: ["-std=c17"] }
+        windows: Link { c_flags: ["-D_WIN32_WINNT=0x0A00"], libs: ["advapi32", "bcrypt"] }
+    } }
 }

@@ -1,13 +1,13 @@
 // start.exe: what run.sh and a few programs of the desktop are on Linux, for Windows.
 //
-//   start FOLDER                         runs the web engine for the browser that listens at the socket `s` in FOLDER
+//   start FOLDER                         runs the web engine for the browser that waits behind the file `s` in FOLDER
 //   start open WHAT                      hands a link or a file to the program Windows has for it
 //   start detach [-p PROFILE] PROGRAM .. starts a program that outlives this one
 //   start choose                         asks for a file to open, and prints its path
 //
-// The engine is Electron with ../media/main.js. Node can only open named pipes on Windows, and Blood only Unix
-// sockets, so this program sits between the two and passes the lines on. It also ends the engine, whatever happens
-// to the browser: all of its processes are in one job, which goes when this program does.
+// The engine is Electron with ../media/main.js, which finds the browser by the file `s` by itself. This program gives
+// it what it needs and ends it, whatever happens to the browser: all of its processes are in one job, which goes when
+// this program does.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -17,11 +17,8 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
-#include <winsock2.h>
 #include <windows.h>
-#include <bcrypt.h>
 #include <commdlg.h>
-#include <sddl.h>
 #include <shellapi.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -29,16 +26,11 @@
 #include <string.h>
 #include <wchar.h>
 #include <winioctl.h>
-
-// afunix.h is not in every set of headers.
-struct sockaddr_unix { ADDRESS_FAMILY family; char path[108]; };
+#include <tlhelp32.h>
 
 enum { PATH_ROOM = 2048, LINE_ROOM = 32768 };
 // Ten pictures of 4096 by 2304, as main.js lays them out.
 static const LONGLONG FRAME_BYTES = 4096LL * 2304 * 4 * 10;
-
-static SOCKET wire = INVALID_SOCKET;
-static HANDLE tube = INVALID_HANDLE_VALUE;
 
 // Adds one argument the way CommandLineToArgvW and the C runtime take it apart again.
 static bool add_word(wchar_t *line, size_t room, const wchar_t *word) {
@@ -61,56 +53,6 @@ static bool add_word(wchar_t *line, size_t room, const wchar_t *word) {
     return true;
 }
 
-static bool send_all(const char *p, int n) {
-    while (n > 0) {
-        int k = send(wire, p, n, 0);
-        if (k <= 0) return false;
-        p += k; n -= k;
-    }
-    return true;
-}
-
-// The pipe is read and written at the same time, so both have to be overlapped: otherwise one waits for the other.
-static DWORD pipe_io(bool out, char *p, DWORD n) {
-    OVERLAPPED o = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
-    DWORD done = 0;
-    if (!o.hEvent) return 0;
-    BOOL ok = out ? WriteFile(tube, p, n, NULL, &o) : ReadFile(tube, p, n, NULL, &o);
-    if (ok || GetLastError() == ERROR_IO_PENDING) { if (!GetOverlappedResult(tube, &o, &done, TRUE)) done = 0; }
-    CloseHandle(o.hEvent);
-    return done;
-}
-
-static DWORD WINAPI to_engine(void *unused) {
-    (void)unused;
-    static char part[65536];
-    for (int n; (n = recv(wire, part, sizeof part, 0)) > 0;)
-        for (DWORD at = 0; at < (DWORD)n;) {
-            DWORD k = pipe_io(true, part + at, (DWORD)n - at);
-            if (!k) return 0;
-            at += k;
-        }
-    return 0;
-}
-
-static DWORD WINAPI to_browser(void *unused) {
-    (void)unused;
-    static char part[65536];
-    for (DWORD n; (n = pipe_io(false, part, sizeof part)) > 0;) if (!send_all(part, (int)n)) break;
-    return 0;
-}
-
-static bool connect_browser(const wchar_t *folder) {
-    WSADATA w;
-    struct sockaddr_unix to = { .family = AF_UNIX };
-    char at[108];
-    if (WSAStartup(MAKEWORD(2, 2), &w)) return false;
-    int n = WideCharToMultiByte(CP_UTF8, 0, folder, -1, at, sizeof at, NULL, NULL);
-    if (n <= 0 || snprintf(to.path, sizeof to.path, "%s/s", at) >= (int)sizeof to.path) return false;
-    wire = socket(AF_UNIX, SOCK_STREAM, 0);
-    return wire != INVALID_SOCKET && !connect(wire, (struct sockaddr *)&to, sizeof to);
-}
-
 // The pictures. The file is kept in memory where there is room, and what was never written takes no space.
 static bool make_frames(const wchar_t *folder) {
     wchar_t at[PATH_ROOM];
@@ -124,20 +66,6 @@ static bool make_frames(const wchar_t *folder) {
     bool ok = SetFilePointerEx(f, end, NULL, FILE_BEGIN) && SetEndOfFile(f);
     CloseHandle(f);
     return ok;
-}
-
-// A pipe with a name nobody can guess, for this user only and not from other computers.
-static bool make_pipe(wchar_t *name, size_t room) {
-    unsigned char r[16];
-    if (BCryptGenRandom(NULL, r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) return false;
-    int n = swprintf(name, room, L"\\\\.\\pipe\\platelet-");
-    for (size_t i = 0; i < sizeof r; i++) n += swprintf(name + n, room - (size_t)n, L"%02x", r[i]);
-    SECURITY_ATTRIBUTES who = { .nLength = sizeof who };
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;OW)", SDDL_REVISION_1, &who.lpSecurityDescriptor, NULL)) return false;
-    tube = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                            PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16, 1 << 16, 0, &who);
-    LocalFree(who.lpSecurityDescriptor);
-    return tube != INVALID_HANDLE_VALUE;
 }
 
 static bool there(const wchar_t *name, wchar_t *out, DWORD room) {
@@ -176,21 +104,24 @@ static bool here(wchar_t *out) {
     return true;
 }
 
-// Ends this program, and with it the engine, if the engine no longer listens.
-static DWORD WINAPI give_up(void *unused) {
-    (void)unused;
-    Sleep(8000);
-    ExitProcess(0);
+// The browser that started this program, to see when it ends.
+static HANDLE browser(void) {
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0), found = NULL;
+    if (all == INVALID_HANDLE_VALUE) return NULL;
+    PROCESSENTRY32W p = { .dwSize = sizeof p };
+    for (BOOL more = Process32FirstW(all, &p); more && !found; more = Process32NextW(all, &p))
+        if (p.th32ProcessID == GetCurrentProcessId()) { found = OpenProcess(SYNCHRONIZE, FALSE, p.th32ParentProcessID); break; }
+    CloseHandle(all);
+    return found;
 }
 
 static int run_engine(const wchar_t *folder) {
-    wchar_t home[PATH_ROOM], program[PATH_ROOM], script[PATH_ROOM], name[128];
+    wchar_t home[PATH_ROOM], program[PATH_ROOM], script[PATH_ROOM];
     static wchar_t line[LINE_ROOM];
-    if (!here(home) || !connect_browser(folder) || !make_frames(folder) || !make_pipe(name, 128)) return 1;
+    if (!here(home) || !make_frames(folder)) return 1;
     swprintf(program, PATH_ROOM, L"%ls\\electron\\electron.exe", home);
     swprintf(script, PATH_ROOM, L"%ls\\media", home);
     tell_way(folder);
-    SetEnvironmentVariableW(L"PLATELET_PIPE", name);
     // This would make Electron a plain Node.
     SetEnvironmentVariableW(L"ELECTRON_RUN_AS_NODE", NULL);
     if (!add_word(line, LINE_ROOM, program)) return 1;
@@ -207,22 +138,10 @@ static int run_engine(const wchar_t *folder) {
     if (!AssignProcessToJobObject(job, p.hProcess)) { TerminateProcess(p.hProcess, 1); return 1; }
     ResumeThread(p.hThread);
 
-    OVERLAPPED o = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
-    if (!ConnectNamedPipe(tube, &o) && GetLastError() == ERROR_IO_PENDING) {
-        HANDLE either[2] = { o.hEvent, p.hProcess };
-        if (WaitForMultipleObjects(2, either, FALSE, 60000) != WAIT_OBJECT_0) return 1;
-    } else if (GetLastError() != ERROR_PIPE_CONNECTED) return 1;
-    HANDLE ways[2] = { CreateThread(NULL, 0, to_engine, NULL, 0, NULL), CreateThread(NULL, 0, to_browser, NULL, 0, NULL) };
-    if (!ways[0] || !ways[1]) return 1;
-    // Whoever hangs up first: the engine may still forget sites after the browser has gone, and has a moment for it.
-    if (WaitForMultipleObjects(2, ways, FALSE, INFINITE) == WAIT_OBJECT_0) {
-        CreateThread(NULL, 0, give_up, NULL, 0, NULL);
-        // Closing the pipe would lose what was said last.
-        FlushFileBuffers(tube);
-        CancelIoEx(tube, NULL);
-        DisconnectNamedPipe(tube);
-        WaitForSingleObject(p.hProcess, 6000);
-    }
+    // The engine goes by itself once the browser has hung up. If the browser is gone, it has a moment for that: it may
+    // still have sites to forget.
+    HANDLE either[2] = { p.hProcess, browser() };
+    if (WaitForMultipleObjects(either[1] ? 2 : 1, either, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) WaitForSingleObject(p.hProcess, 6000);
     return 0;
 }
 

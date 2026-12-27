@@ -69,16 +69,13 @@ pub fn told(id: str, answer: str) -> str {
 }
 
 /// Asks the running Platelet and waits for its whole answer.
-fn ask(door: str, what: str) -> str needs { std.sys.Fs, std.sys.Unix } {
-    let fd = std.sys.Unix.connect(door) catch { _ => return "no Platelet is not running." }
+fn ask(door: str, what: str) -> str needs { std.sys.Fs, std.sys.Unix, platelet.wire.Pipes } {
+    let fd = platelet.wire.connect(door)
+    if fd < 0 { return "no Platelet is not running." }
     let got = std.bytes.Bytes.new()
-    let line = "$what\n"
-    std.sys.Fs.write_all(fd, std.bytes.of_str(line)) catch { _ => {} }
-    while true {
-        let n = std.sys.Fs.read_some(fd, mut got) catch { _ => 0 }
-        if n == 0 { break }
-    }
-    std.sys.Fs.close(move fd) catch { _ => {} }
+    let _ = platelet.wire.write(fd, "$what\n")
+    while platelet.wire.read(fd, mut got, true) {}
+    platelet.wire.close(mut fd)
     platelet.doc.decode(got.view_of())
 }
 
@@ -89,7 +86,7 @@ pub fn say(text: str) needs { std.sys.Fs } {
     let _ = std.os.into_raw(move output)
 }
 
-pub fn serve(door: str) needs { std.sys.Fs, std.sys.Unix } {
+pub fn serve(door: str) needs { std.sys.Fs, std.sys.Unix, platelet.wire.Pipes } {
     let input = std.os.from_raw(0)
     let output = std.os.from_raw(1)
     let held: Vec<u8> = []

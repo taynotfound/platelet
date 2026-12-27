@@ -74,9 +74,9 @@ fn shut(mut raw: i32) needs { std.sys.Fs } {
     raw = -1
 }
 
-fn Link.close(mut l: Link) needs { std.sys.Fs } {
-    shut(mut l.waiting)
-    shut(mut l.wire)
+fn Link.close(mut l: Link) needs { std.sys.Fs, platelet.wire.Pipes } {
+    platelet.wire.close(mut l.waiting)
+    platelet.wire.close(mut l.wire)
     shut(mut l.frames)
     l.whose = ""
     l.unread.clear()
@@ -95,7 +95,7 @@ fn Link.look_back(mut l: Link, mut a: platelet.state.App) {
 
 /// Opens the socket the engine will connect to, and asks for the engine.
 /// `way` is the proxy it must use from its first connection on, if not the reader's own.
-fn Link.start(mut l: Link, dirs: std.sync.Channel<str>, way: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn Link.start(mut l: Link, dirs: std.sync.Channel<str>, way: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, platelet.wire.Pipes } {
     l.starts += 1
     // Making the folder fails if anything has that name already, so nobody can plant one.
     // The session's own folder can be named without being there, as in containers and after `su`.
@@ -107,8 +107,8 @@ fn Link.start(mut l: Link, dirs: std.sync.Channel<str>, way: str) -> bool needs 
         dir = "/tmp/$name"
         std.sys.Fs.create_dir_mode(dir, 0o700) catch { _ => return false }
     }
-    let fd = std.sys.Unix.listen_with_mode("$dir/s", 1, 0o600) catch { _ => return false }
-    l.waiting = std.os.into_raw(move fd)
+    l.waiting = platelet.wire.listen("$dir/s", 1)
+    if l.waiting < 0 { return false }
     if l.graphics { std.sys.Fs.write("$dir/graphics", std.bytes.of_str("1")) catch { _ => {} } }
     if !way.is_empty() { std.sys.Fs.write("$dir/way", std.bytes.of_str(way)) catch { _ => return false } }
     l.dir = dir.clone()
@@ -117,26 +117,17 @@ fn Link.start(mut l: Link, dirs: std.sync.Channel<str>, way: str) -> bool needs 
 }
 
 /// Takes the engine's connection. Only called once it is there, as accepting would wait for it.
-fn Link.connect(mut l: Link) needs { std.sys.Fs, std.sys.Unix } {
-    let door = std.os.from_raw(l.waiting)
-    let got: i32 = -1
-    try {
-        let fd = std.sys.Unix.accept(door)?
-        got = std.os.into_raw(move fd)
-    } catch { _ => {} }
-    let _ = std.os.into_raw(move door)
+fn Link.connect(mut l: Link) needs { std.sys.Fs, std.sys.Unix, platelet.wire.Pipes } {
+    let got = platelet.wire.accept(l.waiting)
     if got < 0 { return }
     l.wire = got
-    shut(mut l.waiting)
+    platelet.wire.close(mut l.waiting)
 }
 
 /// The lines that have arrived, or `.None` once the engine has hung up. Only called when there
 /// is something to read.
-fn Link.lines(mut l: Link) -> Option<Vec<str>> needs { std.sys.Fs } {
-    let fd = std.os.from_raw(l.wire)
-    let n = std.sys.Fs.read_some(fd, mut l.unread) catch { _ => 0 }
-    let _ = std.os.into_raw(move fd)
-    if n == 0 { return .None }
+fn Link.lines(mut l: Link) -> Option<Vec<str>> needs { std.sys.Fs, platelet.wire.Pipes } {
+    if !platelet.wire.read(l.wire, mut l.unread, false) { return .None }
     let found: Vec<str> = []
     let from: u64 = 0
     for i in 0..l.unread.len() {
@@ -153,11 +144,8 @@ fn Link.lines(mut l: Link) -> Option<Vec<str>> needs { std.sys.Fs } {
     .Some(move found)
 }
 
-fn Link.send(l: Link, line: str) needs { std.sys.Fs } {
-    let whole = "$line\n"
-    let fd = std.os.from_raw(l.wire)
-    std.sys.Fs.write_all(fd, std.bytes.of_str(whole)) catch { _ => {} }
-    let _ = std.os.into_raw(move fd)
+fn Link.send(l: Link, line: str) needs { std.sys.Fs, platelet.wire.Pipes } {
+    let _ = platelet.wire.write(l.wire, "$line\n")
 }
 
 /// Reads frame `buffer` into `pixels`.
@@ -272,7 +260,7 @@ fn lay_out(a: platelet.state.App, sh: ui.Window, width: f32) -> platelet.layout.
 }
 
 /// Sends the lines. Whose window they are about goes ahead of them where that changes.
-fn Link.send_all(mut l: Link, move lines: Vec<str>) needs { std.sys.Fs } {
+fn Link.send_all(mut l: Link, move lines: Vec<str>) needs { std.sys.Fs, platelet.wire.Pipes } {
     let whose = ""
     for line in lines {
         if line.starts_with("screen ") { whose = line.clone(); continue }
@@ -303,7 +291,7 @@ fn serve_page(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win
 }
 
 /// Exchanges lines and pictures with the full engine.
-fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, platelet.wire.Pipes } {
     let changed = false
     let ready = std.mem.replace(mut a.ready, false)
     if a.helper is .Starting && l.wire < 0 {
@@ -337,7 +325,7 @@ fn trade(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
 }
 
 /// The same with the engine for calls. The first start fetches Widevine, so it may take a while.
-fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, platelet.wire.Pipes } {
     let changed = false
     let ready = std.mem.replace(mut a.media_ready, false)
     if a.media is .Starting && l.wire < 0 {
@@ -361,7 +349,7 @@ fn trade_media(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
 }
 
 /// The same with the engine for ordinary pages.
-fn trade_swift(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn trade_swift(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, dirs: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, platelet.wire.Pipes } {
     let changed = false
     let ready = std.mem.replace(mut a.swift.ready, false)
     if a.swift.state is .Starting && l.wire < 0 {
@@ -397,7 +385,7 @@ fn keep_swift(program: str, dirs: std.sync.Channel<str>, done: std.sync.Channel<
 }
 
 /// The same with the program that waits for web push, which runs only while it has something to wait for.
-fn trade_push(mut a: platelet.state.App, mut l: Link, dirs: std.sync.Channel<str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn trade_push(mut a: platelet.state.App, mut l: Link, dirs: std.sync.Channel<str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, platelet.wire.Pipes } {
     let ready = std.mem.replace(mut a.push.ready, false)
     if a.push_due() { a.push.state = .Starting; a.push_greet() }
     if a.push.state is .Starting && l.wire < 0 {
@@ -414,7 +402,7 @@ fn trade_push(mut a: platelet.state.App, mut l: Link, dirs: std.sync.Channel<str
 }
 
 /// Takes one line from an engine; frames of the tab in front go to the window.
-fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, line: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, line: str) -> bool needs { ui.WindowHost, std.sys.Fs, platelet.wire.Pipes } {
     let e = platelet.web.parse(line)
     if e is .AsideFrame { id, buffer, w, h } {
         l.look_back(mut a)
@@ -593,7 +581,7 @@ fn tend_window(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Wi
 }
 
 /// Everything between two frames: send out new work, take replies in, lay out, free textures.
-fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, mut l2: Link, mut l3: Link, mut l4: Link, w: Wires) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link, mut l2: Link, mut l3: Link, mut l4: Link, w: Wires) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, platelet.wire.Pipes } {
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
     // The wallpaper may have changed; looking costs a small file or two, and only while in use.
     if a.now >= a.tint.asked + 30 { a.ask_tint() }
@@ -681,28 +669,24 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, plat
 
 /// Reads the saved settings and finds the folders Platelet uses.
 /// Hands `line` to the Platelet that is running. False when there is none.
-fn hand_over(door: str, line: str) -> bool needs { std.sys.Fs, std.sys.Unix } {
-    let fd = std.sys.Unix.connect(door) catch { _ => return false }
-    let whole = "$line\n"
-    let ok = true
-    std.sys.Fs.write_all(fd, std.bytes.of_str(whole)) catch { _ => ok = false }
-    std.sys.Fs.close(move fd) catch { _ => {} }
+fn hand_over(door: str, line: str) -> bool needs { std.sys.Fs, std.sys.Unix, platelet.wire.Pipes } {
+    let fd = platelet.wire.connect(door)
+    if fd < 0 { return false }
+    let ok = platelet.wire.write(fd, "$line\n")
+    platelet.wire.close(mut fd)
     ok
 }
 
 /// Takes a link another start of Platelet has for this one.
-fn answer_door(mut a: platelet.state.App) needs { std.sys.Fs, std.sys.Unix } {
-    let door = std.os.from_raw(a.door)
+fn answer_door(mut a: platelet.state.App) needs { std.sys.Fs, std.sys.Unix, platelet.wire.Pipes } {
     let text = std.bytes.Bytes.new()
-    try {
-        let fd = std.sys.Unix.accept(door)?
-        let _ = std.sys.Fs.read_some(fd, mut text) catch { _ => 0 }
-        let raw = std.os.into_raw(move fd)
+    let raw = platelet.wire.accept(a.door)
+    if raw >= 0 {
+        let _ = platelet.wire.read(raw, mut text, true)
         let ask = platelet.doc.decode(text.view_of())
         if ask.starts_with("mcp ") { if a.agent(raw, ask[4..ask.len()].trim().clone()) is .Some(said) { a.told.push(platelet.state.Told { fd: raw, text: said.clone() }) } }
-        else { std.sys.Fs.close(std.os.from_raw(raw)) catch { _ => {} } }
-    } catch { _ => {} }
-    let _ = std.os.into_raw(move door)
+        else { platelet.wire.close(mut raw) }
+    }
     let line = platelet.doc.decode(text.view_of())
     // Whether a password is kept is for the reader to say on the card, not for another program.
     if line.starts_with("do ") && !line.contains("keep-login") { a.todo.push(line[3..line.len()].trim().clone()) }
@@ -710,10 +694,9 @@ fn answer_door(mut a: platelet.state.App) needs { std.sys.Fs, std.sys.Unix } {
 }
 
 /// Opens the door for later starts. One left behind by a crash is in the way and goes first.
-fn open_door(path: str) -> i32 needs { std.sys.Fs, std.sys.Unix } {
+fn open_door(path: str) -> i32 needs { std.sys.Fs, std.sys.Unix, platelet.wire.Pipes } {
     std.sys.Fs.remove(path) catch { _ => {} }
-    let fd = std.sys.Unix.listen_with_mode(path, 8, 0o600) catch { _ => return -1 }
-    std.os.into_raw(move fd)
+    platelet.wire.listen(path, 8)
 }
 
 /// Opens the tabs of the last run, if they are wanted.
@@ -799,7 +782,7 @@ fn play(steps: Vec<platelet.script.Step>, mut next: u64, began: u64, mut r: ui.a
     true
 }
 
-fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, steps: Vec<platelet.script.Step>) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix } {
+fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, steps: Vec<platelet.script.Step>) needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, platelet.wire.Pipes } {
     let scripted = steps.len() > 0
     let r = if scripted { ui.app.Runner.open_headless<platelet.state.Win, platelet.state.Msg>(.Scale1x) } else { ui.app.Runner.open<platelet.state.Win, platelet.state.Msg>() }
     defer r.close()
@@ -871,9 +854,9 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
         if bar != bar_was { bar_was = bar; a.push_size(); r.invalidate(a.win) }
         if std.mem.replace(mut a.knock, false) { answer_door(mut a); r.invalidate(a.win) }
         for t in std.mem.replace(mut a.told, []) {
-            let fd = std.os.from_raw(t.fd)
-            std.sys.Fs.write_all(fd, std.bytes.of_str(t.text)) catch { _ => {} }
-            std.sys.Fs.close(move fd) catch { _ => {} }
+            let fd = t.fd
+            let _ = platelet.wire.write(fd, t.text)
+            platelet.wire.close(mut fd)
         }
         if std.mem.replace(mut a.grow, false) {
             let url = a.tabs[a.active].url.clone()
@@ -903,7 +886,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     l2.close()
     l3.close()
     l4.close()
-    if a.door >= 0 { shut(mut a.door); std.sys.Fs.remove("$folder/door") catch { _ => {} } }
+    if a.door >= 0 { platelet.wire.close(mut a.door); std.sys.Fs.remove("$folder/door") catch { _ => {} } }
     let naps = "${platelet.places.session()}/platelet-${std.sys.Process.pid()}-naps"
     std.sys.Fs.remove_tree(naps) catch { _ => {} }
     if a.past.folder.is_empty() { return }
@@ -923,7 +906,7 @@ fn convert(from: str, to: str) -> u8 needs { std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), ui.WindowHost } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default().with_allow_http(true)), ui.WindowHost, platelet.wire.Pipes } {
         let args = std.os.args()
         if args.len() >= 2 && args[0] == "--profile" {
             // The package's start script does this itself. Everything started from here inherits the name.

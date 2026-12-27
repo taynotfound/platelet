@@ -117,8 +117,8 @@ app.setName('Platelet');
 fs.mkdirSync(app.getPath('userData'), { recursive: true, mode: 0o700 });
 fs.chmodSync(app.getPath('userData'), 0o700);
 
-// Node knows no Unix sockets on Windows, so ../win/start.c passes the lines on there.
-const wire = net.connect(process.env.PLATELET_PIPE || path.join(dir, 's'));
+// On Windows it is a pipe, and the file says its name: see app/win/pipe.c.
+const wire = net.connect(windows ? fs.readFileSync(path.join(dir, 's'), 'utf8') : path.join(dir, 's'));
 wire.on('error', () => app.exit(1));
 wire.on('close', () => leaving || app.exit(0));
 let leaving = false;
@@ -858,6 +858,8 @@ function strict(s, h) {
 }
 // Sites turn away what does not call itself a browser.
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|platelet-media|Platelet)\/\S+/gi, '');
+// As Chrome says it, and as the light engine does: app/net.blood.
+if (windows) app.userAgentFallback = app.userAgentFallback.replace(/(Chrome\/\d+)[\d.]+/, '$1.0.0.0');
 
 app.whenReady().then(async () => {
     // Electron as its makers build it has no Widevine and no `components`.
