@@ -229,7 +229,8 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platele
     if a.helper is .Starting || a.media is .Starting || a.swift.state is .Starting || a.push.state is .Starting { sh.every("start", std.time.millis(250), .Tick) }
     if a.vault.state is .Open { sh.every("lock", std.time.seconds(900), .VaultLock) }
     if a.reports.due { sh.every("fault", std.time.seconds(2), .Report { what: .Look }) }
-    if !a.toast.is_empty() { sh.every("toast", std.time.seconds(4), .ToastGone) }
+    // Named after the message, so that one following another gets its full time.
+    if !a.toast.is_empty() { sh.every("toast ${a.toast}", std.time.seconds(4), .ToastGone) }
 }
 
 fn take(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, move reply: platelet.net.Reply) needs { ui.WindowHost } {
