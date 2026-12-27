@@ -245,3 +245,18 @@ test "a tab shows that its page is not in memory" {
     a.active = 0
     assert !a.asleep(0) && a.asleep(1) && !a.asleep(2) && !a.asleep(3)
 }
+
+test "a picture that came while the old page was still in sight is asked for again" {
+    let a = with_swift()
+    a.now = 100
+    a.tabs = [Tab { id: 1, url: "https://a.org/", swift: true, live: true, percent: 5 }]
+    a.active = 0
+    a.status = .Web
+    a.holding = .Some(100)
+    a.missed = true
+    a.catch_up()
+    assert a.missed && !a.swift.out.contains("show 1")
+    a.tabs[0].percent = 100
+    a.catch_up()
+    assert !a.missed && a.swift.out.contains("show 1")
+}

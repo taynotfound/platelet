@@ -431,6 +431,7 @@ fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
     if e is .Frame { id, buffer, w, h } {
         if l.of != id { l.look_back(mut a) }
         if a.shown_in(id) is .Some(w1) { a.attend(w1) }
+        if a.tabs[a.active].id == id && a.holds() { a.missed = true }
         let mine = a.status is .Web && a.tabs[a.active].id == id && !a.holds() && l.fetch(buffer, w, h)
         if mine {
             if ui.ExternalSlot.new(platelet.view.SLOT) is .Some(slot) {
@@ -650,6 +651,7 @@ fn turn(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, plat
         std.sync.Shared.with_mutex<str, ()>(w.asked, |mut s: str| -> () { s = to.clone() })
     }
     a.retire()
+    a.catch_up()
     a.doze()
     a.trade()
     a.remember()
