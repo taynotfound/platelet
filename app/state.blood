@@ -487,6 +487,8 @@ pub struct App {
     pub framed_by: u64 = 0
     /// When another engine took over the page in front. Its picture stays until that has something to show.
     pub holding: Option<u64> = .None
+    /// A picture came meanwhile and was not shown. A page that stands still sends no other by itself.
+    pub missed: bool = false
     /// Everything goes through this one, such as `socks5://127.0.0.1:9050`. "" for none.
     pub proxy: str = ""
     /// The server that looks names up over HTTPS, or "" for the system's own way.
@@ -1627,6 +1629,13 @@ fn App.hold(mut a: App, seen: bool, before: u64) {
 pub fn App.holds(a: App) -> bool {
     let since = a.holding ?? return false
     a.tabs[a.active].percent < 30 && a.now < since + 20
+}
+
+/// Asks for the picture that came too early, once it may be shown.
+pub fn App.catch_up(mut a: App) {
+    if !a.missed || a.holds() { return }
+    a.missed = false
+    if a.status is .Web && a.tabs[a.active].live { a.tell("show ${a.tabs[a.active].id}") }
 }
 
 /// Opens an address from a menu or a button. One of Platelet's own pages does not take the place of a site: it has

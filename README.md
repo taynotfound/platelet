@@ -97,8 +97,9 @@ Hemoglobin is missing, Platelet draws text pages itself and leaves the rest to W
 
 Ordinary pages stay out of WebKit, which needs more memory for them: 476 MB against 186 MB for one test page. Each engine is stopped again once no tab uses it.
 
-Background tabs in WebKit are put to sleep after about half a minute and keep their history and scroll position. Pinned tabs, tabs that
-play sound and sites that may send you notifications stay awake. Tabs in the light engine do not sleep yet.
+Background tabs are unloaded after about half a minute and keep their history and scroll position. A moon on their icon shows it. Pinned
+tabs, tabs that play sound, pages with a film stopped midway or with something typed in, and sites that may send you notifications stay
+loaded. So do the sites you choose, in the settings or in a tab's menu.
 
 Pages in the full engine are drawn without the graphics card at first, because its driver takes up to 90 MB for each of them.
 A page that is too slow that way is loaded again with the card, and its site has it from then on until you close Platelet. If
@@ -192,6 +193,9 @@ ask how to send it.
 - Containers: be signed in to the same site with several accounts, and choose which sites always open in which container
 - Profiles: `platelet --profile work`
 - Links from other programs can open in a small window first
+- Look at a link in a small window with `Shift` and a click, or from its menu, and keep it as a tab if you want
+- Rest the pointer on a tab to see its page
+- The start page shows the pages you viewed last, and can be changed right there
 
 ### Mouse and keyboard
 
