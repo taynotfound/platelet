@@ -169,7 +169,8 @@ jobs:
           xvfb-run -a python3 engine/tests/cookies_test.py out/run.sh
           node engine/tests/modules_test.js
           xvfb-run -a python3 engine/tests/resume_test.py out/run.sh
-          xvfb-run -a dbus-run-session -- python3 engine/tests/song_test.py out/run.sh
+          # The bus is the system's and wants the system's libraries.
+          xvfb-run -a env -u LD_LIBRARY_PATH dbus-run-session -- env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" python3 engine/tests/song_test.py out/run.sh
           xvfb-run -a python3 engine/tests/dark_test.py out/run.sh out/dark-all.js
           node engine/tests/film_test.js
           node engine/tests/sharp_test.js

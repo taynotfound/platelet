@@ -50,7 +50,8 @@ class Site(http.server.BaseHTTPRequestHandler):
 
 
 def bus(*words):
-    return subprocess.run(["gdbus", *words], capture_output=True, text=True, timeout=10).stdout
+    plain = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
+    return subprocess.run(["gdbus", *words], capture_output=True, text=True, timeout=10, env=plain).stdout
 
 
 def player():
