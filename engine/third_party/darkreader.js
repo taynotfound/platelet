@@ -4,6 +4,10 @@
  *
  * Changed for Platelet: overrideInlineStyle measures all SVG shapes before it colours the first
  * (queueSVGShape), as each colour set would make WebKit lay out the page anew for the next measurement.
+ * modifySheet keeps its sheet when late style sheets change nothing in it, and cleanFallbackStyle leaves an
+ * empty style alone, as each would make the browser style the whole page anew. containsCSSImport no longer
+ * waits for Google's fonts before the rest of a style is darkened. shorthandVarDepPropRegexps no longer takes
+ * a variable such as --theme-content-border for the border itself, which drew a frame around every element.
  */
 
 (function (global, factory) {
@@ -2130,7 +2134,7 @@
     ];
     const shorthandVarDepPropRegexps = isSafari
         ? shorthandVarDependantProperties.map((prop) => {
-              const regexp = new RegExp(`${prop}:\\s*(.*?)\\s*;`);
+              const regexp = new RegExp(`(?<![\\w-])${prop}:\\s*(.*?)\\s*;`); // Platelet: not --name-border
               return [prop, regexp];
           })
         : null;
@@ -2141,7 +2145,8 @@
                 shorthandVarDepPropRegexps.forEach(([prop, regexp]) => {
                     const match = cssText.match(regexp);
                     if (match && match[1]) {
-                        const val = match[1].trim();
+                        // Platelet: the mark is no part of the value, and a variable is not found beside it.
+                        const val = match[1].replace(/\s*!important$/, "").trim();
                         iterate(prop, val);
                     }
                 });
@@ -2188,7 +2193,7 @@
                 escapedSelector = escapedSelector.replaceAll(/\s+/g, "\\s*");
                 escapedSelector = escapedSelector.replaceAll(/::/g, "::?");
                 const regexp = new RegExp(
-                    `${escapedSelector}\\s*{[^}]*${shorthand}:\\s*([^;}]+)`
+                    `${escapedSelector}\\s*{[^}]*(?<![\\w-])${shorthand}:\\s*([^;}]+)`
                 );
                 const match = sourceCSSText.match(regexp);
                 if (match) {
@@ -5216,6 +5221,7 @@
         const rulesModCache = new Map();
         const varTypeChangeCleaners = new Set();
         let prevFilterKey = null;
+        let prevWanted = null;
         let hasNonLoadedLink = false;
         let wasRebuilt = false;
         function shouldRebuildStyle() {
@@ -5297,6 +5303,17 @@
             });
             prevFilterKey = themeKey;
             if (!force && !rulesChanged && !themeChanged) {
+                return;
+            }
+            // Platelet: style sheets that come late, for fonts most of all, often bring nothing to change. Building
+            // the same sheet once more would make the browser style the whole page anew.
+            const wanted = modRules.filter((r) => r);
+            const same =
+                prevWanted &&
+                prevWanted.length === wanted.length &&
+                wanted.every((r, i) => r === prevWanted[i]);
+            prevWanted = wanted;
+            if (!force && !themeChanged && same) {
                 return;
             }
             renderId++;
@@ -6995,7 +7012,14 @@
                 return false;
             }
             const cssText = removeCSSComments(element.textContent ?? "").trim();
-            return cssText.match(cssImportRegex);
+            // Platelet: sheets of Google's fonts hold no colours, as hasImports below knows as well.
+            const imports = cssText.match(cssImportRegex);
+            return (
+                imports &&
+                !imports.every((i) =>
+                    /^@import\s*(url\()?\s*["']?https:\/\/fonts\.googleapis\.com\//i.test(i)
+                )
+            );
         }
         function hasImports(cssRules, checkCrossOrigin) {
             let result = false;
@@ -8701,7 +8725,8 @@
             staticStyleMap.get(document.head)?.get("darkreader--fallback") ||
             staticStyleMap.get(document)?.get("darkreader--fallback") ||
             document.querySelector(".darkreader--fallback");
-        if (fallback) {
+        // Platelet: emptying an empty style still counts as a change of it.
+        if (fallback && fallback.textContent) {
             fallback.textContent = "";
         }
     }
