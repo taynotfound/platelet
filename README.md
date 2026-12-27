@@ -103,8 +103,8 @@ Hemoglobin is missing, Platelet draws text pages itself and leaves the rest to W
 Ordinary pages stay out of WebKit, which needs more memory for them: 476 MB against 186 MB for one test page. Each engine is stopped again once no tab uses it.
 
 Background tabs are unloaded after about half a minute and keep their history and scroll position. A moon on their icon shows it. Pinned
-tabs, tabs that play sound, pages with a film stopped midway or with something typed in, and sites that may send you notifications stay
-loaded. So do the sites you choose, in the settings or in a tab's menu.
+tabs, tabs that play sound, pages with a film stopped midway in the last ten minutes or with something typed in, and sites that may send
+you notifications stay loaded. So do the sites you choose, in the settings or in a tab's menu.
 
 Pages in the full engine are drawn without the graphics card at first, because its driver takes up to 90 MB for each of them.
 A page that is too slow that way is loaded again with the card, and its site has it from then on until you close Platelet. If
@@ -119,6 +119,8 @@ Numbers compared to Firefox, Zen and Chromium are under [Benchmarks](#benchmarks
 - Ad and tracker blocking with EasyList and EasyPrivacy, plus your own lists and rules. Also blocks YouTube's video ads
 - Dark mode for every site (uses Dark Reader)
 - SponsorBlock, and switches for YouTube: hide Shorts, promotions and end cards, autoplay, and videos as sharp as the player is large
+- Films and songs go on where you stopped them: when their tab was unloaded, after a reload or a crash, and, if they last ten
+  minutes or more, whenever you open them again. The places are kept with the history and go with it
 - Picture-in-picture (Alt+P)
 - Reader view, save as PDF, spell checking, split view
 - Change how a site looks (Ctrl+Shift+S): click a part of the page and change its colours, size or font, hide it, or write CSS

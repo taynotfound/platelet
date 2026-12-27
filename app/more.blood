@@ -757,6 +757,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             while i < a.past.visits.len() { if a.past.visits[i].url == url { let _ = a.past.visits.remove(i) ?? return } else { i += 1 } }
             a.past.fresh_visits = true
             a.past.wipe = true
+            a.tell_full("films-forget $url")
         }
         .Import => {
             // Reached from the last step of the setup, which is done with then.
@@ -765,7 +766,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Move { act } => a.move_act(act)
         .Sync { act } => a.sync_act(act)
-        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.old = []; a.save_old(); a.past.fresh_visits = true; a.past.wipe = true; a.toast = "History cleared." }
+        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.old = []; a.save_old(); a.past.fresh_visits = true; a.past.wipe = true; a.tell_full("films-forget"); a.toast = "History cleared." }
         .ClearData => a.clear_sites()
         .ForgetData => a.forget_here()
         .StopFetch { seq } => a.tell("dl-stop $seq")
@@ -779,7 +780,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .KeepPart { part } => {
             match part {
                 .Tabs => { a.past.tabs = !a.past.tabs; a.past.told = ""; if !a.past.tabs { a.write("tabs", "") }; a.save_old() }
-                .History => a.past.history = !a.past.history
+                .History => { a.past.history = !a.past.history; if a.helper is .On { a.out.push(a.films_line()) } }
                 .Follow => { a.past.follow = !a.past.follow; if a.past.follow { a.import(true) } }
             }
             a.save()

@@ -298,7 +298,7 @@ fn within(site: str, host: str) -> bool { platelet.hosts.site(host) == site }
 fn App.elsewhere_than(a: App, site: str, urls: Vec<str>) -> Vec<str> { [u.clone() for u in urls if platelet.hosts.site(platelet.url.host(u)) != site] }
 
 /// Says a line to the full engine that names no tab, and starts it if need be.
-fn App.tell_full(mut a: App, line: str) {
+pub fn App.tell_full(mut a: App, line: str) {
     if a.helper is .Missing { return }
     if a.helper is .Off { a.helper = .Starting; a.greet() }
     a.out.push(line.clone())

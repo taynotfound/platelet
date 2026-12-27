@@ -16,6 +16,7 @@
 #include "guard.h"
 #include "ime.h"
 #include "pip.h"
+#include "resume.h"
 #include "way.h"
 #include <gtk/gtk.h>
 #include <malloc.h>
@@ -1732,7 +1733,7 @@ static void on_download(WebKitWebContext *c, WebKitDownload *d, gpointer u) {
 }
 
 // A frame's answer to whether a sideways swipe would find anything to scroll.
-static char *motion_script;
+static char *motion_script, *resume_script;
 static void on_swipe(WebKitUserContentManager *m, WebKitJavascriptResult *r, gpointer u) {
     (void)m;
     View *v = view_of(u);
@@ -1878,6 +1879,20 @@ static gboolean on_passkey(WebKitUserContentManager *m, JSCValue *said, WebKitSc
     return TRUE;
 }
 
+// resume.js notes where a film is, or asks.
+static gboolean on_resume(WebKitUserContentManager *m, JSCValue *said, WebKitScriptMessageReply *reply, gpointer u) {
+    (void)m;
+    View *v = view_of(u);
+    if (!v || v->own) return FALSE;
+    char *text = jsc_value_to_string(said), *answer = resume_say(text ? text : "", v->alone);
+    JSCValue *back = jsc_value_new_string(jsc_value_get_context(said), answer);
+    webkit_script_message_reply_return_value(reply, back);
+    g_object_unref(back);
+    g_free(answer);
+    g_free(text);
+    return TRUE;
+}
+
 // Applies ad blocking and dark mode to one view, as they stand now.
 static void dress(View *v) {
     if (v->own) return;
@@ -1943,6 +1958,15 @@ static void dress(View *v) {
     // In the page's own world: it changes what the page is told of full screen.
     if (film_script) {
         WebKitUserScript *s = webkit_user_script_new(film_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+        webkit_user_content_manager_add_script(m, s);
+        webkit_user_script_unref(s);
+    }
+    if (resume_script) {
+        // Tests set this, to not wait ten minutes until a stopped film may go.
+        const char *rest = g_getenv("PLATELET_REST");
+        char *source = rest ? g_strdup_printf("globalThis.plateletRest = %d;\n%s", atoi(rest), resume_script) : g_strdup(resume_script);
+        WebKitUserScript *s = webkit_user_script_new_for_world(source, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, NULL, NULL);
+        g_free(source);
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
@@ -2198,6 +2222,8 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
     webkit_user_content_manager_register_script_message_handler_in_world(mail, "typed", WORLD);
     g_signal_connect(mail, "script-message-with-reply-received::passkey", G_CALLBACK(on_passkey), v->web);
     webkit_user_content_manager_register_script_message_handler_with_reply(mail, "passkey", WORLD);
+    g_signal_connect(mail, "script-message-with-reply-received::resume", G_CALLBACK(on_resume), v->web);
+    webkit_user_content_manager_register_script_message_handler_with_reply(mail, "resume", WORLD);
     g_signal_connect(mail, "script-message-received::gpu", G_CALLBACK(on_gpu), v->web);
     webkit_user_content_manager_register_script_message_handler_in_world(mail, "gpu", WORLD);
     if (!v->own) {
@@ -2661,8 +2687,9 @@ static bool wake(View *v, const char *url) {
 // Whether files someone picked may still be on their way from page `v`. It has a minute to begin.
 static bool uploads(View *v) { return v->chose && (v->sending > 0 || g_get_monotonic_time() - v->chose < 60 * G_USEC_PER_SEC); }
 
-// Closes a page to save memory, unless someone has begun to write something in it, or stopped a film
-// midway: WebKit does not bring that back. One that must go does so with files picked but not sent.
+// Closes a page to save memory, unless someone has begun to write something in it, or is in the middle of a film.
+// One that was stopped ten minutes ago may go, as resume.js brings the film back to its place. One that must go does
+// so with files picked but not sent.
 static void on_nap(GObject *o, GAsyncResult *r, gpointer u) {
     JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
     View *v = find(GPOINTER_TO_INT(u));
@@ -2674,7 +2701,7 @@ static void on_nap(GObject *o, GAsyncResult *r, gpointer u) {
 }
 // 0 for nothing, 1 for files picked, 2 for something written, 3 for a film or song somebody is in the middle of. Pages often hide the field for files
 // behind a button of their own.
-static const char *WRITING = "Math.max([...document.querySelectorAll('video,audio')].some(e => isFinite(e.duration) && e.duration > 60 && e.currentTime > 5 && !e.ended && e.checkVisibility()) ? 3 : 0, ...[...document.querySelectorAll('input,textarea,[contenteditable]')].map(e => e.type === 'file' ? +(e.files.length > 0)"
+static const char *WRITING = "Math.max([...document.querySelectorAll('video,audio')].some(e => isFinite(e.duration) && e.duration > 60 && e.currentTime > 5 && !e.ended && e.checkVisibility()) && !(globalThis.plateletStopped && Date.now() - plateletStopped > (globalThis.plateletRest ?? 600000)) ? 3 : 0, ...[...document.querySelectorAll('input,textarea,[contenteditable]')].map(e => e.type === 'file' ? +(e.files.length > 0)"
     " : !e.checkVisibility() || e.offsetWidth <= 1 ? 0 : e.isContentEditable ? (e.innerText.trim() ? 2 : 0)"
     " : e.value !== e.defaultValue && !/^(hidden|button|submit|checkbox|radio|range|color)$/.test(e.type) ? 2 : 0))";
 
@@ -3279,6 +3306,7 @@ static void run(char *line) {
     if (!strcmp(c, "clear-data")) {
         guard_forget(NULL);
         clearing += for_all_data(clear_one, "");
+        resume_forget(NULL);
         forget_icons();
         return;
     }
@@ -3287,6 +3315,7 @@ static void run(char *line) {
         if (!forgotten) forgotten = g_ptr_array_new();
         g_ptr_array_add(forgotten, g_strdup(rest));
         clearing += for_all_data(forget_one, rest);
+        resume_forget(rest);
         forget_icons();
         return;
     }
@@ -3299,6 +3328,8 @@ static void run(char *line) {
         g_object_unref(f);
         return;
     }
+    if (!strcmp(c, "films-stay")) { resume_stays(atoi(rest)); return; }
+    if (!strcmp(c, "films-forget")) { if (*rest) resume_forget_page(rest); else resume_forget(NULL); return; }
     if (!strcmp(c, "quit")) { leave(); return; }
     if (!strcmp(c, "quit-sweep")) {
         // The browser has hung up by now, and a word to it must not end the engine before its work is done.
@@ -3311,8 +3342,8 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "pip-script") || !strcmp(c, "pip-page-script")) { pip_script(rest, c[4] == 'p'); dress_all(); return; }
-    if (!strcmp(c, "film-script") || !strcmp(c, "sharp-script")) {
-        char **script = *c == 'f' ? &film_script : &sharp_script;
+    if (!strcmp(c, "film-script") || !strcmp(c, "sharp-script") || !strcmp(c, "resume-script")) {
+        char **script = *c == 'f' ? &film_script : *c == 's' ? &sharp_script : &resume_script;
         g_clear_pointer(script, g_free);
         if (!g_file_get_contents(rest, script, NULL, NULL)) say("log cannot read %s", rest);
         dress_all();
@@ -3661,6 +3692,9 @@ int main(int argc, char **argv) {
     guard_start(&(GuardHost){ say_line, may, every_decided, dress_all }, filter_store, data, webkit_web_context_get_website_data_manager(context));
     g_free(data);
     webkit_user_content_filter_store_load(filter_store, "ads", NULL, on_filter_loaded, NULL);
+    char *films = g_build_filename(g_get_user_data_dir(), place_name(), "films", NULL);
+    resume_start(films);
+    g_free(films);
 
     GtkClipboard *board = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     g_signal_connect(board, "owner-change", G_CALLBACK(on_clip_owner), NULL);
@@ -3674,6 +3708,7 @@ int main(int argc, char **argv) {
     say("version %u.%u.%u", webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version());
     say("ready");
     gtk_main();
+    resume_save();
     forget_again();
     guard_end(forgotten);
     unlink(frames);

@@ -934,6 +934,7 @@ fn App.greet(mut a: App) {
     a.out.push("dark ${bit(a.extras.dark)}")
     a.out.push("sponsor ${bit(a.extras.sponsor)}")
     a.out.push(a.tube_line())
+    a.out.push(a.films_line())
     a.push_size()
     a.push_light_sites()
     for x in a.allowed { a.out.push(x.line()) }
@@ -1196,6 +1197,9 @@ fn App.tube_line(a: App) -> str {
     if x.tube_sharp { line.push("sharp ") }
     line
 }
+
+/// Whether the places where films were stopped may be written down, or are only known while Platelet runs.
+pub fn App.films_line(a: App) -> str { "films-stay ${bit(a.past.history && !a.sweep_on)}" }
 
 /// Tells the engine about a switch for YouTube, and shows an open YouTube page anew.
 fn App.youtube_switch(mut a: App, line: str) {

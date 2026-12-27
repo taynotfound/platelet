@@ -449,3 +449,19 @@ test "a one-time code is offered after filling, copied, and taken off the clipbo
     a.accept_done(.OneTime { code: "111111" })
     assert a.copy is .None
 }
+
+test "places in films are kept with the history, and go with it" {
+    let a = App {}
+    a.config = "x"
+    a.helper = .On
+    assert a.films_line() == "films-stay 1"
+    send(mut a, .KeepPart { part: .History })
+    assert sent(a, "films-stay 0")
+    send(mut a, .ClearHistory)
+    assert sent(a, "films-forget")
+    send(mut a, .DropVisit { url: "https://example.org/film" })
+    assert sent(a, "films-forget https://example.org/film")
+    a.past.history = true
+    a.sweep_on = true
+    assert a.films_line() == "films-stay 0"
+}
