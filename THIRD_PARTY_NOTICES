@@ -68,6 +68,18 @@ one of the library, sorted by hand; the `copyright` file in `licences/` is what 
 
 `pack/appimage.sh` puts the `copyright` files it can find into `licences/` inside the AppImage.
 
+## Beside the program for Windows
+
+The zip for Windows has none of the engines and libraries above that only Linux uses. It has, with the texts in
+`licences/`:
+
+| Part | Where | Licence |
+|---|---|---|
+| [Electron](https://github.com/electron/electron) 45.8.2, unchanged | `engine/electron/` | MIT; Chromium and its many parts, each its own (`LICENSES.chromium.html`) |
+| FFmpeg, as Electron ships it | `engine/electron/ffmpeg.dll` | LGPL-2.1 or later; a library of its own that can be replaced; [source](https://chromium.googlesource.com/chromium/third_party/ffmpeg) |
+| Microsoft's shader compilers, as Electron ships them | `engine/electron/d3dcompiler_47.dll`, `dxcompiler.dll` | Microsoft's terms for parts that programs may pass on; University of Illinois/NCSA |
+| Runtime parts of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261215 | built into `platelet.exe` and `start.exe` | Apache-2.0 with LLVM exceptions, MIT, ISC and public domain |
+
 ## Fetched while running, not shipped
 
 | What | When | Terms |
