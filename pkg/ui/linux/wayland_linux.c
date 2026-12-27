@@ -579,7 +579,12 @@ static bool apply_cursor(LinuxShell *s, uint32_t kind) {
         s->cur_dev = wp_cursor_shape_manager_v1_get_pointer(s->cur_mgr, s->wl_ptr);
         if (!s->cur_dev) return false;
     }
-    if (kind == UI_CURSOR_HIDDEN) wl_pointer_set_cursor(s->wl_ptr, s->ptr_serial, NULL, 0, 0);
+    static const uint32_t edges[] = { [1] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE, [2] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE,
+        [4] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE, [8] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE,
+        [5] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE, [10] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE,
+        [6] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE, [9] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE };
+    if (s->edge) wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, edges[s->edge]);
+    else if (kind == UI_CURSOR_HIDDEN) wl_pointer_set_cursor(s->wl_ptr, s->ptr_serial, NULL, 0, 0);
     else wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shapes[kind]);
     if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
     return true;
@@ -624,13 +629,20 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, 
     double us = (double)ui_scale_of(s);
     s->ptr_x = wl_fixed_to_double(x) / us;
     s->ptr_y = wl_fixed_to_double(y) / us;
+    uint32_t edge = s->ptr_down ? 0 : window_edge(s, s->ptr_x, s->ptr_y);
+    if (edge != s->edge) { s->edge = edge; (void)apply_cursor(s, s->cur_kind); }
     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
 }
 // A press and a release carry the point they happened at, so the host can tell a click from a drag.
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, uint32_t button, uint32_t state) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) { wl_clip_set_serial(s, ser); s->press_serial = ser; }
+    if (button == 0x110u && state == WL_POINTER_BUTTON_STATE_PRESSED && s->xdg_top) {
+        uint32_t edge = window_edge(s, s->ptr_x, s->ptr_y);
+        // The numbers of the edges are those of the protocol.
+        if (edge) { xdg_toplevel_resize(s->xdg_top, s->wl_seat, ser, edge); return; }
+    }
     if (button == 0x110u) {
         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
@@ -838,10 +850,11 @@ static void top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h,
     LinuxShell *s = d;
     s->pending_w = w;
     s->pending_h = h;
-    s->pending_full = false;
+    s->pending_full = s->pending_max = false;
     const uint32_t *st;
     wl_array_for_each(st, states) {
         if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) s->pending_full = true;
+        if (*st == XDG_TOPLEVEL_STATE_MAXIMIZED) s->pending_max = true;
     }
 }
 static void top_close(void *d, struct xdg_toplevel *t) {
@@ -860,6 +873,7 @@ static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
     xdg_surface_ack_configure(xs, ser);
     // Only a change is news: a configure sent before a fullscreen request repeats the old state.
     if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
+    s->acked_max = s->pending_max;
     s->configured = true;
     if (s->pending_w > 0 && s->pending_h > 0) {
         set_size(s, wayland_points(s, s->pending_w), wayland_points(s, s->pending_h));
@@ -1166,7 +1180,7 @@ static bool create_toplevel(LinuxShell *s, const char *app_id) {
         s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(s->deco_mgr, s->xdg_top);
         if (s->deco) {
             zxdg_toplevel_decoration_v1_add_listener(s->deco, &deco_l, s);
-            uint32_t mode = s->is_panel
+            uint32_t mode = s->is_panel || s->plain
                 ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
                 : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
             zxdg_toplevel_decoration_v1_set_mode(s->deco, mode);
@@ -1453,6 +1467,27 @@ UI_LINUX_INTERNAL void wayland_set_title(LinuxShell *s) {
     if (!s || !s->xdg_top) return;
     xdg_toplevel_set_title(s->xdg_top, s->title);
     if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
+}
+
+UI_LINUX_INTERNAL uint64_t wayland_window_act(LinuxShell *s, uint64_t act) {
+    if (act > 3) {
+        // A hidden window hears of it when it comes back.
+        if (s->deco) zxdg_toplevel_decoration_v1_set_mode(s->deco, act == 5 ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        if (s->wl_dpy) (void)wl_display_flush(s->wl_dpy);
+        return 1;
+    }
+    if (!s->xdg_top) return 0;
+    if (act == 1) {
+        if (!s->ptr_down || !s->wl_seat) return 0;
+        xdg_toplevel_move(s->xdg_top, s->wl_seat, s->press_serial);
+        // The desktop has the pointer from here on, and keeps the release for itself.
+        s->ptr_down = false;
+        push_point(s, EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+    } else if (act == 2) xdg_toplevel_set_minimized(s->xdg_top);
+    else if (s->acked_max) xdg_toplevel_unset_maximized(s->xdg_top);
+    else xdg_toplevel_set_maximized(s->xdg_top);
+    (void)wl_display_flush(s->wl_dpy);
+    return 1;
 }
 
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s) {

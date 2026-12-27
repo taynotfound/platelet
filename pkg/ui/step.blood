@@ -144,6 +144,8 @@ pub struct Scene<Msg> {
     /// Motion clock driven by `Input.Tick` and anchored by `Scene.rebase_clock` for app-owned
     /// `ui.motion` tracks; `motion`, `Cmds.after` timers, and scroll still sample `now_ns`.
     priv clock: ui.motion.Clock = ui.motion.Clock.new(0)
+    /// Whether a notch of the wheel moves a list over a few frames, and not at once.
+    priv glides: bool = true
     a11y: ui.engine.Access
     authority: ui.authority.ControlRegistry
     latch: ui.authority.DisplayedLatch
@@ -269,6 +271,10 @@ pub fn Scene.open_in<Msg>(window: u64, cap: u64, vw: f32, vh: f32) -> Scene<Msg>
         sidecars: ui.engine.SidecarCaps.for_cap(cap)
     }
 }
+
+/// Sets whether a notch of the wheel glides.
+@budget(max_heap_allocs: 0)
+pub fn Scene.set_glides<Msg>(mut w: ui.Scene<Msg>, on: bool) { w.glides = on }
 
 /// Sets how much the window moves from the next frame on.
 @budget(max_heap_allocs: 0)
@@ -4128,7 +4134,7 @@ priv fn on_wheel<Msg>(
             }
             if rem != 0.0 && s.most > 0.0 {
                 let before = w.eph.scroll_at(id, w.now_ns).x
-                let notched = !precise && phase is .None && momentum_phase is .None && allow_stretch
+                let notched = !precise && phase is .None && momentum_phase is .None && allow_stretch && w.glides
                 let glided = if notched { w.eph.glide_by(id, rem, s.most, w.now_ns, w.motion.spring(.Scroll)) } else { 0.0 }
                 if glided != 0.0 || !notched && w.eph.scroll_by(id, rem, s.most, w.now_ns) {
                     moved = true

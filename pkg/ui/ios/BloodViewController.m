@@ -90,6 +90,7 @@ uint64_t blood_ui_font_metrics(uint64_t h, float size_pt, uint64_t face, float *
 }
 
 uint64_t blood_ui_toggle_fullscreen(uint64_t h) { (void)h; return 0; }
+uint64_t blood_ui_window_act(uint64_t h, uint64_t act) { (void)h; (void)act; return 0; }
 
 uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, const TriInst *tri, uint64_t nt,
     const IconRun *icons, uint64_t ni, const TextRun *runs, uint64_t nr, const uint8_t *bytes, uint64_t nb,

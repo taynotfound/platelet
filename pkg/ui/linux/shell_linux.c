@@ -1827,6 +1827,37 @@ uint64_t blood_linux_toggle_fullscreen(uint64_t host) {
     return s ? toggle_fullscreen(s) : 0;
 }
 
+// Which edge of a window without a title bar is at a point, for resizing it there.
+UI_LINUX_INTERNAL uint32_t window_edge(const LinuxShell *s, double x, double y) {
+    if (!s->plain || s->fullscreen || s->acked_max || x < 0 || y < 0) return 0;
+    const double near = 5, corner = 14, w = s->w_pt, h = s->h_pt;
+    bool top = y < near, bottom = y >= h - near, left = x < near, right = x >= w - near;
+    if (top || bottom) { left = x < corner; right = x >= w - corner; }
+    else if (left || right) { top = y < corner; bottom = y >= h - corner; }
+    return (top ? 1u : bottom ? 2u : 0u) | (left ? 4u : right ? 8u : 0u);
+}
+
+// 1 takes hold of the window to move it, and a second time at once fills the screen with it; 2 puts it away;
+// 3 fills the screen or goes back; 4 has the desktop draw its title bar, and 5 has it leave that to us;
+// 6 closes the window as the desktop would.
+uint64_t blood_linux_window_act(uint64_t host, uint64_t act) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || act < 1 || act > 6) return 0;
+    if (act == 6) { ui_linux_push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() }); return 1; }
+    if (act == 1) {
+        uint32_t now = (uint32_t)(mono_ns() / 1000000u);
+        bool twice = s->held_ms && now - s->held_ms < 400u && fabs(s->held_x - s->ptr_x) < 5 && fabs(s->held_y - s->ptr_y) < 5;
+        s->held_ms = twice ? 0 : now;
+        s->held_x = s->ptr_x;
+        s->held_y = s->ptr_y;
+        if (twice) act = 3;
+    }
+    if (act > 3) s->plain = act == 5;
+    if (s->kind == UI_SURFACE_XCB) return x11_window_act(s, act);
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_window_act(s, act);
+    return 0;
+}
+
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight) {
     BORROW_SHELL(s, host);
     if (!s || !s->gpu || face > 255u) return 0;
@@ -2152,6 +2183,7 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
 }
 
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+uint64_t blood_ui_window_act(uint64_t host, uint64_t act) { return blood_linux_window_act(host, act); }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
     return blood_linux_post_event(host, kind, mods, a, b);
 }
@@ -2525,6 +2557,12 @@ uint64_t blood_linux_toggle_fullscreen(uint64_t host) {
     return 0;
 }
 
+uint64_t blood_linux_window_act(uint64_t host, uint64_t act) {
+    (void)host; (void)act;
+    errno = ENOSYS;
+    return 0;
+}
+
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight) {
     (void)host; (void)face; (void)spec; (void)spec_len; (void)weight;
     errno = ENOSYS;
@@ -2607,6 +2645,7 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
     (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
 }
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+uint64_t blood_ui_window_act(uint64_t host, uint64_t act) { return blood_linux_window_act(host, act); }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
     return blood_linux_post_event(host, kind, mods, a, b);
 }

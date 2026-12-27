@@ -3661,6 +3661,7 @@ uint64_t blood_ui_present_frame(
     return mus;
 }
 
+uint64_t blood_ui_window_act(uint64_t host, uint64_t act) { (void)host; (void)act; return 0; }
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     BORROW_SHELL(s, host);
     if (!s || s->headless || !s->window || s->is_panel) return 0;

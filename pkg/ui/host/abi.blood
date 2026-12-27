@@ -460,6 +460,10 @@ pub extern service WindowHost {
     /// are interactive non-blocking overlay hits. Rejects `blocking_len > rects.len`.
     fn set_overlay_hits(host: u64, rects: [ui.engine.ClipRect], blocking_len: u64) -> u64 = "blood_ui_set_overlay_hits"
     fn toggle_fullscreen(host: u64) -> u64 = "blood_ui_toggle_fullscreen"
+    /// What a title bar does: 1 takes hold of the window, 2 puts it away, 3 fills the screen or goes back,
+    /// 4 has the desktop draw its own title bar, 5 has it leave that to the app, and 6 closes
+    /// the window as the desktop would. 0 where that is not possible.
+    fn window_act(host: u64, act: u64) -> u64 = "blood_ui_window_act"
     fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
     fn poll(host: u64, wait_ms: u64, mut ev: [ui.engine.HostEvent]) -> u64 = "blood_ui_poll"
     fn poll_live(

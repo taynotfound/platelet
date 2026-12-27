@@ -111,6 +111,10 @@ typedef struct LinuxShell {
     float         ui_scale;
     float         min_w_pt;
     float         min_h_pt;
+    bool          plain; // drawn without the desktop's title bar, so the edges are ours to take hold of
+    uint32_t      edge; // the edge under the pointer: 1 top, 2 bottom, 4 left, 8 right, or two of them
+    uint32_t      press_serial, held_ms; // of the last press, and when the window was last taken hold of
+    double        held_x, held_y;
     bool          fullscreen; // as last asked for; a hidden Wayland window comes back this way
     bool          animating;
     atomic_bool   dead;
@@ -204,6 +208,7 @@ typedef struct LinuxShell {
     int32_t               pending_w, pending_h;
     bool                  pending_full;
     bool                  acked_full; // the last acked configure was fullscreen
+    bool                  pending_max, acked_max; // the same for a window that fills the screen's free part
     double                ptr_x, ptr_y;
     bool                  axis_fine;
 
@@ -404,6 +409,8 @@ UI_LINUX_INTERNAL void     wayland_drop_frame(LinuxShell *s);
 UI_LINUX_INTERNAL bool     wayland_frame_ready(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t wayland_window_act(LinuxShell *s, uint64_t act);
+UI_LINUX_INTERNAL uint32_t window_edge(const LinuxShell *s, double x, double y);
 UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
@@ -424,6 +431,7 @@ UI_LINUX_INTERNAL void     x11_wait(LinuxShell *s, uint64_t host, int timeout);
 UI_LINUX_INTERNAL void     x11_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_window_level(LinuxShell *s, uint64_t level);
 UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t x11_window_act(LinuxShell *s, uint64_t act);
 UI_LINUX_INTERNAL void     x11_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t fill_x11_display(LinuxShell *s, bool at_pointer, UiDisplayMetrics *out);

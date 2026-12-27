@@ -365,6 +365,25 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
     return a;
 }
 
+// Asks the window manager for something about our window.
+static void x11_ask(LinuxShell *s, xcb_atom_t what, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    if (what == XCB_ATOM_NONE) return;
+    xcb_client_message_event_t cm = { .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = s->xwin, .type = what };
+    cm.data.data32[0] = a; cm.data.data32[1] = b; cm.data.data32[2] = c; cm.data.data32[3] = d;
+    if (what != s->net_state) cm.data.data32[4] = 1;
+    xcb_send_event(s->xcb, 0, s->xroot, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&cm);
+    xcb_flush(s->xcb);
+}
+
+// Has the window manager move the window with the pointer, or resize it by an edge.
+static void x11_take(LinuxShell *s, uint32_t way) {
+    xcb_query_pointer_reply_t *at = xcb_query_pointer_reply(s->xcb, xcb_query_pointer(s->xcb, s->xroot), NULL);
+    if (!at) return;
+    xcb_ungrab_pointer(s->xcb, XCB_CURRENT_TIME);
+    x11_ask(s, intern(s->xcb, "_NET_WM_MOVERESIZE"), (uint32_t)at->root_x, (uint32_t)at->root_y, way, 1);
+    free(at);
+}
+
 static void x11_set_identity(LinuxShell *s) {
     // EWMH §5.13 requires WM_CLIENT_MACHINE (no trailing NUL) whenever _NET_WM_PID is published.
     char host[256];
@@ -1404,7 +1423,14 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
         } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
             if (!s->ignores_mouse) {
                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
-                if (bp->detail == 1) {
+                s->ptr_x = bp->event_x / effective_scale(s);
+                s->ptr_y = bp->event_y / effective_scale(s);
+                uint32_t edge = type == XCB_BUTTON_PRESS && bp->detail == 1 ? window_edge(s, s->ptr_x, s->ptr_y) : 0;
+                if (edge) {
+                    // The window manager counts them round from the top left.
+                    static const uint8_t way[] = { [1] = 1, [2] = 5, [4] = 7, [8] = 3, [5] = 0, [9] = 2, [10] = 4, [6] = 6 };
+                    x11_take(s, way[edge]);
+                } else if (bp->detail == 1) {
                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
                 } else if (bp->detail == 2 || bp->detail == 3) {
@@ -1760,6 +1786,24 @@ UI_LINUX_INTERNAL void x11_set_title(LinuxShell *s) {
         xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, net_wm_name, utf8_str, 8, tlen, s->title);
     }
     xcb_flush(s->xcb);
+}
+
+UI_LINUX_INTERNAL uint64_t x11_window_act(LinuxShell *s, uint64_t act) {
+    if (!s->xcb) return 0;
+    if (act == 1) {
+        x11_take(s, 8);
+        push_point(s, EV_UP, 0, s->ptr_x, s->ptr_y);
+    } else if (act == 2) {
+        x11_ask(s, intern(s->xcb, "WM_CHANGE_STATE"), 3, 0, 0, 0);
+    } else if (act == 3) {
+        x11_ask(s, s->net_state, 2, intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_VERT"), intern(s->xcb, "_NET_WM_STATE_MAXIMIZED_HORZ"), 1);
+    } else {
+        xcb_atom_t hints = intern(s->xcb, "_MOTIF_WM_HINTS");
+        const uint32_t say[5] = { 2, 0, act == 4, 0, 0 };
+        if (hints != XCB_ATOM_NONE) xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, hints, hints, 32, 5, say);
+        xcb_flush(s->xcb);
+    }
+    return 1;
 }
 
 UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s) {

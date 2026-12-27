@@ -2689,6 +2689,7 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
 }
 
 // 8. blood_ui_toggle_fullscreen
+uint64_t blood_ui_window_act(uint64_t host, uint64_t act) { (void)host; (void)act; return 0; }
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     if (tl_win_in_live_cb) return 0uLL;
     BORROW_SHELL(s, host);
