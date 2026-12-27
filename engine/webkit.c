@@ -2021,8 +2021,9 @@ static WebKitWebContext *kept_context(const char *folder) {
     webkit_memory_pressure_settings_set_conservative_threshold(memory, 0.25);
     // A YouTube page grows to 800 MB in half a minute, half of it left over. Above 600 MB everything unused goes.
     // Cleaning up all the time in place of that (JSC_smallHeapGrowthFactor) makes scripts take twice as long.
+    // Looked at every 15 seconds, it cost 7 percent in Speedometer; once a minute it costs nothing.
     webkit_memory_pressure_settings_set_strict_threshold(memory, 0.3);
-    webkit_memory_pressure_settings_set_poll_interval(memory, 15);
+    webkit_memory_pressure_settings_set_poll_interval(memory, 60);
     WebKitWebContext *c = g_object_new(WEBKIT_TYPE_WEB_CONTEXT, "website-data-manager", store, "memory-pressure-settings", memory, NULL);
     webkit_memory_pressure_settings_free(memory);
     webkit_web_context_set_cache_model(c, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
