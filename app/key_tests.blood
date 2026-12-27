@@ -111,3 +111,17 @@ test "what is typed right after Ctrl+F goes into the find field, and to the page
     assert a.find.field.value == "bl"
     assert engine_told(a, "text")
 }
+
+test "the page has the keyboard again once the commands or the find bar are put away" {
+    let a = at_login()
+    let c = ui.Cmds<Msg>.new()
+    a.update(.Do { text: "palette" }, mut c)
+    assert a.deck.open && !a.to_page
+    a.update(.DeckAway, mut c)
+    assert !a.deck.open && a.to_page
+    a.to_page = false
+    a.update(.FindOpen, mut c)
+    assert a.find.open && !a.to_page
+    a.update(.FindClose, mut c)
+    assert !a.find.open && a.to_page
+}

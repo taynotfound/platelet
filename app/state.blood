@@ -1802,10 +1802,10 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Stop => {
             if a.auto.on { a.auto = Auto {}; return }
             if a.page_full || a.window_full && !a.page_full { a.leave_full(); return }
-            if a.deck.open { a.close_deck(); return }
+            if a.deck.open { a.close_deck(); a.back_to_page(); return }
             if !a.chord.is_empty() { a.chord = ""; return }
             if a.insert { a.set_insert(false); return }
-            if a.find.open { a.close_find(); return }
+            if a.find.open { a.close_find(); a.back_to_page(); return }
             if a.sorting { a.sorting = false; a.mover = 0; return }
             if a.status is .Web { a.tell("stop ${a.tabs[a.active].id}"); a.tabs[a.active].percent = 100; return }
             a.new_seq()

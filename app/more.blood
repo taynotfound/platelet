@@ -744,7 +744,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FindSeek => { if a.find.seeks > 0 { a.find.seeks -= 1; cmds.focus(find_id()) } }
         .FindNext => { if a.status is .Web { a.tell("find-next ${a.tabs[a.active].id}") } else { a.find_light(1) } }
         .FindPrevious => { if a.status is .Web { a.tell("find-prev ${a.tabs[a.active].id}") } else { a.find_light(-1) } }
-        .FindClose => a.close_find()
+        .FindClose => { a.close_find(); a.back_to_page() }
         .Mark => {
             let url = a.tabs[a.active].url.clone()
             if !platelet.keep.on_web(url) { return }
@@ -821,7 +821,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .KeepLittle => a.grow = true
         .Do { text } => { a.shut_glimpse(); a.obey(text, mut cmds) }
         .Press { key } => a.press(key, mut cmds)
-        .DeckAway => a.close_deck()
+        .DeckAway => { a.close_deck(); a.back_to_page() }
         .DeckMove { down } => { let n = a.deck.items.len(); if n > 0 { a.deck.at = (a.deck.at + if down { 1 } else { n - 1 }) % n } }
         .DeckGo => { if a.deck.at < a.deck.items.len() { let act = a.deck.items[a.deck.at].act.clone(); a.obey(act, mut cmds) } else { a.close_deck() } }
         .LittleLinks => { a.little_links = !a.little_links; a.save() }

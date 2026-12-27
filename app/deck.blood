@@ -228,6 +228,9 @@ fn App.open_deck(mut a: App, kind: DeckKind, text: str, mut cmds: ui.Cmds<Msg>) 
 
 fn App.close_deck(mut a: App) { a.deck = Deck {} }
 
+/// What lay over the page was put away, and nothing else is to happen: the page has the keyboard again.
+fn App.back_to_page(mut a: App) { if a.status is .Web { a.to_page = true } }
+
 /// Finds what fits the words typed: commands, open tabs, then places been to.
 fn App.fill_deck(mut a: App) {
     let typed = a.deck.field.value.trim().clone()
