@@ -48,7 +48,8 @@
         const at = video.currentTime;
         for (const s of segments) {
             if (at >= s.segment[0] && at < s.segment[1] - 0.3 && !allowed.has(s.UUID)) {
-                video.currentTime = Math.min(s.segment[1], video.duration || s.segment[1]);
+                // Sent to its very end, a film starts over in WebKit and the next one never comes.
+                video.currentTime = Math.min(s.segment[1], video.duration - 0.001 || s.segment[1]);
                 note(video, s);
                 return;
             }
