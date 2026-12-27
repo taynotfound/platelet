@@ -1,9 +1,11 @@
-# Builds and packs Platelet for Windows on Linux, then opens a page with it on Windows. Started by hand only: it
-# publishes nothing, and what it packs is kept as an artifact of the run for a few days.
+# Builds and packs Platelet for Windows on Linux, then opens a page with it on Windows. Started by hand, or
+# by a push to the branch `windows`: it publishes nothing, and what it packs is kept as an artifact of the run for a few days.
 name: windows
 
 on:
   workflow_dispatch:
+  push:
+    branches: [windows]
 
 permissions:
   contents: read
