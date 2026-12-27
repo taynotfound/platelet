@@ -2019,7 +2019,10 @@ static WebKitWebContext *kept_context(const char *folder) {
     WebKitMemoryPressureSettings *memory = webkit_memory_pressure_settings_new();
     webkit_memory_pressure_settings_set_memory_limit(memory, 2048);
     webkit_memory_pressure_settings_set_conservative_threshold(memory, 0.25);
-    webkit_memory_pressure_settings_set_strict_threshold(memory, 0.5);
+    // A YouTube page grows to 800 MB in half a minute, half of it left over. Above 600 MB everything unused goes.
+    // Cleaning up all the time in place of that (JSC_smallHeapGrowthFactor) makes scripts take twice as long.
+    webkit_memory_pressure_settings_set_strict_threshold(memory, 0.3);
+    webkit_memory_pressure_settings_set_poll_interval(memory, 15);
     WebKitWebContext *c = g_object_new(WEBKIT_TYPE_WEB_CONTEXT, "website-data-manager", store, "memory-pressure-settings", memory, NULL);
     webkit_memory_pressure_settings_free(memory);
     webkit_web_context_set_cache_model(c, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
@@ -3590,11 +3593,6 @@ int fetch_main(const char *url, const char *sum, const char *folder);
 int update_main(const char *url, const char *sum, const char *file);
 
 int main(int argc, char **argv) {
-    // JavaScript cleans up as on a computer with 1 GB, and lets its memory grow by less in between. Measured on a
-    // YouTube video: about 370 MB for the page in place of 750 to 810.
-    g_setenv("JSC_forceRAMSize", "1073741824", FALSE);
-    g_setenv("JSC_smallHeapGrowthFactor", "1.4", FALSE);
-    g_setenv("JSC_mediumHeapGrowthFactor", "1.25", FALSE);
     if (argc == 5 && !strcmp(argv[1], "get")) { use_door(argv[4]); return get_main(argv[2], argv[3]); }
     if (argc == 6 && !strcmp(argv[1], "fetch")) { use_door(argv[5]); return fetch_main(argv[2], argv[3], argv[4]); }
     if (argc == 6 && !strcmp(argv[1], "update")) { use_door(argv[5]); return update_main(argv[2], argv[3], argv[4]); }
