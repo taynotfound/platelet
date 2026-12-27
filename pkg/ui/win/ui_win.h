@@ -298,6 +298,13 @@ void      *ui_win_a11y_create_root_provider(UiWinA11y *a);
 // Detaches the HWND + action callback and drops the shell's owning reference.
 void       ui_win_a11y_destroy(UiWinA11y *a);
 
+// The watches on sockets, watch_win.c. Wakes the window `host`, from any thread.
+void       ui_win_wake(uint64_t host);
+// Whether a watched socket of `host` has something to say, and those that do as events, each once.
+bool       ui_win_watch_pending(uint64_t host);
+uint64_t   ui_win_watch_drain(uint64_t host, HostEvent *out, uint64_t cap);
+void       ui_win_watch_reset(uint64_t host);
+
 #ifdef __cplusplus
 }
 #endif

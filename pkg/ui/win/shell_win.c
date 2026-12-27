@@ -342,6 +342,9 @@ typedef struct WinShell {
     uint32_t          resizing_programmatic_depth;
     bool              fullscreen;
     bool              in_fullscreen_toggle;
+    bool              plain;       // the app draws the title bar
+    uint64_t          held_ns;     // when the window was last taken hold of, and where
+    POINT             held_at;
     bool              screen_share_private;
     bool              mouse_tracked;
     bool              focused;
@@ -589,6 +592,11 @@ static void signal_wake(WinShell *s) {
     if (s->wake_event) (void)SetEvent(s->wake_event);
     ReleaseSRWLockExclusive(&s->mu);
     signal_wake_post_hwnd(s);
+}
+
+void ui_win_wake(uint64_t host) {
+    BORROW_SHELL(s, host);
+    signal_wake(s);
 }
 
 static void wake_shell_for_close(void *ptr) {
@@ -1129,7 +1137,7 @@ static void resize_hwnd_for_shell(WinShell *s) {
     DWORD ex_style = (DWORD)GetWindowLongPtrW(s->hwnd, GWL_EXSTYLE);
     UINT dpi = GetDpiForWindow(s->hwnd);
     if (dpi < 48u) dpi = 96u;
-    (void)AdjustWindowRectExForDpi(&rc, style, FALSE, ex_style, dpi);
+    if (!s->plain) (void)AdjustWindowRectExForDpi(&rc, style, FALSE, ex_style, dpi);
     s->resizing_programmatic_depth++;
     SetWindowPos(s->hwnd, NULL, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (s->resizing_programmatic_depth > 0u) s->resizing_programmatic_depth--;
@@ -1178,6 +1186,25 @@ static inline LRESULT def_window_proc_unborrowed(
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+static int frame_width(HWND hwnd) {
+    UINT dpi = GetDpiForWindow(hwnd);
+    if (dpi < 48u) dpi = 96u;
+    return GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+// Without a title bar the edges of the page are what the window is resized by.
+static LRESULT plain_hit(HWND hwnd, LPARAM lp) {
+    RECT r;
+    if (IsZoomed(hwnd) || !(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME) || !GetWindowRect(hwnd, &r)) return HTCLIENT;
+    int x = win_lparam_x(lp), y = win_lparam_y(lp), by = frame_width(hwnd), corner = by * 2;
+    bool left = x < r.left + by, right = x >= r.right - by, top = y < r.top + by, bottom = y >= r.bottom - by;
+    if (top || bottom) { left = x < r.left + corner; right = x >= r.right - corner; }
+    else if (left || right) { top = y < r.top + corner; bottom = y >= r.bottom - corner; }
+    if (top) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+    if (bottom) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+    return left ? HTLEFT : right ? HTRIGHT : HTCLIENT;
+}
+
 static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     UiHostBorrow wb __attribute__((cleanup(ui_host_borrow_end))) = { &g_shells, 0uLL, NULL };
     if (msg == WM_NCCREATE) {
@@ -1212,7 +1239,26 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_NCHITTEST:
             if (s->ignores_mouse) return HTTRANSPARENT;
+            if (s->plain) return plain_hit(hwnd, lp);
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+
+        // Without a title bar the page takes the whole window. It keeps the style of one with a title bar, for its
+        // shadow, for snapping and for the movements when it is put away.
+        case WM_NCCALCSIZE:
+            if (s->plain && wp) {
+                RECT *r = &((NCCALCSIZE_PARAMS *)lp)->rgrc[0];
+                // A window that fills the screen reaches over its edges by the width of its frame.
+                if (IsZoomed(hwnd) && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) {
+                    int by = frame_width(hwnd);
+                    InflateRect(r, -by, -by);
+                }
+                return 0;
+            }
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+
+        // -1 keeps Windows from drawing the title bar it thinks is there.
+        case WM_NCACTIVATE:
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, s->plain ? -1 : lp);
 
         case WM_SYSCOMMAND:
             // Suppress menu-less Alt modal freeze while preserving Alt+Space (system menu) and Alt+F4.
@@ -1273,7 +1319,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 DWORD ex_style = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 UINT dpi = GetDpiForWindow(hwnd);
                 if (dpi < 48u) dpi = 96u;
-                (void)AdjustWindowRectExForDpi(&rc, style, FALSE, ex_style, dpi);
+                if (!s->plain) (void)AdjustWindowRectExForDpi(&rc, style, FALSE, ex_style, dpi);
                 if (s->min_w_pt > 0.0f) mmi->ptMinTrackSize.x = rc.right - rc.left;
                 if (s->min_h_pt > 0.0f) mmi->ptMinTrackSize.y = rc.bottom - rc.top;
                 return 0;
@@ -1452,6 +1498,36 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             });
             return 0;
         }
+
+        // The other buttons say which they are above the modifiers, as on Linux: 1 is the right one, 2 the middle.
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP: {
+            bool down = msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
+            uint32_t which = (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ? 1u : 2u) << 16;
+            if (down) SetCapture(hwnd);
+            else if (GetCapture() == hwnd && !(wp & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) ReleaseCapture();
+            float es = effective_scale(s);
+            (void)push_event_shell(s, (HostEvent){
+                .kind = down ? EV_DOWN : EV_UP,
+                .mods = win_current_mods() | which,
+                .a = clamp_fp16((double)win_lparam_x(lp) / (double)es),
+                .b = clamp_fp16((double)win_lparam_y(lp) / (double)es),
+                .t_ns = mono_ns(),
+            });
+            return 0;
+        }
+
+        // The buttons at the side of a mouse go back and forward.
+        case WM_XBUTTONDOWN:
+            (void)push_event_shell(s, (HostEvent){
+                .kind = EV_KEY,
+                .mods = win_current_mods(),
+                .a = GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? UI_KEY_BACK : UI_KEY_FORWARD,
+                .t_ns = mono_ns(),
+            });
+            return TRUE;
 
         case WM_MOUSEWHEEL: {
             uint32_t mods = win_current_mods();
@@ -2133,7 +2209,7 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
     return ms > 2000uLL ? 2000u : (DWORD)ms;
 }
 
-static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
+static uint64_t drain_inbox(WinShell *s, uint64_t host, HostEvent *ev_buf, uint64_t ev_cap) {
     uint64_t written = 0uLL;
     AcquireSRWLockExclusive(&s->mu);
     (void)flush_quit_locked(s);
@@ -2146,7 +2222,7 @@ static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
     written = ui_inbox_finish_drain_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, s->head, s->tail, ev_buf, written, ev_cap);
     if (s->quit_pending) (void)flush_quit_locked(s);
     ReleaseSRWLockExclusive(&s->mu);
-    return written;
+    return written + ui_win_watch_drain(host, ev_buf + written, ev_cap - written);
 }
 
 UiWinSpaceAction ui_win_classify_space_key(uint32_t mods, bool altgr, bool kbd_ok, int rc, const uint16_t *wbuf, int wbuf_len) {
@@ -2444,6 +2520,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
         return 0uLL;
     }
     if (ui_shell_core_live_active(&s->core)) return 0uLL;
+    ui_win_watch_reset(host);
     for (uint32_t i = 0u; i < MAX_HOTKEYS; i++) {
         if (s->hotkeys[i].used) {
             if (!s->headless && s->hwnd) (void)UnregisterHotKey(s->hwnd, (int)s->hotkeys[i].id);
@@ -2688,8 +2765,48 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
     return s ? 1uLL : 0uLL;
 }
 
+// What a title bar does, for an app that draws its own. The numbers are those of shell_linux.c: 1 takes hold of the
+// window to move it, and a second time at once fills the screen with it; 2 puts it away; 3 fills the screen or goes
+// back; 4 has Windows draw the title bar, and 5 has it leave that to us; 6 closes the window as Windows would.
+uint64_t blood_ui_window_act(uint64_t host, uint64_t act) {
+    BORROW_SHELL(s, host);
+    if (!s || s->headless || !s->hwnd || ui_shell_core_is_closing(&s->core) || act < 1uLL || act > 6uLL) return 0uLL;
+    HWND hwnd = s->hwnd;
+    if (act == 1uLL) {
+        POINT at;
+        if (!GetCursorPos(&at)) return 0uLL;
+        uint64_t now = mono_ns();
+        bool twice = s->held_ns && now - s->held_ns < (uint64_t)GetDoubleClickTime() * 1000000uLL
+            && abs(at.x - s->held_at.x) <= GetSystemMetrics(SM_CXDOUBLECLK) && abs(at.y - s->held_at.y) <= GetSystemMetrics(SM_CYDOUBLECLK);
+        s->held_ns = twice ? 0uLL : now;
+        s->held_at = at;
+        if (!twice) {
+            // Let go of already: there is nothing to move, and Windows would wait for the button.
+            if (!(GetKeyState(VK_LBUTTON) & 0x8000)) return 1uLL;
+            // Windows takes the button from here on, so the page would never hear that it was let go.
+            POINT in = at;
+            (void)ScreenToClient(hwnd, &in);
+            float es = effective_scale(s);
+            (void)ReleaseCapture();
+            (void)push_event_shell(s, (HostEvent){ .kind = EV_UP, .a = clamp_fp16((double)in.x / (double)es), .b = clamp_fp16((double)in.y / (double)es), .t_ns = now });
+            return PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(at.x, at.y)) ? 1uLL : 0uLL;
+        }
+        act = 3uLL;
+    }
+    // Posted, as each of these comes back with messages of its own.
+    if (act == 2uLL) return PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0) ? 1uLL : 0uLL;
+    if (act == 3uLL) return PostMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0) ? 1uLL : 0uLL;
+    if (act == 6uLL) return PostMessageW(hwnd, WM_CLOSE, 0u, 0) ? 1uLL : 0uLL;
+    bool plain = act == 5uLL;
+    if (s->plain == plain) return 1uLL;
+    s->plain = plain;
+    // The shadow goes with the frame, unless a line of it is left.
+    MARGINS line = { 0, 0, plain ? 1 : 0, 0 };
+    (void)DwmExtendFrameIntoClientArea(hwnd, &line);
+    return SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) ? 1uLL : 0uLL;
+}
+
 // 8. blood_ui_toggle_fullscreen
-uint64_t blood_ui_window_act(uint64_t host, uint64_t act) { (void)host; (void)act; return 0; }
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     if (tl_win_in_live_cb) return 0uLL;
     BORROW_SHELL(s, host);
@@ -2724,7 +2841,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     if (s->headless) {
         AcquireSRWLockExclusive(&s->mu);
         bool custom = s->custom_headless;
-        bool empty = (s->head == s->tail) && !s->quit_pending;
+        bool empty = (s->head == s->tail) && !s->quit_pending && !ui_win_watch_pending(host);
         bool explicit_wake = s->wake_signaled;
         s->wake_signaled = false;
         if (empty && !explicit_wake && s->wake_event) (void)ResetEvent(s->wake_event);
@@ -2735,7 +2852,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
             DWORD timeout = wait_ms > 2000uLL ? 2000u : (DWORD)wait_ms;
             (void)WaitForSingleObject(s->wake_event, timeout);
         }
-        return drain_inbox(s, ev_buf, ev_cap);
+        return drain_inbox(s, host, ev_buf, ev_cap);
     }
 
     if (ui_shell_core_is_closing(&s->core)) return 0uLL;
@@ -2744,7 +2861,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
 
     uint64_t now = mono_ns();
     AcquireSRWLockExclusive(&s->mu);
-    bool empty = (s->head == s->tail) && !s->quit_pending;
+    bool empty = (s->head == s->tail) && !s->quit_pending && !ui_win_watch_pending(host);
     bool explicit_wake = s->wake_signaled;
     s->wake_signaled = false;
     if (empty && !explicit_wake && s->wake_event) (void)ResetEvent(s->wake_event);
@@ -2797,7 +2914,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
         (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
         s->next_tick_ns = now + TICK_NS;
     }
-    return drain_inbox(s, ev_buf, ev_cap);
+    return drain_inbox(s, host, ev_buf, ev_cap);
 }
 
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
@@ -3859,23 +3976,7 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     return n;
 }
 
-// 44. blood_ui_watch_fd (unsupported on Windows; returns 0 cleanly)
-uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
-    (void)host; (void)fd; (void)event_kind;
-    return 0uLL;
-}
-
-// 45. blood_ui_rearm_fd (unsupported on Windows; returns 0 cleanly)
-uint64_t blood_ui_rearm_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
-}
-
-// 46. blood_ui_unwatch_fd (unsupported on Windows; returns 0 cleanly)
-uint64_t blood_ui_unwatch_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
-}
+// 44 to 46, the watches on sockets, are in watch_win.c.
 
 // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)
 uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features, uint64_t features_len) {
