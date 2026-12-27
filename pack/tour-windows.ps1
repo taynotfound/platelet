@@ -23,9 +23,9 @@ function Shot([string]$name) {
     $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
     $shot.Save((Join-Path $Pictures ('{0:d2}-{1}.png' -f $script:step, $name))); $g.Dispose(); $shot.Dispose()
 }
-function Move([int]$x, [int]$y) { [Windows.Forms.Cursor]::Position = New-Object Drawing.Point $x, $y; [Hand.Mouse]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150 }
+function Point([int]$x, [int]$y) { [Windows.Forms.Cursor]::Position = New-Object Drawing.Point $x, $y; [Hand.Mouse]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150 }
 function Tap([int]$x, [int]$y, [switch]$Right) {
-    Move $x $y
+    Point $x $y
     $down = if ($Right) { 8 } else { 2 }
     [Hand.Mouse]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
     [Hand.Mouse]::mouse_event($down * 2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
@@ -36,11 +36,11 @@ function Go([string]$to, [int]$wait) { Keys '^l'; Keys $to; Keys '{ENTER}'; Star
 $p = Start-Process (Join-Path $folder 'platelet.exe') -PassThru
 Start-Sleep 8; Shot 'start'
 Go 'en.wikipedia.org/wiki/Blood' 8; Shot 'wikipedia'
-Move 500 450; 1..8 | ForEach-Object { [Hand.Mouse]::mouse_event(0x800, 0, 0, -120, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }; Start-Sleep 1; Shot 'scrolled'
+Point 500 450; 1..8 | ForEach-Object { [Hand.Mouse]::mouse_event(0x800, 0, 0, -120, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }; Start-Sleep 1; Shot 'scrolled'
 Tap 500 400 -Right; Start-Sleep 1; Shot 'menu'; Keys '{ESC}'
 Keys '^t'; Start-Sleep 1; Shot 'new-tab'
 Go 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' 15; Shot 'youtube'
-Move 120 28; Start-Sleep 2; Shot 'over-a-tab'
+Point 120 28; Start-Sleep 2; Shot 'over-a-tab'
 Tap 120 28; Start-Sleep 2; Shot 'first-tab-again'
 Keys '^t'; Go 'https://news.ycombinator.com' 8; Shot 'hacker-news'
 Keys '^t'; Go 'platelet://settings' 3; Shot 'settings'
