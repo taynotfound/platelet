@@ -816,6 +816,11 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     let bar_was = a.bar_h()
     let began = std.sys.Clock.now()
     a.self_path = std.sys.Env.var("APPIMAGE") ?? (std.sys.Process.self_path() catch { _ => "platelet" })
+    // An AppImage that was unpacked is started through the system's loader, which is then what the path says.
+    if a.self_path.contains("/ld-linux") {
+        let run = "${std.sys.Env.var("PLATELET_ENGINE") ?? ""}/../AppRun"
+        if std.sys.Fs.exists(run) catch { _ => false } { a.self_path = move run }
+    }
     if !little { a.app_file = std.sys.Env.var("PLATELET_FILE") ?? "" }
     let folder = a.past.folder.clone()
     let config = a.config.clone()
