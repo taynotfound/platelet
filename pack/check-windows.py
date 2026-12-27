@@ -74,7 +74,7 @@ for key, sub in (("APPDATA", "config"), ("LOCALAPPDATA", "data"), ("TEMP", "t"),
     env[key] = there(os.path.join(root, sub))
 os.makedirs(os.path.join(root, "config", "platelet"))
 with open(os.path.join(root, "config", "platelet", "settings"), "w", newline="\n") as f:
-    f.write("setup 1\ntint platelet\nfull 127.0.0.1\n")
+    f.write("setup 1\ntint platelet\ndark 0\nfull 127.0.0.1\n")
 steps = os.path.join(root, "steps")
 LAST = int(os.environ.get("CHECK_SECONDS", "40"))
 with open(steps, "w", newline="\n") as f:
