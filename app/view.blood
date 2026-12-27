@@ -435,7 +435,7 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
             }
             speak_tab(a, mut v, i)
             let tab = a.tabs[i].id
-            let over = a.glimpse is .Some(g) && g.tab == tab
+            let over = a.glimpse_shut == tab || a.glimpse is .Some(g) && g.tab == tab
             v.on_input { move e => tab_input(e, i, tab, over, false) }
             if !a.tabs[i].pinned { v.on_drag { e => drop_tab(e, i, each + 4.0, false) } }
         }
@@ -507,7 +507,7 @@ fn side_tabs(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                 }
                 speak_tab(a, mut v, i)
             let tab = a.tabs[i].id
-            let over = a.glimpse is .Some(g) && g.tab == tab
+            let over = a.glimpse_shut == tab || a.glimpse is .Some(g) && g.tab == tab
                 v.on_input { move e => tab_input(e, i, tab, over, true) }
                 v.on_drag { e => drop_tab(e, i, if thin { 44.0 } else { h + 4.0 }, true) }
             }

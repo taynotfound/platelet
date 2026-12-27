@@ -97,6 +97,12 @@ pub fn App.keep_look(mut a: App, id: u64, bgra: [u8], w: u64, h: u64) {
     a.looks_of = move rest
 }
 
+/// Takes the card of a tab away because something else was done. It does not come back while the pointer rests there.
+pub fn App.shut_glimpse(mut a: App) {
+    if a.glimpse is .Some(g) { a.glimpse_shut = g.tab }
+    a.glimpse = .None
+}
+
 /// Whether tab `ix` has a page that is not in memory and loads when somebody looks at it.
 pub fn App.asleep(a: App, ix: u64) -> bool { !a.tabs[ix].live && !a.in_front(ix) && platelet.keep.on_web(a.tabs[ix].url) }
 /// The light engine's menu: over a link, or over none.
@@ -678,8 +684,8 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Outside { yes } => { let url = std.mem.replace(mut a.outside, ""); if yes && platelet.keep.elsewhere(url) { a.chore(.Outside { what: move url }) } }
         .LeaveFull => a.leave_full()
         .FullWindow => { if a.page_full { a.leave_full() } else { a.window_full = !a.window_full } }
-        .Over { id, x, y } => { a.glimpse = if a.tab_menu is .None { .Some(Glimpse { tab: id, x, y }) } else { .None } }
-        .Out { id } => { if a.glimpse is .Some(g) { if g.tab == id { a.glimpse = .None } } }
+        .Over { id, x, y } => { if a.glimpse_shut != id { a.glimpse_shut = 0 }; a.glimpse = if a.tab_menu is .None && a.glimpse_shut == 0 { .Some(Glimpse { tab: id, x, y }) } else { .None } }
+        .Out { id } => { if a.glimpse_shut == id { a.glimpse_shut = 0 }; if a.glimpse is .Some(g) { if g.tab == id { a.glimpse = .None } } }
         .TabMenu { ix, x, y } => { a.glimpse = .None; if ix < a.tabs.len() { a.tab_menu = .Some(TabMenu { ix, x, y }) } }
         .MenusAway => {}
         .Pin { ix } => {
@@ -812,7 +818,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .PickId { id } => { if a.tab_at(id) is .Some(ix) { a.pick(ix) } }
         .KeepLittle => a.grow = true
-        .Do { text } => a.obey(text, mut cmds)
+        .Do { text } => { a.shut_glimpse(); a.obey(text, mut cmds) }
         .Press { key } => a.press(key, mut cmds)
         .DeckAway => a.close_deck()
         .DeckMove { down } => { let n = a.deck.items.len(); if n > 0 { a.deck.at = (a.deck.at + if down { 1 } else { n - 1 }) % n } }

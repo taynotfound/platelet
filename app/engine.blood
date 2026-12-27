@@ -107,10 +107,12 @@ pub fn before_swift(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
 }
 
 /// The engine for `url` as far as it can be known without fetching it. On Windows the full engine is Chromium
-/// already, so there is no other one for calls.
+/// already, so there is no other one for calls. The light one there is Platelet's own, which shows few pages as they
+/// are meant: it is for Hacker News, which it has a page of its own for, and for sites where somebody chose it.
 pub fn before(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {
     let e = by_site(url, host, sites)
-    if std.os.windows() && e is .Some(.Media) { .Some(.Full) } else { e }
+    if !std.os.windows() { return e }
+    if e is .Some(.Media) || e is .None && host != "news.ycombinator.com" { .Some(.Full) } else { e }
 }
 
 fn by_site(url: str, host: str, sites: Vec<Site>) -> Option<Engine> {

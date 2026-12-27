@@ -260,3 +260,18 @@ test "a picture that came while the old page was still in sight is asked for aga
     a.catch_up()
     assert !a.missed && a.swift.out.contains("show 1")
 }
+
+test "the card of a tab stays away once something was done, until the pointer leaves the tab" {
+    let a = with_swift()
+    a.tabs = [Tab { id: 1, url: "https://a.org/" }, Tab { id: 2, url: "https://b.org/" }]
+    a.active = 0
+    a.glimpse = .Some(Glimpse { tab: 2, x: 0.0, y: 0.0 })
+    a.shut_glimpse()
+    assert a.glimpse is .None && a.glimpse_shut == 2
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Over { id: 2, x: 0.0, y: 0.0 }, mut c)
+    assert a.glimpse is .None
+    a.update(.Out { id: 2 }, mut c)
+    a.update(.Over { id: 2, x: 0.0, y: 0.0 }, mut c)
+    assert a.glimpse is .Some(_)
+}

@@ -388,6 +388,8 @@ pub struct App {
     /// The tab under the pointer, and its picture as this window holds it: the tab, when it was taken, and the image.
     pub glimpse: Option<Glimpse> = Option.None
     pub glimpse_pic: Held = Held {}
+    /// The tab under the pointer whose card stays away until the pointer leaves it, or 0.
+    pub glimpse_shut: u64 = 0
     /// How pages looked when they were last in front, the oldest first.
     pub looks_of: Vec<Look> = []
     /// The menu of the button beside the address is open.
@@ -1655,7 +1657,7 @@ fn App.go_to(mut a: App, url: str) {
 fn App.leave_tab(mut a: App) { a.tabs[a.active].scroll = a.list.offset() }
 
 fn App.pick(mut a: App, ix: u64) {
-    a.glimpse = .None
+    a.shut_glimpse()
     if ix < a.tabs.len() && ix == a.active && a.status is .Away { a.show_here(); return }
     if ix >= a.tabs.len() || ix == a.active { return }
     a.leave_tab()
@@ -1682,6 +1684,7 @@ fn App.reopen(mut a: App) {
 }
 
 fn App.new_tab(mut a: App) {
+    a.shut_glimpse()
     a.leave_tab()
     a.tabs.push(Tab { id: a.next_id, group: a.group })
     a.next_id += 1
