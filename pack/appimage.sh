@@ -19,7 +19,7 @@ mkdir -p "$app/lib" "$libs/gstreamer-1.0" "$libs/gio/modules" "$root/share/glib-
 cp "$browser" "$app/platelet"
 cp "$wgpu" "$app/lib/libwgpu_native.so"
 cp "$src/AppRun" "$src/platelet.desktop" "$src/platelet.svg" "$app/"
-for f in run.sh platelet-webkit platelet-vault platelet-push platelet-key platelet-cage ext.js modules-all.js dark-all.js sponsor.js tube.js store.js tools.js ads.js typed.js gpu.js pip.js pip-page.js film.js sharp.js resume.js motion.js keys.js keyrelay.js guard.js fonts.sh push.sh default.sh; do cp "$engine/$f" "$app/engine/"; done
+for f in run.sh platelet-webkit platelet-vault platelet-push platelet-key platelet-cage ext.js modules-all.js dark-all.js sponsor.js tube.js store.js tools.js ads.js typed.js gpu.js pip.js pip-page.js film.js sharp.js resume.js song.js song-page.js motion.js keys.js keyrelay.js guard.js fonts.sh push.sh default.sh; do cp "$engine/$f" "$app/engine/"; done
 # The engine for ordinary pages is a program of its own under the GPL. Its source goes along with every release.
 if [ -x "$engine/hemo" ]; then
     cp "$engine/hemo" "$src/../engine/swift.sh" "$app/engine/"

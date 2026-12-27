@@ -20,7 +20,7 @@ fi
 fault=$here/../pkg/ui/linux
 for name in webkit vault push key; do
     more=
-    [ $name = webkit ] && more="$here/ext.c $here/fetch.c $here/direct.c $here/move.c $here/signins.c $here/shelf.c $here/borrow.c $here/names.c $here/keys.c $here/keyway.c $here/policy.c $here/pip.c $here/resume.c $here/steer.c $here/guard.c $here/ime.c $here/lists.c -lm"
+    [ $name = webkit ] && more="$here/ext.c $here/fetch.c $here/direct.c $here/song.c $here/move.c $here/signins.c $here/shelf.c $here/borrow.c $here/names.c $here/keys.c $here/keyway.c $here/policy.c $here/pip.c $here/resume.c $here/steer.c $here/guard.c $here/ime.c $here/lists.c -lm"
     [ $name = webkit ] || more="$here/names.c $here/lists.c"
     [ $name = push ] && more="$more $here/where.c $here/spell.c"
     [ $name = vault ] && more="$here/names.c $here/lists.c $here/borrow.c $here/sync.c"

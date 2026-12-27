@@ -47,6 +47,8 @@
     put(v, 'popover', was.popover);
     put(v, 'style', was.style);
     v.controls = was.controls;
+    // WebKit has no picture for a paused film at its new size until it is given one again.
+    setTimeout(() => { if (v.paused && v.readyState > 1 && isFinite(v.duration)) v.currentTime = v.currentTime; }, 150);
     return v;
   };
 

@@ -18,6 +18,7 @@
 #include "pip.h"
 #include "direct.h"
 #include "resume.h"
+#include "song.h"
 #include "way.h"
 #include <gtk/gtk.h>
 #include <malloc.h>
@@ -1770,7 +1771,7 @@ static void on_download(WebKitWebContext *c, WebKitDownload *d, gpointer u) {
 }
 
 // A frame's answer to whether a sideways swipe would find anything to scroll.
-static char *motion_script, *resume_script;
+static char *motion_script, *resume_script, *song_script, *song_page_script;
 static void on_swipe(WebKitUserContentManager *m, WebKitJavascriptResult *r, gpointer u) {
     (void)m;
     View *v = view_of(u);
@@ -1930,6 +1931,21 @@ static gboolean on_resume(WebKitUserContentManager *m, JSCValue *said, WebKitScr
     return TRUE;
 }
 
+// See song.c.
+static gboolean on_song(WebKitUserContentManager *m, JSCValue *said, WebKitScriptMessageReply *reply, gpointer u) {
+    (void)m;
+    View *v = view_of(u);
+    if (!v || v->own) return FALSE;
+    char *text = jsc_value_to_string(said);
+    if (!song_say(v->id, v->alone, text ? text : "", reply)) {
+        JSCValue *back = jsc_value_new_string(jsc_value_get_context(said), "");
+        webkit_script_message_reply_return_value(reply, back);
+        g_object_unref(back);
+    }
+    g_free(text);
+    return TRUE;
+}
+
 // Applies ad blocking and dark mode to one view, as they stand now.
 static void dress(View *v) {
     if (v->own) return;
@@ -2004,6 +2020,16 @@ static void dress(View *v) {
         char *source = rest ? g_strdup_printf("globalThis.plateletRest = %d;\n%s", atoi(rest), resume_script) : g_strdup(resume_script);
         WebKitUserScript *s = webkit_user_script_new_for_world(source, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, NULL, NULL);
         g_free(source);
+        webkit_user_content_manager_add_script(m, s);
+        webkit_user_script_unref(s);
+    }
+    if (song_page_script) {
+        WebKitUserScript *s = webkit_user_script_new(song_page_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+        webkit_user_content_manager_add_script(m, s);
+        webkit_user_script_unref(s);
+    }
+    if (song_script) {
+        WebKitUserScript *s = webkit_user_script_new_for_world(song_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WORLD, NULL, NULL);
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
@@ -2261,6 +2287,8 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
     webkit_user_content_manager_register_script_message_handler_with_reply(mail, "passkey", WORLD);
     g_signal_connect(mail, "script-message-with-reply-received::resume", G_CALLBACK(on_resume), v->web);
     webkit_user_content_manager_register_script_message_handler_with_reply(mail, "resume", WORLD);
+    g_signal_connect(mail, "script-message-with-reply-received::song", G_CALLBACK(on_song), v->web);
+    webkit_user_content_manager_register_script_message_handler_with_reply(mail, "song", WORLD);
     g_signal_connect(mail, "script-message-received::gpu", G_CALLBACK(on_gpu), v->web);
     webkit_user_content_manager_register_script_message_handler_in_world(mail, "gpu", WORLD);
     if (!v->own) {
@@ -2279,6 +2307,7 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
 }
 
 static void close_view(View *v) {
+    song_gone(v->id);
     for (int i = 0; i < SCREENS; i++) {
         if (screens[i].active == v) screens[i].active = NULL;
         if (screens[i].beside == v) screens[i].beside = NULL;
@@ -3380,8 +3409,8 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "pip-script") || !strcmp(c, "pip-page-script")) { pip_script(rest, c[4] == 'p'); dress_all(); return; }
-    if (!strcmp(c, "film-script") || !strcmp(c, "sharp-script") || !strcmp(c, "resume-script")) {
-        char **script = *c == 'f' ? &film_script : *c == 's' ? &sharp_script : &resume_script;
+    if (!strcmp(c, "film-script") || !strcmp(c, "sharp-script") || !strcmp(c, "resume-script") || !strcmp(c, "song-script") || !strcmp(c, "song-page-script")) {
+        char **script = *c == 'f' ? &film_script : !strcmp(c, "song-script") ? &song_script : !strcmp(c, "song-page-script") ? &song_page_script : *c == 's' ? &sharp_script : &resume_script;
         g_clear_pointer(script, g_free);
         if (!g_file_get_contents(rest, script, NULL, NULL)) say("log cannot read %s", rest);
         dress_all();
