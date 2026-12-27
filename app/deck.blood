@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 330] = [
+pub const COMMANDS: [str; 336] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -56,6 +56,8 @@ pub const COMMANDS: [str; 330] = [
     "zoom-reset", "Usual size", "ctrl+0"
     "bookmark", "Bookmark this page", "ctrl+d"
     "bookmarks", "Bookmarks", "ctrl+b"
+    "later", "Read this page later", "ctrl+shift+y"
+    "reading", "Reading list", "ctrl+shift+l"
     "history", "History", "ctrl+h"
     "downloads", "Downloads", "ctrl+j"
     "open-file", "Open a file of this computer", "ctrl+o"
@@ -443,6 +445,12 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "zoom-out" => .Zoom { by: -0.1 }
         "zoom-reset" => .Zoom { by: 0.0 }
         "bookmark" => .Mark
+        "later" => {
+            if rest.is_empty() { let t = a.active; let url = a.tabs[t].url.clone(); let title = a.tabs[t].title.clone(); a.later(url, title) } else { a.later(rest, "") }
+            return
+        }
+        "later-done" => { a.later_done(rest); return }
+        "reading" => .Open { url: "platelet://later" }
         "move" => .Import
         "bookmarks" | "history" | "downloads" | "settings" | "shortcuts" => .Open { url: "platelet://$name" }
         "open-file" => .AskFile

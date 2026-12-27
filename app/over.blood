@@ -396,12 +396,13 @@ fn main_menu(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
         Entry { label: "New window", msg: .NewWindow, icon: .Some(.Open), keys: "Ctrl+N" }
         Entry { label: "New private tab", msg: .NewPrivate, icon: .Some(.Eye), keys: "Ctrl+Shift+N" }
         Entry { label: "Bookmarks", msg: .Open { url: "platelet://bookmarks" }, icon: .Some(.Star), keys: "Ctrl+B" }
+        Entry { label: "Reading list", msg: .Open { url: "platelet://later" }, icon: .Some(.Eye), keys: "Ctrl+Shift+L" }
         Entry { label: "History", msg: .Open { url: "platelet://history" }, icon: .Some(.Clock), keys: "Ctrl+H" }
         Entry { label: "Downloads", msg: .Open { url: "platelet://downloads" }, icon: .Some(.Down), keys: "Ctrl+J" }
         Entry { label: "Extensions", msg: .Open { url: "platelet://extensions" }, icon: .Some(.Puzzle) }
         Entry { label: "Open file", msg: .AskFile, icon: .Some(.Link), keys: "Ctrl+O" }
     ]
-    if platelet.places.whole() { list.insert(6, Entry { label: "Passwords", msg: .Open { url: "platelet://vault" }, icon: .Some(.Keys) }) catch { _ => {} } }
+    if platelet.places.whole() { list.insert(7, Entry { label: "Passwords", msg: .Open { url: "platelet://vault" }, icon: .Some(.Keys) }) catch { _ => {} } }
     if web {
         list.push(Entry { label: "Find in page", msg: .FindOpen, icon: .Some(.Search), keys: "Ctrl+F" })
         list.push(Entry { label: "Zoom in", msg: .Zoom { by: 0.1 }, icon: .Some(.Plus), keys: "Ctrl +" })
@@ -463,6 +464,7 @@ fn spot_menu(a: platelet.state.App, m: platelet.state.Spot, mut v: ui.View<plate
     if !m.link.is_empty() {
         list.push(Entry { label: "Open in new tab", msg: .OpenBehind { url: m.link.clone() } })
         list.push(Entry { label: "Peek in a small window", msg: .Peek { url: m.link.clone() } })
+        list.push(Entry { label: "Read later", msg: .Do { text: "later ${m.link}" } })
         list.push(Entry { label: "Copy link address", msg: .CopyText { text: m.link.clone() } })
     }
     list.push(Entry { label: "Back", msg: .Back })
@@ -470,6 +472,7 @@ fn spot_menu(a: platelet.state.App, m: platelet.state.Spot, mut v: ui.View<plate
     list.push(Entry { label: "Find in page", msg: .FindOpen })
     if a.has_picked() { list.push(Entry { label: "Copy", msg: .CopyPicked }) }
     list.push(Entry { label: "Copy all text", msg: .CopyText { text: a.page.text.clone() } })
+    list.push(Entry { label: "Read this page later", msg: .Do { text: "later" } })
     list.push(Entry { label: "Copy page address", msg: .CopyText { text: a.tabs[a.active].url.clone() } })
     list.push(Entry { label: "Show in the full engine", msg: .SwitchEngine })
     menu_at(a, mut v, s, m.x, m.y, move list)
@@ -695,6 +698,25 @@ fn marks_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
     v.row("acts", ui.Box { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v => tonal(mut v, s, "import", "Bring some from another browser", 260.0, .Import) }
 }
 
+fn later_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
+    let want = platelet.keep.words(a.sift.value)
+    let all = a.later_list()
+    if all.is_empty() {
+        v.row("none", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v => note(mut v, s, "n", "Nothing here yet. Ctrl+Shift+Y keeps the page you are on, and a right click on a link keeps that.") }
+        return
+    }
+    sift(a, mut v, s, "Search your reading list", width)
+    let hits: Vec<u64> = []
+    for i in all { let m = a.past.marks[i]; if hits.len() < ROWS && platelet.keep.fits(want, m.url, m.title) { hits.push(i) } }
+    v.col("list", ui.Box { gap: 3.0 }) { mut v =>
+        for k in 0..hits.len() {
+            let m = a.past.marks[hits[k]]
+            site_row(a, mut v, s, k, hits.len(), width, platelet.url.host(m.url), if m.title.is_empty() { m.url.clone() } else { m.title.clone() }, platelet.url.host(m.url), .Some(.Open { url: m.url.clone() }), .Do { text: "later-done ${m.url}" })
+        }
+    }
+    note(mut v, s, "how", "The cross takes a page off the list once you have read it.")
+}
+
 fn history_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, width: f32) {
     let want = platelet.keep.words(a.sift.value)
     sift(a, mut v, s, "Search your history", width)
@@ -765,11 +787,12 @@ fn downloads_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: 
     v.row("acts", ui.Box { pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v => tonal(mut v, s, "clear", "Clear this list", 136.0, .ClearFetches) }
 }
 
-const KEYS: [str; 52] = [
+const KEYS: [str; 56] = [
     "Ctrl+Shift+E", "Tab groups", "Ctrl+Alt+Page Down, Up", "Next and previous group", "Ctrl+Shift+P", "All commands"
     "Ctrl+T", "New tab", "Ctrl+W", "Close tab", "Ctrl+Shift+T", "Bring back closed tab", "Ctrl+Shift+N", "New private tab"
     "Ctrl+Tab", "Next tab", "Ctrl+Shift+Tab", "Previous tab", "Ctrl+1 to 8", "Go to that tab", "Ctrl+9", "Go to the last tab"
     "Ctrl+L", "Address bar", "Ctrl+D", "Bookmark this page", "Ctrl+B", "Bookmarks", "Ctrl+H", "History", "Ctrl+J", "Downloads"
+    "Ctrl+Shift+Y", "Read this page later", "Ctrl+Shift+L", "Reading list"
     "Ctrl+F", "Find in page", "Ctrl+G", "Next find", "Ctrl+P", "Print", "Ctrl+R, F5", "Reload", "Alt+Left, Alt+Right", "Back and forward"
     "Ctrl + and -, Ctrl+wheel", "Larger and smaller", "Ctrl+0", "Usual size", "F11", "Whole screen", "F12", "Inspect the page", "Ctrl+click", "Open a link behind this tab"
 ]

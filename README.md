@@ -124,6 +124,7 @@ Numbers compared to Firefox, Zen and Chromium are under [Benchmarks](#benchmarks
 - SponsorBlock, and switches for YouTube: hide Shorts, promotions and end cards, autoplay, and videos as sharp as the player is large
 - Films and songs go on where you stopped them: when their tab was unloaded, after a reload or a crash, and, if they last ten
   minutes or more, whenever you open them again. The places are kept with the history and go with it
+- A reading list: Ctrl+Shift+Y keeps a page for later, Ctrl+Shift+L shows the list. Links have it in their menu
 - Media keys, and the player in the panel and on the lock screen (MPRIS), for films and songs in the full engine. Private tabs do
   not give their title there
 - Picture-in-picture (Alt+P)

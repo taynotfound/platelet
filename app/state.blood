@@ -1464,6 +1464,7 @@ fn App.load(mut a: App, restore: i64) {
             "home" => { a.status = .Home; a.tabs[t].title = "New tab" }
             "settings" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Settings"; a.chore(.AtHome { what: "look" }) }
             "bookmarks" => { a.sift.set(""); a.movein.shelf = ""; a.status = .Own { page: page.clone() }; a.tabs[t].title = "Bookmarks" }
+            "later" => { a.sift.set(""); a.status = .Own { page: page.clone() }; a.tabs[t].title = "Reading list" }
             "history" => { a.sift.set(""); a.status = .Own { page: page.clone() }; a.tabs[t].title = "History" }
             "downloads" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Downloads" }
             "shortcuts" => { a.status = .Own { page: page.clone() }; a.tabs[t].title = "Shortcuts" }
@@ -2374,7 +2375,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
     if e is .Url { .. } || e is .Title { .. } || e is .Popup { .. } || e is .OpenedBehind { .. } || e is .Opened { .. } || e is .AddonOpens { .. } || e is .AddonOpensBehind { .. } || e is .AddonCloses { .. } || e is .AddonShows { .. } || e is .AddonMoves { .. } || e is .Store { .. } || e is .Hop { .. } || e is .Jar { .. } { a.tabs_moved = true }
     let shown = if a.status is .Web { a.tabs[a.active].id } else { 0 }
     match move e {
-        .Title { id, text } => { let t = a.tab_of(id) ?? return; if !text.is_empty() { a.tabs[t].title = move text; a.retitle(t) } }
+        .Title { id, text } => { let t = a.tab_of(id) ?? return; if !text.is_empty() { let url = a.tabs[t].url.clone(); a.later_named(url, text); a.tabs[t].title = move text; a.retitle(t) } }
         .Url { id, url } => {
             let t = a.tab_of(id) ?? return
             if !a.tabs[t].full || url == "about:blank" { return }
@@ -2467,6 +2468,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .AddonBad { slug, why } => { for i in 0..a.addons.list.len() { if a.addons.list[i].slug == slug { a.addons.list[i].why = why.clone() } } }
         .Opened { id, url } => a.open_from(id, url, true)
         .Peek { id, url } => a.peek(id, url)
+        .Later { url, .. } => a.later(url, "")
         .OpenedBehind { id, url } => a.open_from(id, url, false)
         .Search { id, text } => a.open_from(id, a.search.current().find(text), true)
         .Popup { id, made, url } => {

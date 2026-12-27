@@ -37,6 +37,8 @@ pub enum Event {
     OpenedBehind { id: u64, url: str }
     /// A link to look at in a small window: Shift was held.
     Peek { id: u64, url: str }
+    /// A link to be kept for another time.
+    Later { id: u64, url: str }
     /// A page opened a window, which the engine already runs under the number `made`.
     Popup { id: u64, made: u64, url: str }
     /// A link meant for another program.
@@ -232,6 +234,7 @@ pub fn parse(line: str) -> Event {
         "open" => .Opened { id, url: move rest }
         "open-behind" => .OpenedBehind { id, url: move rest }
         "peek" => .Peek { id, url: move rest }
+        "later" => .Later { id, url: move rest }
         "popup" => { let made = num(mut rest); .Popup { id, made, url: move rest } }
         "external" => .External { id, url: move rest }
         "full" => .Full { id, on: rest == "1" }
@@ -337,7 +340,7 @@ pub fn keysym(k: ui.KeyIn) -> u32 {
 
 /// Letters that are the browser's with Ctrl, and with Ctrl and Shift.
 const PLAIN: [u32; 27] = ['o', 'l', 'n', 'u', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
-const SHIFTED: [u32; 11] = ['r', 't', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's']
+const SHIFTED: [u32; 13] = ['r', 't', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's', 'l', 'y']
 
 /// The side buttons of a mouse, and the keys some keyboards have for back and forward.
 pub const BACK_KEY: u32 = 0xF710

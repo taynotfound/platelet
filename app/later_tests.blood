@@ -1,0 +1,37 @@
+namespace platelet.later_tests
+
+test "a page is kept for later once, gets its title on the first visit, and goes again" {
+    let a = platelet.state.App {}
+    a.later("https://a.example/long", "")
+    a.later("https://b.example/", "B")
+    let list = a.later_list()
+    assert list.len() == 2 && a.past.marks[list[0]].url == "https://b.example/"
+    a.later_named("https://a.example/long", "A long read")
+    assert a.past.marks[a.later_list()[1]].title == "A long read"
+    a.later_named("https://a.example/long", "Another")
+    assert a.past.marks[a.later_list()[1]].title == "A long read"
+    a.later("https://a.example/long", "")
+    assert a.later_list().len() == 1
+    assert a.past.gone.any({ g => g == "https://a.example/long" })
+}
+
+test "bookmarks stay where they are, and pages of our own are not kept" {
+    let a = platelet.state.App {}
+    a.past.marks.push(platelet.keep.Mark { url: "https://c.example/", title: "C", folder: "Work" })
+    a.later("https://c.example/", "C")
+    a.later("platelet://settings", "Settings")
+    assert a.later_list().is_empty() && a.past.marks.len() == 1 && a.past.marks[0].folder == "Work"
+}
+
+test "every shortcut the list of commands names reaches the browser while a page has the keyboard" {
+    let i: u64 = 0
+    let seen: u64 = 0
+    while i + 2 < platelet.state.COMMANDS.len() {
+        let keys = platelet.state.COMMANDS[i + 2]
+        if keys.starts_with("ctrl+shift+") {
+            if platelet.state.chord(keys) is .Some(c) { assert platelet.web.ours(c.0, c.1); seen += 1 }
+        }
+        i += 3
+    }
+    assert seen >= 8
+}

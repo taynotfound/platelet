@@ -916,7 +916,7 @@ fn tile_icon(url: str) -> Icon {
     if url.contains("youtube.com") { return .Play }
     if platelet.url.own(url) is .Some(page) {
         return match page {
-            "extensions" => Icon.Puzzle, "look" => .Brush, "search" => .Search, "bookmarks" => .Star, "history" => .Clock
+            "extensions" => Icon.Puzzle, "look" => .Brush, "search" => .Search, "bookmarks" => .Star, "history" => .Clock, "later" => .Eye
             "downloads" => .Down, "shortcuts" => .Keys, "vault" => .Lock, "about" => .Info, "settings" => .Tune, _ => .Drop
         }
     }
@@ -1858,6 +1858,7 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
             }
             "permissions" => { banner(mut v, s, width, "What sites may do", "You decide, and can take it back.", false); permissions_page(a, mut v, s, width) }
             "bookmarks" => { banner(mut v, s, width, "Bookmarks", "Kept on this computer, for you alone.", true); marks_page(a, mut v, s, width) }
+            "later" => { banner(mut v, s, width, "Reading list", "For when there is time.", true); later_page(a, mut v, s, width) }
             "history" => { banner(mut v, s, width, "History", "Where you have been. It never leaves this computer.", false); history_page(a, mut v, s, width) }
             "downloads" => { banner(mut v, s, width, "Downloads", "What this session has saved.", true); downloads_page(a, mut v, s, width) }
             "shortcuts" => { banner(mut v, s, width, "Shortcuts", "For fingers that know the way.", false); shortcuts_page(a, mut v, s, width) }
@@ -2444,6 +2445,8 @@ pub fn draw(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>) {
         for ch in chars(['t', 'T']) { v.key(.Char { ch }, more, .Undo) }
         for ch in chars(['n', 'N']) { v.key(.Char { ch }, more, .NewPrivate) }
         for ch in chars(['p', 'P']) { v.key(.Char { ch }, more, .Do { text: "palette" }) }
+        for ch in chars(['l', 'L']) { v.key(.Char { ch }, more, .Do { text: "reading" }) }
+        for ch in chars(['y', 'Y']) { v.key(.Char { ch }, more, .Do { text: "later" }) }
         for ch in chars(['e', 'E']) { v.key(.Char { ch }, more, .Groups { mover: 0 }) }
         for ch in chars(['s', 'S']) { v.key(.Char { ch }, more, .Do { text: "restyle" }) }
         let both = ui.Mods { cmd: true, opt: true }

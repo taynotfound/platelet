@@ -1,0 +1,45 @@
+/// The reading list: pages for another time. They are bookmarks in a folder of their own, so they are kept, synced,
+/// brought along and given out like all others.
+namespace platelet.state
+
+pub const LATER: str = "Read later"
+
+/// Puts a page on the list, or takes it off. One that is a bookmark elsewhere stays where it is.
+pub fn App.later(mut a: App, url: str, title: str) {
+    if !platelet.keep.on_web(url) { a.toast = "Only pages of the web can be kept for later."; return }
+    for m in a.past.marks {
+        if m.url == url {
+            if m.folder == LATER { a.later_done(url); a.toast = "Taken off the reading list." } else { a.toast = "This page is in your bookmarks already." }
+            return
+        }
+    }
+    a.past.marks.push(platelet.keep.Mark { url: url.clone(), title: title.clone(), folder: LATER })
+    a.save_marks()
+    a.toast = "Kept for later. Ctrl+Shift+L shows the list."
+}
+
+pub fn App.later_done(mut a: App, url: str) {
+    a.unmark(url)
+    a.past.gone.push(url.clone())
+    a.save_marks()
+}
+
+/// A link is kept without the title of its page. That comes with the first visit.
+pub fn App.later_named(mut a: App, url: str, title: str) {
+    if title.is_empty() { return }
+    for i in 0..a.past.marks.len() {
+        if a.past.marks[i].url == url && a.past.marks[i].folder == LATER && a.past.marks[i].title.is_empty() {
+            a.past.marks[i].title = title.clone()
+            a.save_marks()
+            return
+        }
+    }
+}
+
+/// Where the pages of the list are among the bookmarks, the newest first.
+pub fn App.later_list(a: App) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let i = a.past.marks.len()
+    while i > 0 { i -= 1; if a.past.marks[i].folder == LATER { found.push(i) } }
+    found
+}

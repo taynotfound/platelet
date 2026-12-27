@@ -1426,7 +1426,7 @@ static void on_selection(GObject *o, GAsyncResult *r, gpointer u) {
     View *v = find(s->id);
     if (!v || v->web != WEBKIT_WEB_VIEW(o)) { free_spot(s); return; }
     filling = s;
-    if (s->link) { add_entry(NULL, "open-link", "Open link in new tab"); add_entry(NULL, "peek-link", "Peek in a small window"); add_entry(NULL, "copy-link", "Copy link"); add_entry(NULL, "save-link", "Save link"); }
+    if (s->link) { add_entry(NULL, "open-link", "Open link in new tab"); add_entry(NULL, "peek-link", "Peek in a small window"); add_entry(NULL, "later-link", "Read later"); add_entry(NULL, "copy-link", "Copy link"); add_entry(NULL, "save-link", "Save link"); }
     if (s->image) { add_entry(NULL, "open-image", "Open image in new tab"); add_entry(NULL, "copy-image", "Copy image address"); add_entry(NULL, "save-image", "Save image"); }
     if (s->editable && s->selected) add_entry(NULL, "Cut", "Cut");
     if (s->selected) add_entry(NULL, "Copy", "Copy");
@@ -1609,6 +1609,7 @@ static void pick_entry(View *v, int ix) {
             webkit_web_view_evaluate_javascript(v->web, "(e => 'selectionStart' in e ? e.value.slice(e.selectionStart, e.selectionEnd) : String(getSelection()))(document.activeElement)", -1, WORLD, NULL, NULL, on_new_word, NULL);
         }
         else if (!strcmp(e->act, "peek-link")) { if (on_web(to)) say("peek %d %s", v->id, to); }
+        else if (!strcmp(e->act, "later-link")) { if (on_web(to)) say("later %d %s", v->id, to); }
         else if (g_str_has_prefix(e->act, "open-")) { if (on_web(to)) say("open-behind %d %s", v->id, to); }
         else if (g_str_has_prefix(e->act, "ask-")) say("ask-aside %d %s", v->id, e->act + 4);
         else if (!strcmp(e->act, "search")) { char *t = escape(s->selection); say("search %d %.500s", v->id, t); g_free(t); }
