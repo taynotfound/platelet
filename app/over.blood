@@ -409,6 +409,7 @@ fn main_menu(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
         list.push(Entry { label: "Zoom out", msg: .Zoom { by: -0.1 }, icon: .Some(.Minus), keys: "Ctrl -" })
         if a.zoom != 1.0 { list.push(Entry { label: "Back to 100 %", msg: .Zoom { by: 0.0 }, icon: .Some(.Reload), keys: "Ctrl+0" }) }
         list.push(Entry { label: "Print", msg: .Print, icon: .Some(.Info), keys: "Ctrl+P" })
+        if platelet.places.whole() { list.push(Entry { label: "Picture of the page", msg: .Do { text: "shot-page" }, icon: .Some(.Down) }) }
     }
     list.push(Entry { label: "This page and blocking", msg: .Panel, icon: .Some(.Shield) })
     list.push(Entry { label: "Settings", msg: .Open { url: "platelet://settings" }, icon: .Some(.Tune) })

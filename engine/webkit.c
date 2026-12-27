@@ -1493,22 +1493,67 @@ static void on_pdf(WebKitPrintOperation *op, gpointer u) {
     g_object_unref(op);
 }
 
-// Settings for printing into a file in the downloads folder, named after the page. `path` is to be freed.
-static GtkPrintSettings *into_file(View *v, char **path) {
+// A file in the downloads folder that is not there yet, named after the page.
+static char *new_file(View *v, const char *kind) {
     const char *folder = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD), *title = webkit_web_view_get_title(v->web);
     if (!folder) folder = g_get_home_dir();
-    char *name = g_strndup(title && *title ? title : "Page", 120);
+    char *cut = g_strndup(title && *title ? title : "Page", 120), *name = g_utf8_make_valid(cut, -1);
+    g_free(cut);
     for (char *c = name; *c; c++) if (*c == '/' || (unsigned char)*c < 32) *c = ' ';
-    g_utf8_make_valid(name, -1);
     if (*name == '.') *name = ' ';
-    *path = g_strdup_printf("%s/%s.pdf", folder, g_strstrip(name));
-    for (int n = 2; g_file_test(*path, G_FILE_TEST_EXISTS); n++) { g_free(*path); *path = g_strdup_printf("%s/%s (%d).pdf", folder, name, n); }
+    char *path = g_strdup_printf("%s/%s.%s", folder, g_strstrip(name), kind);
+    for (int n = 2; g_file_test(path, G_FILE_TEST_EXISTS); n++) { g_free(path); path = g_strdup_printf("%s/%s (%d).%s", folder, name, n, kind); }
+    g_free(name);
+    return path;
+}
+
+// A picture of the page, or of what is to be seen of it. A long one takes seconds to pack, so not on the main thread.
+typedef struct { int id; char *path; cairo_surface_t *picture; } Shot;
+static void free_shot(gpointer u) { Shot *s = u; if (s->picture) cairo_surface_destroy(s->picture); g_free(s->path); g_free(s); }
+static void pack_shot(GTask *t, gpointer from, gpointer u, GCancellable *stop) {
+    (void)from; (void)stop;
+    Shot *s = u;
+    g_task_return_boolean(t, cairo_surface_write_to_png(s->picture, s->path) == CAIRO_STATUS_SUCCESS);
+}
+static void on_packed(GObject *o, GAsyncResult *r, gpointer u) {
+    (void)o; (void)u;
+    Shot *s = g_task_get_task_data(G_TASK(r));
+    bool good = g_task_propagate_boolean(G_TASK(r), NULL);
+    if (!good) unlink(s->path);
+    char *flat = escape(s->path);
+    say("shot %d %s", s->id, good ? flat : "");
+    g_free(flat);
+}
+static void on_page_shot(GObject *o, GAsyncResult *r, gpointer u) {
+    View *v = view_of(WEBKIT_WEB_VIEW(o));
+    GError *error = NULL;
+    cairo_surface_t *picture = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(o), r, &error);
+    if (error) { say("log picture of the page: %s", error->message); g_error_free(error); }
+    if (!v || !picture || cairo_surface_status(picture) != CAIRO_STATUS_SUCCESS) {
+        if (picture) cairo_surface_destroy(picture);
+        say("shot %d ", GPOINTER_TO_INT(u));
+        return;
+    }
+    Shot *s = g_new0(Shot, 1);
+    s->id = v->id; s->path = new_file(v, "png"); s->picture = picture;
+    GTask *t = g_task_new(NULL, NULL, on_packed, NULL);
+    g_task_set_task_data(t, s, free_shot);
+    g_task_run_in_thread(t, pack_shot);
+    g_object_unref(t);
+}
+static void save_shot(View *v, bool whole) {
+    webkit_web_view_get_snapshot(v->web, whole ? WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT : WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE, NULL, on_page_shot, GINT_TO_POINTER(v->id));
+}
+
+// Settings for printing into a file in the downloads folder, named after the page. `path` is to be freed.
+static GtkPrintSettings *into_file(View *v, char **path) {
+    *path = new_file(v, "pdf");
     char *uri = g_filename_to_uri(*path, NULL, NULL);
     GtkPrintSettings *how = gtk_print_settings_new();
     gtk_print_settings_set_printer(how, g_dgettext("gtk30", "Print to File"));
     gtk_print_settings_set(how, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
     gtk_print_settings_set(how, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
-    g_free(uri); g_free(name);
+    g_free(uri);
     return how;
 }
 
@@ -3550,6 +3595,7 @@ static void run(char *line) {
     else if (!strcmp(c, "pip")) pip_toggle(id, v->web, v->window);
     else if (!strcmp(c, "pip-close")) pip_close(v->web);
     else if (!strcmp(c, "pdf")) save_pdf(v);
+    else if (!strcmp(c, "shot")) save_shot(v, !strcmp(arg, "whole"));
     else if (!strcmp(c, "inspect")) inspect(v);
     else if (!strcmp(c, "hint")) { char **w = g_strsplit(arg, " ", 2); use_tools(v, "hint", w[0] ? w[0] : "off", w[0] && w[1] ? w[1] : "", on_hint, GINT_TO_POINTER(id)); g_strfreev(w); }
     else if (!strcmp(c, "source")) {

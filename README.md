@@ -128,7 +128,7 @@ Numbers compared to Firefox, Zen and Chromium are under [Benchmarks](#benchmarks
 - Media keys, and the player in the panel and on the lock screen (MPRIS), for films and songs in the full engine. Private tabs do
   not give their title there
 - Picture-in-picture (Alt+P)
-- Reader view, save as PDF, spell checking, split view
+- Reader view, save as PDF or as a picture, spell checking, split view
 - Change how a site looks (Ctrl+Shift+S): click a part of the page and change its colours, size or font, hide it, or write CSS
   with a live preview. Saved per site
 - A Hacker News reader

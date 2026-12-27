@@ -84,6 +84,8 @@ pub enum Event {
     Front { id: u64 }
     /// A page was written to `path`, or not if that is empty.
     Pdf { path: str }
+    /// A picture of a page is in that file, or in none if it did not work.
+    Shot { path: str }
     /// The sign-ins of a site, for the other engine.
     /// The cookies of a site, from container `jar` or from none.
     Cookies { jar: u64, text: str }
@@ -259,6 +261,7 @@ pub fn parse(line: str) -> Event {
         "webgpu" => .WantsGpu { id, host: word(mut rest) }
         "calls" => .WantsCalls { id, host: word(mut rest) }
         "pdf" => .Pdf { path: unescape(rest) }
+        "shot" => .Shot { path: unescape(rest) }
         "cookies" => .Cookies { jar: id, text: move rest }
         "shelf" => .Shelf { text: move rest }
         "shelf-in" => .ShelfIn

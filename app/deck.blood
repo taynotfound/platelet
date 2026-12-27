@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 336] = [
+pub const COMMANDS: [str; 342] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -63,6 +63,8 @@ pub const COMMANDS: [str; 336] = [
     "open-file", "Open a file of this computer", "ctrl+o"
     "print", "Print", "ctrl+p"
     "pdf", "Save the page as PDF", ""
+    "shot", "Take a picture of what is to be seen", ""
+    "shot-page", "Take a picture of the whole page", ""
     "inspect", "Inspect the page", "f12"
     "fullscreen", "Whole screen", "f11"
     "pip", "Video in a small window, or back", "alt+p"
@@ -455,6 +457,8 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "bookmarks" | "history" | "downloads" | "settings" | "shortcuts" => .Open { url: "platelet://$name" }
         "open-file" => .AskFile
         "print" => .Print
+        "shot" => { if a.in_full() { a.tell("shot $id seen") } else { a.toast = "Only the full engine can take pictures of pages. A click on Light switches." }; return }
+        "shot-page" => { if a.in_full() { a.tell("shot $id whole") } else { a.toast = "Only the full engine can take pictures of pages. A click on Light switches." }; return }
         "pdf" => { if a.in_full() { a.tell("pdf $id") }; return }
         "inspect" => .Inspect
         "fullscreen" => .FullWindow

@@ -2534,6 +2534,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .WantsGpu { id, host } => a.other_wanted(id, host, "webgpu")
         .WantsCalls { id, host } => a.other_wanted(id, host, "calls")
         .Push { line } => a.pushed(line)
+        .Shot { path } => a.toast = if path.is_empty() { "That did not work. A very long page does not fit into one picture, but can be saved as PDF." } else { "Saved as $path" }
         .Pdf { path } => a.toast = if path.is_empty() { "The page could not be saved." } else { "Saved as $path" }
         .Signins { text } => a.signins_found(text)
         .SigninsBad { why } => { a.movein.sites_why = why.clone(); a.movein.busy = "" }
