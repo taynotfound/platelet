@@ -10,15 +10,15 @@ const BUFFER = 4096 * 2304 * 4, MAX_W = 4096, MAX_H = 2304;
 // Numbers this engine gives out, kept apart from webkit.c's.
 const BASE = 1000000000;
 const dir = process.argv[process.argv.length - 1];
-const quiet = !!process.env.PLATELET_MUTE;
+const quiet = !!process.env.PLATELET_MUTE, windows = process.platform === 'win32';
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 if (process.env.PLATELET_FAKE_MEDIA) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 // WebGPU, for sites the reader chose it for: the browser leaves a file named so. Otherwise everything is
 // drawn without the graphics card, which takes some 80 MB less and keeps pages away from its driver.
-const features = ['WebRTCPipeWireCapturer'], graphics = fs.existsSync(path.join(dir, 'graphics'));
+const features = windows ? [] : ['WebRTCPipeWireCapturer'], graphics = fs.existsSync(path.join(dir, 'graphics'));
 if (!graphics) app.disableHardwareAcceleration();
-else {
+else if (!windows) {
     const card = !process.env.PLATELET_SOFT_GPU && fs.existsSync('/dev/dri') && fs.readdirSync('/dev/dri').some(n => {
         try { fs.accessSync('/dev/dri/' + n, fs.constants.R_OK | fs.constants.W_OK); return n.startsWith('renderD'); } catch { return false; }
     });
@@ -110,14 +110,15 @@ function to_jar(v, url) {
     return true;
 }
 
-const data = process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local/share');
+const data = process.env.XDG_DATA_HOME || (windows && process.env.LOCALAPPDATA) || path.join(app.getPath('home'), '.local/share');
 app.setPath('userData', path.join(data, process.env.PLATELET_PROFILE ? `platelet-${process.env.PLATELET_PROFILE}` : 'platelet', 'media'));
 app.setName('Platelet');
 // Everything Chromium writes is the reader's alone.
 fs.mkdirSync(app.getPath('userData'), { recursive: true, mode: 0o700 });
 fs.chmodSync(app.getPath('userData'), 0o700);
 
-const wire = net.connect(path.join(dir, 's'));
+// Node knows no Unix sockets on Windows, so ../win/start.c passes the lines on there.
+const wire = net.connect(process.env.PLATELET_PIPE || path.join(dir, 's'));
 wire.on('error', () => app.exit(1));
 wire.on('close', () => leaving || app.exit(0));
 let leaving = false;
@@ -126,8 +127,9 @@ const escape = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/\r\n/g, '\n'
 const unescape = s => s.replace(/\\(.)/g, (_, c) => c === 'n' ? '\n' : c === 't' ? '\t' : c);
 const host = url => { try { return new URL(url).hostname; } catch { return ''; } };
 
-const frames = fs.openSync(path.join(dir, 'frames'), 'w+', 0o600);
-fs.ftruncateSync(frames, BUFFER * 10);
+// On Windows start.c has made it, as a file that takes no space on the disk.
+const frames = fs.openSync(path.join(dir, 'frames'), windows ? 'r+' : 'w+', 0o600);
+if (!windows) fs.ftruncateSync(frames, BUFFER * 10);
 
 const views = new Map(); // by number
 // What each window of the browser shows. `screen N` says whose the next lines are. Pictures 2 and 3 stay unused, as
@@ -857,6 +859,12 @@ function strict(s, h) {
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|platelet-media|Platelet)\/\S+/gi, '');
 
 app.whenReady().then(async () => {
+    // Electron as its makers build it has no Widevine and no `components`.
+    if (components) await fetch_widevine();
+    listen();
+});
+
+async function fetch_widevine() {
     // Asking for a newer Widevine tells Google that somebody uses this program, so it is done once a week only.
     const asked = path.join(app.getPath('userData'), 'widevine-asked');
     const day = 86400000, last = (() => { try { return fs.statSync(asked).mtimeMs; } catch { return 0; } })();
@@ -866,8 +874,11 @@ app.whenReady().then(async () => {
     // Fetches Google's Widevine on the first start; pages load once it is there. Without a
     // connection, everything but protected video still works.
     await Promise.race([components.whenReady().catch(e => say('log widevine ' + e)), new Promise(r => setTimeout(r, 20000))]);
+}
+
+function listen() {
     say('ready');
     let rest = '';
     wire.setEncoding('utf8');
     wire.on('data', d => { rest += d; const lines = rest.split('\n'); rest = lines.pop(); for (const l of lines) try { run(l); } catch (e) { say('log ' + e); } });
-});
+}
