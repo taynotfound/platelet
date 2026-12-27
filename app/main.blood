@@ -100,7 +100,7 @@ fn Link.start(mut l: Link, dirs: std.sync.Channel<str>, way: str) -> bool needs 
     // Making the folder fails if anything has that name already, so nobody can plant one.
     // The session's own folder can be named without being there, as in containers and after `su`.
     let name = "platelet-${std.sys.Process.pid()}-${l.tag}-${l.starts}"
-    let dir = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/$name"
+    let dir = "${platelet.places.session()}/$name"
     let made = true
     std.sys.Fs.create_dir_mode(dir, 0o700) catch { _ => made = false }
     if !made {
@@ -728,9 +728,9 @@ fn place() -> str needs { std.sys.Env } {
 }
 
 fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
-    let home = std.sys.home_dir() ?? return
-    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
-    let cache = std.sys.Env.var("XDG_CACHE_HOME") ?? "$home/.cache"
+    let home = platelet.places.plain(std.sys.home_dir() ?? return)
+    let config = platelet.places.config(home)
+    let cache = platelet.places.cache(home)
     let place = place()
     if place.len() > 9 { a.profile = place[9..place.len()].clone() }
     let lang = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? ""
@@ -739,7 +739,7 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     for f in (std.sys.Fs.list(config) catch { _ => [] }) { if f.name.starts_with("platelet-") && platelet.state.good_name(f.name[9..f.name.len()]) { a.profiles.push(f.name[9..f.name.len()].clone()) } }
     std.sys.Fs.make_dir_all("$config/$place") catch { _ => {} }
     std.sys.Fs.make_dir_all("$cache/$place/lists") catch { _ => {} }
-    let data = std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"
+    let data = platelet.places.data(home)
     a.data_home = data.clone()
     std.sys.Fs.make_dir_all("$data/$place") catch { _ => {} }
     // Kept beside the bookmarks: computers may well have the same name, and one that lost its
@@ -779,7 +779,7 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
         a.swift.jar = "$data/$place/webkit/cookies.sqlite"
         a.swift.bare = !(std.sys.Fs.exists("$data/$place/swift-in") catch { _ => false })
     }
-    let there = std.sys.Fs.exists("$engine/run.sh") catch { _ => false }
+    let there = std.sys.Fs.exists(platelet.places.starter(engine)) catch { _ => false }
     if !there { a.helper = .Missing }
 }
 
@@ -815,7 +815,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     let next: u64 = 0
     let bar_was = a.bar_h()
     let began = std.sys.Clock.now()
-    a.self_path = std.sys.Env.var("APPIMAGE") ?? (std.sys.Process.self_path() catch { _ => "platelet" })
+    a.self_path = std.sys.Env.var("APPIMAGE") ?? platelet.places.plain(std.sys.Process.self_path() catch { _ => "platelet" })
     if !little { a.app_file = std.sys.Env.var("PLATELET_FILE") ?? "" }
     let folder = a.past.folder.clone()
     let config = a.config.clone()
@@ -837,7 +837,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     a.spread_way()
     a.now = std.sys.Clock.wall().ns.to_u64() / 1_000_000_000
     if !little { a.want_media() }
-    let shown = if std.sys.Env.var("WAYLAND_DISPLAY") is .Some(_) { "Wayland" } else { "X11" }
+    let shown = if std.os.windows() { "Windows" } else if std.sys.Env.var("WAYLAND_DISPLAY") is .Some(_) { "Wayland" } else { "X11" }
     a.desktop = "${std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "unknown"}, $shown"
     // What the last run left, and the report that was not dealt with yet.
     if !little && a.reports.on { a.reports.text = platelet.chores.read_whole("$folder/crashes/last"); a.look_faults() }
@@ -902,7 +902,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     l3.close()
     l4.close()
     if a.door >= 0 { shut(mut a.door); std.sys.Fs.remove("$folder/door") catch { _ => {} } }
-    let naps = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/platelet-${std.sys.Process.pid()}-naps"
+    let naps = "${platelet.places.session()}/platelet-${std.sys.Process.pid()}-naps"
     std.sys.Fs.remove_tree(naps) catch { _ => {} }
     if a.past.folder.is_empty() { return }
     if a.aside.restyle.dirty { platelet.chores.write_private("${a.past.folder}/sites/${a.aside.restyle.site}.css", a.aside.restyle.text) }
@@ -926,6 +926,12 @@ pub fn main() -> u8 {
         if args.len() >= 2 && args[0] == "--profile" {
             // The package's start script does this itself. Everything started from here inherits the name.
             if !platelet.state.good_name(args[1]) { return 2 }
+            if std.os.windows() {
+                let me = platelet.places.plain(std.sys.Process.self_path() catch { _ => return 1 })
+                let again: Vec<str> = ["detach".clone(), "-p".clone(), args[1].clone(), me.clone()]
+                for i in 2..args.len() { again.push(args[i].clone()) }
+                return platelet.chores.replace_with(platelet.places.starter("${platelet.url.folder(me)}/engine"), move again)
+            }
             let again: Vec<str> = ["PLATELET_PROFILE=${args[1]}", std.sys.Process.self_path() catch { _ => return 1 }]
             for i in 2..args.len() { again.push(args[i].clone()) }
             return platelet.chores.replace_with("env", move again)
@@ -944,7 +950,7 @@ pub fn main() -> u8 {
         if start == "--app" && args.len() > 3 { app = true; little = true; start = args[3].clone() }
         if steps.is_empty() {
             let home = std.sys.home_dir() ?? ""
-            let door = "${std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"}/${place()}/door"
+            let door = "${platelet.places.data(home)}/${place()}/door"
             if start == "--do" {
                 let words = ""
                 for i in 1..args.len() { if i > 1 { words.push(" ") }; words.push(args[i]) }
@@ -952,7 +958,7 @@ pub fn main() -> u8 {
                 return if hand_over(door, "do $words") { 0 } else { 1 }
             }
             if start == "--mcp" { platelet.mcp.serve(door); return 0 }
-            let settings = std.sys.Fs.read_text("${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"}/${place()}/settings") catch { _ => "" }
+            let settings = std.sys.Fs.read_text("${platelet.places.config(home)}/${place()}/settings") catch { _ => "" }
             let tab = start == "--tab"
             little = start == "--little" || (!tab && !start.is_empty() && settings.contains("\nlittle 1"))
             wm = start == "--wm"
@@ -967,7 +973,7 @@ pub fn main() -> u8 {
             if start.is_empty() { little = false }
             if !little && hand_over(door, "open ${if start.is_empty() { platelet.url.HOME } else { start }}") { return 0 }
         }
-        let me = std.sys.Process.self_path() catch { _ => "" }
+        let me = platelet.places.plain(std.sys.Process.self_path() catch { _ => "" })
         let engine = std.sys.Env.var("PLATELET_ENGINE") ?? "${platelet.url.folder(me)}/engine"
         let w = Wires {
             pages: std.sync.Channel.new<platelet.net.Job>(0)
@@ -989,14 +995,14 @@ pub fn main() -> u8 {
             let t2 = fork { work(w.pages, w.replies) }
             let t3 = fork { work(w.pictures, w.replies) }
             let t4 = fork { work(w.pictures, w.replies) }
-            let t5 = fork { chore("$engine/run.sh", w.chores, w.done) }
-            let t11 = fork { chore("$engine/run.sh", w.slow, w.done) }
-            let t6 = fork { keep("$engine/run.sh", false, w.dirs, w.done) }
+            let t5 = fork { chore(platelet.places.starter(engine), w.chores, w.done) }
+            let t11 = fork { chore(platelet.places.starter(engine), w.slow, w.done) }
+            let t6 = fork { keep(platelet.places.starter(engine), false, w.dirs, w.done) }
             let t9 = fork { keep("$engine/media/run.sh", true, w.calls, w.done) }
             let t12 = fork { keep_swift("$engine/swift.sh", w.swift, w.done) }
             let t10 = fork { wait_push("$engine/push.sh", w.push, w.done) }
             let t8 = fork { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { work(w.near, w.replies) } }
-            let t7 = fork { platelet.chores.vault("$engine/run.sh", w.asks, w.done) }
+            let t7 = fork { platelet.chores.vault(platelet.places.starter(engine), w.asks, w.done) }
             browse(w, engine, start, little, app, wm, steps)
             w.pages.close()
             w.near.close()

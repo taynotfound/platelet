@@ -678,6 +678,18 @@ pub fn swap_media(to: str, want: str) -> bool needs { std.sys.Fs } {
     false
 }
 
+/// Starts a program on its own feet, or everything else would wait for its window to close. `helper` can do that on Windows.
+fn detach(helper: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
+    let all: Vec<str> = [if std.os.windows() { "detach".clone() } else { "-f".clone() }]
+    for a in move args { all.push(move a) }
+    go(if std.os.windows() { helper.clone() } else { "setsid" }, move all)
+}
+
+/// Hands a link or a file to the program the desktop has for it.
+fn outside(helper: str, what: str) -> bool needs { std.sys.Process } {
+    if std.os.windows() { go(helper, ["open".clone(), what.clone()]) } else { go("xdg-open", [what.clone()]) }
+}
+
 /// Runs a program to its end and says whether it was content.
 fn go(program: str, move args: Vec<str>) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command(program)
@@ -805,7 +817,14 @@ fn app_entry(program: str, profile: str, data: str, title: str, url: str, has_ic
 }
 
 /// Asks with the desktop's own dialog for a page to open.
-fn choose_file() -> str needs { std.sys.Process } {
+fn choose_file(helper: str) -> str needs { std.sys.Process } {
+    if std.os.windows() {
+        let ask = std.sys.command(helper)
+        ask.args.push("choose")
+        let path = ""
+        try { path = platelet.doc.decode(std.sys.Process.run(ask)?.stdout) } catch { _ => {} }
+        return path.trim().clone()
+    }
     let cmd = std.sys.command("/bin/sh")
     cmd.args.push("-c")
     cmd.args.push("case \"$$XDG_CURRENT_DESKTOP\" in *KDE*) set -- kdialog zenity;; *) set -- zenity kdialog;; esac; command -v $$1 >/dev/null || shift; case $$1 in kdialog) exec kdialog --title 'Open file' --getopenfilename \"$$HOME\" 'Web pages, pictures and documents (*.html *.htm *.xhtml *.mhtml *.svg *.pdf *.txt *.md *.png *.jpg *.jpeg *.gif *.webp *.avif *.mp4 *.webm *.mp3 *.ogg)|All files (*)';; *) exec zenity --file-selection --title='Open file';; esac")
@@ -906,6 +925,12 @@ pub fn close_folder(path: str) needs { std.sys.Fs } {
 pub fn write_private(path: str, text: str) needs { std.sys.Fs } {
     let tmp = "$path.new"
     std.sys.Fs.remove(tmp) catch { _ => {} }
+    // Windows knows no such modes. The reader's own folders are closed to others there as they are.
+    if std.os.windows() {
+        std.sys.Fs.write(tmp, std.bytes.of_str(text)) catch { _ => return }
+        std.sys.Fs.rename(tmp, path) catch { _ => {} }
+        return
+    }
     let fd = std.sys.Fs.open(tmp, .CreateNew) catch { _ => return }
     let closed = true
     std.sys.set_file_mode(fd, 0o600) catch { _ => closed = false }
@@ -992,8 +1017,7 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         .Backdrop { path, max_w } => backdrop(path, max_w)
         .Way { folder, door } => { way.folder = folder.clone(); way.door = door.clone(); Done.Nothing }
         .Source { url } => { let got = pull(url, 4 * 1024 * 1024, way); if got.ok { Done.Source { url: url.clone(), text: platelet.doc.decode(got.body) } } else { .Said { text: "The page's source did not come." } } }
-        // Started on its own feet, or everything else would wait here until its window closes.
-        .Profile { program, name } => { if go("setsid", ["-f".clone(), program.clone(), "--profile".clone(), name.clone()]) { Done.Nothing } else { .Said { text: "No new window could be opened." } } }
+        .Profile { program, name } => { if detach(helper, [program.clone(), "--profile".clone(), name.clone()]) { Done.Nothing } else { .Said { text: "No new window could be opened." } } }
         .Pack { to, config, data } => pack(to, config, data)
         .Unpack { from } => {
             let text = std.sys.Fs.read_text(from) catch { _ => return .Said { text: "There is no $from" } }
@@ -1010,8 +1034,8 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         .Tint { want, config, home, desktop, dark, known } => .Tint { found: platelet.tint.find(want, config, home, desktop, dark, known) }
         .GetMedia { to } => get_media(helper, to, way)
         .NewMedia { to } => new_media(helper, to, way)
-        .Outside { what } => { if go("xdg-open", [what.clone()]) { Done.Nothing } else { .Said { text: "No program on this computer opens that." } } }
-        .AskFile => .FileChosen { path: choose_file() }
+        .Outside { what } => { if outside(helper, what) { Done.Nothing } else { .Said { text: "No program on this computer opens that." } } }
+        .AskFile => .FileChosen { path: choose_file(helper) }
         .Jar { file, cache } => {
             let text = if std.sys.Fs.exists(file) catch { _ => false } { moved(helper, cache, ["jar", file.clone(), "-"]) } else { "" }
             // Once is enough. What is signed out there later must not come back.
@@ -1025,12 +1049,12 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
         }
         .AtHome { what } => at_home(helper, what)
         .AppEntry { program, profile, data, title, url, icon, off } => app_entry(program, profile, data, title, url, icon, off)
-        .Window { program, url } => { if go("setsid", ["-f".clone(), program.clone(), "--little".clone(), url.clone()]) { Done.Nothing } else { .Said { text: "No new window could be opened." } } }
+        .Window { program, url } => { if detach(helper, [program.clone(), "--little".clone(), url.clone()]) { Done.Nothing } else { .Said { text: "No new window could be opened." } } }
         .Style { path } => {
             std.sys.Fs.make_dir_all(platelet.url.folder(path)) catch { _ => {} }
             let there = std.sys.Fs.read_text(path) catch { _ => "" }
             if there.is_empty() { std.sys.Fs.write(path, std.bytes.of_str("/* Your own style for this site. It wins over the site's when marked !important. */\n")) catch { _ => {} } }
-            if go("xdg-open", [path.clone()]) { Done.Nothing } else { .Said { text: "The style is at $path" } }
+            if outside(helper, path) { Done.Nothing } else { .Said { text: "The style is at $path" } }
         }
         .Guess { url, typed } => .Guessed { typed: typed.clone(), words: guess(url, way) }
         .FindAddon { slug } => find_addon(slug, way)

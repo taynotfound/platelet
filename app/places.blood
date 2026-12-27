@@ -1,0 +1,39 @@
+/// Where things lie, and what starts them, on Windows and elsewhere. All other files ask here.
+namespace platelet.places
+
+/// Windows separates folders with a backslash too, and everything here goes by the plain one.
+pub fn plain(path: str) -> str { if std.os.windows() { path.replace("\\", "/") } else { path.clone() } }
+
+/// A path that starts with a drive, such as `C:\page.html`, the way file addresses have it: `/C:/page.html`.
+pub fn from_drive(path: str) -> Option<str> {
+    if path.len() < 3 || path.byte(1) != ':' || (path.byte(2) != '\\' && path.byte(2) != '/') { return .None }
+    let c = path.byte(0) | 32
+    if c < 'a' || c > 'z' { return .None }
+    .Some("/${path.replace("\\", "/")}")
+}
+
+fn pick(xdg: str, windows: str, home: str, here: str, there: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var(xdg) is .Some(p) { return plain(p) }
+    if !std.os.windows() { return "$home/$here" }
+    if std.sys.Env.var(windows) is .Some(p) { plain(p) } else { "$home/$there" }
+}
+
+/// The folder for settings. engine/win/start.c looks for it in the same way.
+pub fn config(home: str) -> str needs { std.sys.Env } { pick("XDG_CONFIG_HOME", "APPDATA", home, ".config", "AppData/Roaming") }
+
+/// The folder for what the reader keeps. engine/media/main.js looks for it in the same way.
+pub fn data(home: str) -> str needs { std.sys.Env } { pick("XDG_DATA_HOME", "LOCALAPPDATA", home, ".local/share", "AppData/Local") }
+
+/// The folder for what can be fetched again. Windows has none of its own, and it must not be the one above.
+pub fn cache(home: str) -> str needs { std.sys.Env } {
+    if std.os.windows() && std.sys.Env.var("XDG_CACHE_HOME") is .None { return "${data(home)}/platelet-cache" }
+    pick("XDG_CACHE_HOME", "", home, ".cache", "")
+}
+
+/// The folder for what is gone with the session. On Windows the one for temporary files is the reader's own.
+pub fn session() -> str needs { std.sys.Env } {
+    plain(std.sys.Env.var("XDG_RUNTIME_DIR") ?? (if std.os.windows() { std.sys.Env.var("TEMP") ?? "C:/Windows/Temp" } else { "/tmp" }))
+}
+
+/// The program that starts the full engine.
+pub fn starter(engine: str) -> str { if std.os.windows() { "$engine/start.exe" } else { "$engine/run.sh" } }
