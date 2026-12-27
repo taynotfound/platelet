@@ -261,12 +261,13 @@ function dress(s) {
         for (let i = 1; fs.existsSync(to); i++) to = path.join(folder, `${named.name} (${i})${named.ext}`);
         item.setSavePath(to);
         fetching.set(n, item);
-        say(`dl ${n} start ${to}`);
+        say(`dl ${n} start ${windows ? to.replace(/\\/g, '/') : to}`);
         const from = item.getURLChain()[0] || '';
         if (web(from)) say(`dl ${n} from ${s === session.defaultSession ? 'kept' : 'alone'} ${from}`);
         let told = 0;
         item.on('updated', () => { if (Date.now() - told > 300) { told = Date.now(); say(`dl ${n} got ${item.getReceivedBytes()} ${item.getTotalBytes()}`); } });
-        item.once('done', (_, state) => { fetching.delete(n); say(state === 'completed' ? `dl ${n} done ${item.getReceivedBytes()}` : `dl ${n} fail ${state === 'cancelled' ? 'Stopped.' : 'The connection broke.'}`); });
+        // Windows asks before it runs a program that says where it is from.
+        item.once('done', (_, state) => { fetching.delete(n); if (windows && state === 'completed') try { fs.writeFileSync(to + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n'); } catch { } say(state === 'completed' ? `dl ${n} done ${item.getReceivedBytes()}` : `dl ${n} fail ${state === 'cancelled' ? 'Stopped.' : 'The connection broke.'}`); });
     });
 }
 

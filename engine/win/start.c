@@ -176,6 +176,13 @@ static bool here(wchar_t *out) {
     return true;
 }
 
+// Ends this program, and with it the engine, if the engine no longer listens.
+static DWORD WINAPI give_up(void *unused) {
+    (void)unused;
+    Sleep(8000);
+    ExitProcess(0);
+}
+
 static int run_engine(const wchar_t *folder) {
     wchar_t home[PATH_ROOM], program[PATH_ROOM], script[PATH_ROOM], name[128];
     static wchar_t line[LINE_ROOM];
@@ -209,6 +216,7 @@ static int run_engine(const wchar_t *folder) {
     if (!ways[0] || !ways[1]) return 1;
     // Whoever hangs up first: the engine may still forget sites after the browser has gone, and has a moment for it.
     if (WaitForMultipleObjects(2, ways, FALSE, INFINITE) == WAIT_OBJECT_0) {
+        CreateThread(NULL, 0, give_up, NULL, 0, NULL);
         // Closing the pipe would lose what was said last.
         FlushFileBuffers(tube);
         CancelIoEx(tube, NULL);
@@ -218,7 +226,9 @@ static int run_engine(const wchar_t *folder) {
     return 0;
 }
 
-static int open_it(const wchar_t *what) {
+static int open_it(wchar_t *what) {
+    // The browser writes its paths with plain strokes, which not every program takes.
+    if (what[0] && what[1] == L':') for (wchar_t *p = what; *p; p++) if (*p == L'/') *p = L'\\';
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     SHELLEXECUTEINFOW s = { .cbSize = sizeof s, .fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, .lpFile = what, .nShow = SW_SHOWNORMAL };
     return ShellExecuteExW(&s) ? 0 : 1;
