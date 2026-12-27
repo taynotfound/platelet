@@ -57,11 +57,17 @@ jobs:
           name: windows
           path: packed
       - run: Expand-Archive packed/Platelet-windows-x64.zip -DestinationPath packed
-      - run: python pack/check-windows.py packed/Platelet page.png
+      - name: Open it in a window, look at the screen, and close it
+        run: pack/open-windows.ps1 packed/Platelet screen.png
+      - name: Open a page twice without a window, and look whether the sign-in stays
+        if: always()
+        run: python pack/check-windows.py packed/Platelet page.png
       - if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-pictures
-          path: page.png
+          path: |
+            screen.png
+            page.png
           if-no-files-found: ignore
           retention-days: 7

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Opens a page in the full engine with a packed Platelet for Windows, and looks whether the window shows it.
+"""Opens a page in the full engine with a packed Platelet for Windows, and looks whether the window shows it, and
+whether a second start still has the cookie the first one was given.
 
 usage: check-windows.py FOLDER PICTURE.png [STARTER ...]
 
@@ -13,14 +14,17 @@ COLOUR = (18, 196, 106)
 PAGE = b"""<!doctype html><title>Opened well</title><style>body{background:rgb(18,196,106);font:40px sans-serif}</style>
 <h1>Opened well</h1><p id=p></p><script>p.textContent = navigator.userAgent;
 onload = () => requestAnimationFrame(() => fetch('/shown?' + innerWidth + 'x' + innerHeight));</script>"""
-asked = []
+asked, cookies = [], []
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         asked.append((self.path, self.headers.get("User-Agent", "")))
+        if self.path == "/":
+            cookies.append(self.headers.get("Cookie", ""))
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
+        self.send_header("Set-Cookie", "signed=in; Max-Age=86400; Path=/")
         self.send_header("Content-Length", str(len(PAGE)))
         self.end_headers()
         self.wfile.write(PAGE)
@@ -81,7 +85,8 @@ with open(steps, "w", newline="\n") as f:
     f.write("".join(f"{s * 1000} shot {there(picture)}\n" for s in range(5, LAST, 5)) + f"{LAST * 1000} quit\n")
 if os.path.exists(picture):
     os.remove(picture)
-p = subprocess.Popen(starter + [os.path.join(folder, "platelet.exe"), "--script", there(steps), f"http://127.0.0.1:{server.server_address[1]}/"], env=env)
+start = starter + [os.path.join(folder, "platelet.exe"), "--script", there(steps), f"http://127.0.0.1:{server.server_address[1]}/"]
+p = subprocess.Popen(start, env=env)
 began, part = time.time(), 0.0
 while time.time() - began < LAST + 20 and p.poll() is None:
     time.sleep(1)
@@ -94,6 +99,19 @@ while time.time() - began < LAST + 20 and p.poll() is None:
 print("asked for:", *asked, sep="\n    ")
 print(f"{part:.0%} of the window has the colour of the page, after {time.time() - began:.0f} s")
 good = part > 0.5 and any(a[0].startswith("/shown") and "Chrome/" in a[1] for a in asked)
+try:
+    p.wait(LAST + 20)
+except subprocess.TimeoutExpired:
+    p.kill()
+time.sleep(2)
+seen = len(cookies)
+p = subprocess.Popen(start, env=env)
+began = time.time()
+while time.time() - began < LAST + 20 and p.poll() is None and len(cookies) == seen:
+    time.sleep(1)
+kept = "signed=in" in "".join(cookies[seen:])
+print("the second start", "still has" if kept else "has lost", "the cookie of the first")
+good = good and kept
 try:
     p.wait(LAST + 20)
 except subprocess.TimeoutExpired:

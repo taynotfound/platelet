@@ -34,6 +34,8 @@ for f in motion.js keys.js keyrelay.js; do cp "engine/$f" "$app/engine/"; done
 cp -r "$electron" "$app/engine/electron"
 
 cp LICENSE THIRD_PARTY_NOTICES "$app/"
+cp pkg/LICENSE-blood "$app/licences/blood-LICENSE"
+cp engine/third_party/LICENSE-darkreader "$app/licences/darkreader-LICENSE"
 cp "$electron/LICENSE" "$app/licences/electron-LICENSE"
 cp "$electron/LICENSES.chromium.html" "$app/licences/"
 cp "$LLVM_MINGW/LICENSE.TXT" "$app/licences/llvm-mingw-LICENSE.txt"
