@@ -532,23 +532,24 @@ struct UiGpu {
     uint32_t                    icon_run_prefix;
 };
 
+// Through the table: mingw's headers and Microsoft's give the C macro for these two different arguments.
 static D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu(UiGpu *g, uint32_t slot) {
     D3D12_CPU_DESCRIPTOR_HANDLE h;
-    ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(g->srv_heap, &h);
+    g->srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(g->srv_heap, &h);
     h.ptr += (SIZE_T)slot * (SIZE_T)g->srv_inc;
     return h;
 }
 
 static D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu(UiGpu *g, uint32_t slot) {
     D3D12_GPU_DESCRIPTOR_HANDLE h;
-    ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(g->srv_heap, &h);
+    g->srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(g->srv_heap, &h);
     h.ptr += (UINT64)slot * (UINT64)g->srv_inc;
     return h;
 }
 
 static D3D12_CPU_DESCRIPTOR_HANDLE rtv_cpu(UiGpu *g, uint32_t slot) {
     D3D12_CPU_DESCRIPTOR_HANDLE h;
-    ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(g->rtv_heap, &h);
+    g->rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(g->rtv_heap, &h);
     h.ptr += (SIZE_T)slot * (SIZE_T)g->rtv_inc;
     return h;
 }
