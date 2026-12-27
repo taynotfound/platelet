@@ -3594,6 +3594,8 @@ int fetch_main(const char *url, const char *sum, const char *folder);
 int update_main(const char *url, const char *sum, const char *file);
 
 int main(int argc, char **argv) {
+    // WebKit stops the clock of a silenced film nobody sees. It would never end, and YouTube never start the next one.
+    g_setenv("WEBKIT_GST_ALLOW_PLAYBACK_OF_INVISIBLE_VIDEOS", "1", FALSE);
     if (argc == 5 && !strcmp(argv[1], "get")) { use_door(argv[4]); return get_main(argv[2], argv[3]); }
     if (argc == 6 && !strcmp(argv[1], "fetch")) { use_door(argv[5]); return fetch_main(argv[2], argv[3], argv[4]); }
     if (argc == 6 && !strcmp(argv[1], "update")) { use_door(argv[5]); return update_main(argv[2], argv[3], argv[4]); }
