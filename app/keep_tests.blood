@@ -60,3 +60,7 @@ test "settings travel in one file, without what opens doors" {
     assert(got[1].text == "p {\n\tcolor: red\n}")
     assert(platelet.keep.unbundle("something else").len() == 0)
 }
+
+test "sizes read as people say them" {
+    assert size(11) == "11 bytes" && size(1) == "1 byte" && size(1000) == "1 kB" && size(300_000) == "300 kB" && size(2_500_000) == "2.5 MB"
+}

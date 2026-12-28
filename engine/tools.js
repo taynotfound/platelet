@@ -89,9 +89,12 @@
         const drop = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|NAV|ASIDE|FOOTER|FORM|BUTTON|INPUT|SELECT|TEXTAREA|SVG|IFRAME|CANVAS|OBJECT|EMBED|DIALOG)$/i;
         const skip = e => drop.test(e.tagName) || e.hidden || e.getAttribute('aria-hidden') === 'true' || (junk.test(e.className + ' ' + e.id) && e.innerText?.length < document.body.innerText.length / 2) || getComputedStyle(e).display === 'none';
         const score = new Map(), add = (e, n) => { if (e && e !== document.documentElement) score.set(e, (score.get(e) || 0) + n); };
+        // Notes and sources make one long list of their own, which outweighs any part of an article cut into sections.
+        const notes = '[class*=reference],[class*=footnote],[class*=citation],[class*=bibliograph],[class*=endnote],[role=doc-endnotes],[role=doc-bibliography]';
         for (const p of document.querySelectorAll('p,pre,blockquote,li')) {
             const n = p.innerText?.trim().length || 0;
             if (n < 60 || p.closest('nav,aside,footer,form')) continue;
+            if (p.tagName === 'LI' && [p.parentElement, p.parentElement?.parentElement, p.parentElement?.parentElement?.parentElement].some(e => e?.matches(notes))) continue;
             const links = [...p.querySelectorAll('a')].reduce((s, l) => s + l.innerText.length, 0);
             if (links > n / 2) continue;
             add(p.parentElement, n); add(p.parentElement?.parentElement, n / 2); add(p.parentElement?.parentElement?.parentElement, n / 4);

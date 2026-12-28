@@ -3723,8 +3723,9 @@ static void run(char *line) {
         guint how = WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND;
         g_free(v->sought);
         v->sought = g_strdup(arg);
-        if (!*arg) webkit_find_controller_search_finish(f);
-        else { webkit_find_controller_count_matches(f, arg, how, 1000); webkit_find_controller_search(f, arg, how, 1000); }
+        // The marks of the last search go first: one typed a letter later otherwise leaves them on the page.
+        webkit_find_controller_search_finish(f);
+        if (*arg) { webkit_find_controller_count_matches(f, arg, how, 1000); webkit_find_controller_search(f, arg, how, 1000); }
     }
     else if (!strcmp(c, "find-next")) webkit_find_controller_search_next(webkit_web_view_get_find_controller(v->web));
     else if (!strcmp(c, "find-prev")) webkit_find_controller_search_previous(webkit_web_view_get_find_controller(v->web));

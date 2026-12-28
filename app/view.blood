@@ -425,7 +425,7 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                     face(a, mut v, s, i)
                     if a.tabs[i].pinned { return }
                     let loud = a.tabs[i].loud || a.tabs[i].muted
-                    let short = fit(mut v, a.tabs[i].title, each - if loud { 128.0 } else { 94.0 }, ui.Font.sized(13.0, ui.FACE_MEDIUM))
+                    let short = fit(mut v, a.tabs[i].title, each - if loud { 120.0 } else { 86.0 }, ui.Font.sized(13.0, ui.FACE_MEDIUM))
                     if each > 110.0 { v.text_box("t", short, .Fixed(each - if loud { 118.0 } else { 84.0 }), .Fixed(18.0), title) }
                     v.space()
                     if loud && each > 110.0 { icon_button(mut v, s, "loud", if a.tabs[i].muted { Icon.Quiet } else { Icon.Loud }, 26.0, true, bg, .Mute { ix: i }) }
