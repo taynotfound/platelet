@@ -531,3 +531,49 @@ test "Escape closes the card about the site" {
     send(mut a, .Stop)
     assert !a.guard.card
 }
+
+test "a tab taken to the light engine keeps the steps it took in the full one" {
+    let a = App { helper: .On }
+    a.visit("https://a.org/")
+    a.visit("https://github.com/")
+    assert a.status is .Web
+    let id = a.tabs[0].id
+    // The engine went on from there to two more pages, and back one.
+    a.accept_event(platelet.web.parse("history $id 1 1 2 https://github.com/x https://github.com/ 1 https://github.com/z"))
+    a.tabs[0].url = "https://github.com/y"
+    a.tabs[0].live = true
+    let c = ui.Cmds.new<Msg>()
+    a.update(.SwitchEngine, mut c)
+    assert !a.tabs[0].live
+    assert a.tabs[0].back.len() == 4 && a.tabs[0].back[3] == "https://github.com/x" && a.tabs[0].back[2] == "https://github.com/" && a.tabs[0].back[1] == "https://a.org/"
+    assert a.tabs[0].forward.len() == 1 && a.tabs[0].forward[0] == "https://github.com/z"
+    send(mut a, .Back)
+    assert a.tabs[0].url == "https://github.com/x"
+}
+
+test "the engine's history line is read with and without addresses" {
+    let e = platelet.web.parse("history 4 1 0 2 https://b.org/ https://a.org/ 0")
+    assert e is .History { id: 4, back: true, forward: false, .. }
+    if e is .History { backs, forwards, .. } { assert backs.len() == 2 && backs[1] == "https://a.org/" && forwards.len() == 0 }
+    let old = platelet.web.parse("history 4 0 1")
+    if old is .History { backs, forward, .. } { assert backs.len() == 0 && forward }
+}
+
+test "back from a page of Platelet's own leads through the steps the engine took" {
+    let a = App { helper: .On }
+    a.visit("https://a.org/")
+    a.visit("https://github.com/")
+    let id = a.tabs[0].id
+    a.tabs[0].live = true
+    // A link in the engine led on to another page.
+    a.accept_event(platelet.web.parse("url $id https://github.com/b"))
+    a.accept_event(platelet.web.parse("history $id 1 0 1 https://github.com/ 0"))
+    a.visit("platelet://settings")
+    send(mut a, .Back)
+    assert a.tabs[0].url == "https://github.com/b"
+    assert !a.tabs[0].live || a.out.any({ s => s == "close $id" })
+    send(mut a, .Back)
+    assert a.tabs[0].url == "https://github.com/"
+    send(mut a, .Back)
+    assert a.tabs[0].url == "https://a.org/"
+}

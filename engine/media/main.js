@@ -323,7 +323,17 @@ function adopt(id, win, alone, jar) {
     // Ctrl and the wheel, where the page has no use of its own for them.
     wc.on('zoom-changed', (e, way) => say(`zoom-wheel ${id} ${way === 'in' ? -1000 : 1000}`));
     wc.on('page-title-updated', (e, title) => say(`title ${id} ${title}`));
-    const moved = url => { say(`url ${id} ${url}`); say(`history ${id} ${+wc.navigationHistory.canGoBack()} ${+wc.navigationHistory.canGoForward()}`); };
+    // The addresses on either side follow, nearest first, so that a tab that leaves this engine keeps its steps.
+    const side = way => {
+        const h = wc.navigationHistory, out = [];
+        for (let i = h.getActiveIndex() + way; i >= 0 && i < h.length() && out.length < 30; i += way) {
+            const u = (h.getEntryAtIndex(i) || {}).url;
+            if (!u || /\s/.test(u) || u.length > 4096) break;
+            out.push(u);
+        }
+        return `${out.length}${out.map(u => ' ' + u).join('')}`;
+    };
+    const moved = url => { say(`url ${id} ${url}`); say(`history ${id} ${+wc.navigationHistory.canGoBack()} ${+wc.navigationHistory.canGoForward()} ${side(-1)} ${side(1)}`); };
     wc.on('did-navigate', (e, url) => { v.hushed = false; whereabouts.drop(wc); hush(); wc.setZoomFactor(zoom); moved(url); });
     wc.on('did-navigate-in-page', (e, url, main) => main && moved(url));
     wc.on('did-start-loading', () => { say(`start ${id}`); say(`progress ${id} 30`); });

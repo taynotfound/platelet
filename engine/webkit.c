@@ -654,9 +654,29 @@ static void on_title(WebKitWebView *web, GParamSpec *p, gpointer u) {
 
 // Where the page can go to. Pages such as YouTube change their address without loading anything, so a load is not
 // enough to tell it.
+// The addresses on either side follow, nearest first, so that a tab that leaves this engine keeps its steps.
 static void say_history(WebKitWebView *web) {
     View *v = view_of(web);
-    if (v) say("history %d %d %d", v->id, webkit_web_view_can_go_back(web), webkit_web_view_can_go_forward(web));
+    if (!v) return;
+    WebKitBackForwardList *l = webkit_web_view_get_back_forward_list(web);
+    GString *steps = g_string_new(NULL);
+    for (int way = -1; way <= 1; way += 2) {
+        GString *side = g_string_new(NULL);
+        int n = 0;
+        for (int i = 1; i <= 30; i++) {
+            WebKitBackForwardListItem *item = webkit_back_forward_list_get_nth_item(l, way * i);
+            if (!item) break;
+            const char *u = webkit_back_forward_list_item_get_uri(item);
+            // An address with a space, or a long one such as a picture in data:, cannot be sent in a line.
+            if (!u || !*u || strpbrk(u, " \t\n") || strlen(u) > 4096) break;
+            g_string_append_printf(side, " %s", u);
+            n++;
+        }
+        g_string_append_printf(steps, " %d%s", n, side->str);
+        g_string_free(side, TRUE);
+    }
+    say("history %d %d %d%s", v->id, webkit_web_view_can_go_back(web), webkit_web_view_can_go_forward(web), steps->str);
+    g_string_free(steps, TRUE);
 }
 
 static void on_steps(WebKitBackForwardList *l, WebKitBackForwardListItem *added, gpointer removed, WebKitWebView *web) {

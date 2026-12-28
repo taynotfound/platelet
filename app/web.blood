@@ -27,7 +27,8 @@ pub enum Event {
     Progress { id: u64, percent: u32 }
     Started { id: u64 }
     Done { id: u64 }
-    History { id: u64, back: bool, forward: bool }
+    /// What the page can step to, and the addresses there, nearest first.
+    History { id: u64, back: bool, forward: bool, backs: Vec<str>, forwards: Vec<str> }
     Failed { id: u64, why: str }
     /// The page draws too slowly without the graphics card, and has it from its next load on.
     Slow { id: u64 }
@@ -231,7 +232,15 @@ pub fn parse(line: str) -> Event {
         "progress" => .Progress { id, percent: num(mut rest).to_u32() }
         "start" => .Started { id }
         "done" => .Done { id }
-        "history" => { let back = num(mut rest) == 1; .History { id, back, forward: num(mut rest) == 1 } }
+        "history" => {
+            let back = num(mut rest) == 1
+            let forward = num(mut rest) == 1
+            let backs: Vec<str> = []
+            for _ in 0..num(mut rest) { backs.push(word(mut rest)) }
+            let forwards: Vec<str> = []
+            for _ in 0..num(mut rest) { forwards.push(word(mut rest)) }
+            .History { id, back, forward, backs, forwards }
+        }
         "failed-at" => .FailedAt { id, url: move rest }
         "stopped" => { let why = word(mut rest); .Stopped { id, why, url: move rest } }
         "shield" => .Shield { id, rest: move rest }

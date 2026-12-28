@@ -71,6 +71,9 @@ pub struct Tab {
     /// The last address that an engine really showed here. The one before a redirect never is.
     pub landed: str = ""
     pub can_forward: bool = false
+    /// The addresses the engine holding the page can step back and forward to, nearest first.
+    pub steps_back: Vec<str> = []
+    pub steps_forward: Vec<str> = []
     pub percent: u32 = 100
     pub site: platelet.site.Site = platelet.site.Site {}
     /// When the tab was last looked at, as a count of looks.
@@ -1032,11 +1035,45 @@ fn App.hopped(mut a: App, id: u64, url: str) {
     let t = a.tab_of(id) ?? return
     if t == a.active { a.visit(url); return }
     // A tab in the back loads it when somebody comes to it.
+    if a.tabs[t].live { a.let_go(t) }
     let old = std.mem.replace(mut a.tabs[t].url, url.clone())
     a.tabs[t].back.push(move old)
     a.tabs[t].forward = []
     a.tabs[t].title = platelet.url.host(url)
-    if a.tabs[t].live { a.tell("close $id"); a.tabs[t].live = false; a.tabs[t].can_back = false; a.tabs[t].can_forward = false }
+}
+
+/// The engine that holds tab `t`'s page closes it. The steps taken there become the tab's own,
+/// so that Back still leads where it did when another engine takes the tab.
+pub fn App.let_go(mut a: App, t: u64) {
+    a.tell("close ${a.tabs[t].id}")
+    a.tabs[t].live = false
+    a.tabs[t].loud = false
+    a.keep_steps(t)
+}
+
+/// The steps that the engine took for tab `t` join the tab's own.
+pub fn App.keep_steps(mut a: App, t: u64) {
+    let backs = std.mem.replace(mut a.tabs[t].steps_back, [])
+    let forwards = std.mem.replace(mut a.tabs[t].steps_forward, [])
+    let can_back = std.mem.replace(mut a.tabs[t].can_back, false)
+    let can_forward = std.mem.replace(mut a.tabs[t].can_forward, false)
+    if !can_back { backs = [] }
+    if !can_forward { forwards = [] }
+    let here = a.tabs[t].landed.clone()
+    if here.is_empty() || a.tabs[t].url == here {
+        for i in 0..backs.len() { a.tabs[t].back.push(backs[backs.len() - 1 - i].clone()) }
+        for i in 0..forwards.len() { a.tabs[t].forward.push(forwards[forwards.len() - 1 - i].clone()) }
+        return
+    }
+    // The tab went on from the engine's page, to one of Platelet's own say. What came before that page goes
+    // under it; what came after was left behind with the new step.
+    let back = std.mem.replace(mut a.tabs[t].back, [])
+    let at = back.len()
+    for i in 0..back.len() { if back[i] == here { at = i } }
+    for i in 0..back.len() {
+        if i == at { for j in 0..backs.len() { a.tabs[t].back.push(backs[backs.len() - 1 - j].clone()) } }
+        a.tabs[t].back.push(back[i].clone())
+    }
 }
 
 /// The page area, in points.
@@ -1794,6 +1831,9 @@ fn App.step(mut a: App, forward: bool) {
         a.tell("${if forward { "forward" } else { "back" }} ${a.tabs[t].id}")
         return
     }
+    if (if forward { a.tabs[t].forward.is_empty() } else { a.tabs[t].back.is_empty() }) { return }
+    // An engine that kept the page would count the step as a new one, and the next Back would come here again.
+    if a.tabs[t].live { a.let_go(t) }
     let to = if forward { a.tabs[t].forward.pop() ?? return } else { a.tabs[t].back.pop() ?? return }
     let old = std.mem.replace(mut a.tabs[t].url, move to)
     if forward { a.tabs[t].back.push(move old) } else { a.tabs[t].forward.push(move old) }
@@ -2024,7 +2064,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.learn(host, to, true)
             let t = a.active
             a.moving_over = a.tabs[t].live
-            if to == .Light && a.tabs[t].live { a.tell("close ${a.tabs[t].id}"); a.tabs[t].live = false; a.tabs[t].can_back = false; a.tabs[t].can_forward = false }
+            if to == .Light && a.tabs[t].live { a.let_go(t) }
             a.load(0)
         }
         .Panel => {
@@ -2297,7 +2337,8 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     if !never_ran { a.fell() }
     a.pip = 0
     a.cut_fetches(false)
-    for i in 0..a.tabs.len() { if !a.tabs[i].media && !a.tabs[i].swift { a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
+    // Pages it held come back in a new one, with the steps they had taken.
+    for i in 0..a.tabs.len() { if !a.tabs[i].media && !a.tabs[i].swift { if a.tabs[i].live { a.keep_steps(i) }; a.tabs[i].was_live = a.tabs[i].live; a.tabs[i].asked = 0; a.tabs[i].live = false; a.tabs[i].loud = false } }
     a.others_blank(false)
     a.drop_orphans()
     a.helper = if never_ran { .Missing } else { .Off }
@@ -2488,14 +2529,12 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .FailedAt { id, url } => { let t = a.tab_of(id) ?? return; if !url.is_empty() { a.tabs[t].url = move url; if id == shown { a.show_address() } } }
         .Stopped { id, why, url } => a.was_stopped(id, why, url)
         .Shield { id, rest } => a.shield_told(id, rest)
-        .History { id, back, forward } => { let t = a.tab_of(id) ?? return; a.tabs[t].can_back = back; a.tabs[t].can_forward = forward }
+        .History { id, back, forward, backs, forwards } => { let t = a.tab_of(id) ?? return; a.tabs[t].can_back = back; a.tabs[t].can_forward = forward; a.tabs[t].steps_back = backs; a.tabs[t].steps_forward = forwards }
         .Slow { id } => { if id == shown { a.toast = "This page draws slowly. Reload it, and the graphics card helps." } }
         .Failed { id, why } => {
             let t = a.tab_of(id) ?? return
             a.fell()
-            a.tell("close $id")
-            a.tabs[t].live = false
-            a.tabs[t].loud = false
+            a.let_go(t)
             a.drop_orphans()
             a.tabs[t].percent = 100
             if id == shown && (nameless(why) || !a.only_plain()) { a.status = .Failed { why: move why } }

@@ -234,7 +234,7 @@ fn App.moved(mut a: App) {
 fn App.settle_engine(mut a: App, media: bool) {
     let t = a.active
     if a.tabs[t].media == media { return }
-    if a.tabs[t].live { a.tell("close ${a.tabs[t].id}"); a.tabs[t].live = false; a.tabs[t].loud = false; a.tabs[t].can_back = false; a.tabs[t].can_forward = false }
+    if a.tabs[t].live { a.let_go(t) }
     a.tabs[t].media = media
 }
 

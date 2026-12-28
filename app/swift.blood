@@ -216,13 +216,7 @@ pub fn App.swift_settings(mut a: App) {
 fn App.settle_swift(mut a: App, ix: u64, on: bool) {
     a.tabs[ix].came_swift = a.tabs[ix].swift && !on
     if a.tabs[ix].swift == on { return }
-    if a.tabs[ix].live {
-        a.tell("close ${a.tabs[ix].id}")
-        a.tabs[ix].live = false
-        a.tabs[ix].loud = false
-        a.tabs[ix].can_back = false
-        a.tabs[ix].can_forward = false
-    }
+    if a.tabs[ix].live { a.let_go(ix) }
     a.tabs[ix].swift = on
 }
 

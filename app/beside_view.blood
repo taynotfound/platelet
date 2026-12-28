@@ -189,10 +189,14 @@ fn aside_notes(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: pla
             let on = platelet.aside.row_of(rows, at)
             let text = a.aside.pad.text
             if text.is_empty() {
+                // The hint stands on the first line, behind the caret, where the first letter goes.
                 let which = if a.aside.restyle.on { "" } else { a.note_site() }
-                note(mut v, s, "hint", fit(mut v, if a.aside.restyle.on { "CSS for ${a.style_site()}" } else if which.is_empty() { "Write anything here." } else { "A note for $which." }, width - 24.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                v.row("hint-line", ui.Box { h: .Fixed(platelet.state.NOTE_LINE), align: .Center }) { mut v =>
+                    v.row("caret", ui.Box { w: .Fixed(1.5), h: .Fixed(18.0), style: v.style(ui.Style { bg: .Some(s.primary) }) }) { mut v => {} }
+                    note(mut v, s, "hint", fit(mut v, if a.aside.restyle.on { "CSS for ${a.style_site()}" } else if which.is_empty() { "Write anything here." } else { "A note for $which." }, width - 24.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                }
             }
-            let last = std.num.min<u64>(rows.len(), a.aside.top + a.note_room())
+            let last = if text.is_empty() { a.aside.top } else { std.num.min<u64>(rows.len(), a.aside.top + a.note_room()) }
             for i in a.aside.top..last {
                 let (a0, b0) = rows[i]
                 // Rows are laid out a moment after the text changes.
