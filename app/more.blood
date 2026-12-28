@@ -535,8 +535,23 @@ fn App.give_up(mut a: App) {
 /// where the passwords are.
 fn App.open_to_agents(a: App, ix: u64) -> bool { !a.tabs[ix].alone && platelet.keep.on_web(a.tabs[ix].url) }
 
+/// Why a file may not go to a page for an AI tool, or "" when it may: the reader's own files only, and none
+/// of those that programs keep out of sight, where keys and sign-ins are.
+pub fn upload_refused(path: str, home: str) -> str needs { std.sys.Fs } {
+    if !path.starts_with("/") { return "\"$path\" is not a whole path. Give it from / on." }
+    // Through links, to where the file really is.
+    let real = std.sys.Fs.resolve(path) catch { _ => return "There is no file \"$path\"." }
+    let own = if home.is_empty() { "" } else { std.sys.Fs.resolve(home) catch { _ => home.clone() } }
+    if own.is_empty() || !real.starts_with("$own/") { return "Only files in the home folder can be given to pages." }
+    if real[own.len()..real.len()].contains("/.") { return "Hidden files and folders stay where they are: programs keep their secrets there." }
+    let st = std.sys.Fs.stat(real) catch { _ => return "There is no file \"$path\"." }
+    if !(st.kind is .File) { return "\"$path\" is not a file." }
+    if st.len > 200 * 1024 * 1024 { return "\"$path\" is larger than 200 MB." }
+    ""
+}
+
 /// Answers an AI tool at the door. None when the page has to be asked first.
-pub fn App.agent(mut a: App, fd: i32, line: str) -> Option<str> {
+pub fn App.agent(mut a: App, fd: i32, line: str) -> Option<str> needs { std.sys.Fs } {
     if !a.agents { return .Some("no Platelet does not let AI tools in. Its settings have a switch for that.") }
     let gap = line.find(" ") ?? line.len()
     let verb: str = line[0..gap].clone()
@@ -553,22 +568,39 @@ pub fn App.agent(mut a: App, fd: i32, line: str) -> Option<str> {
     }
     // `act TAB HOW TARGET TEXT`, the last three between tabs and escaped.
     let what = ""
-    if verb == "act" { let cut = rest.find(" ") ?? return .Some("no Nothing was named."); what = rest[cut + 1..rest.len()].clone(); rest = rest[0..cut].clone(); if rest == "-" { rest = "" } }
+    if verb == "act" || verb == "upload" { let cut = rest.find(" ") ?? return .Some("no Nothing was named."); what = rest[cut + 1..rest.len()].clone(); rest = rest[0..cut].clone(); if rest == "-" { rest = "" } }
     let ix = if rest.is_empty() || rest == "null" { a.active } else { a.tab_at(std.num.parse_u64(rest) ?? 0) ?? return .Some("no There is no such tab.") }
     if !a.open_to_agents(ix) { return .Some("no There is no such tab.") }
     if verb == "show" { a.pick(ix); return .Some("ok Tab ${a.tabs[a.active].id} is in front.") }
-    if verb != "read" && verb != "act" { return .Some("no Platelet cannot do that.") }
-    if verb == "act" {
+    if verb != "read" && verb != "act" && verb != "fields" && verb != "look" && verb != "upload" { return .Some("no Platelet cannot do that.") }
+    if verb == "act" || verb == "upload" {
         if !a.act { return .Some("no AI tools may only read here. Platelet's settings have a switch that lets them press and fill in things.") }
         if ix == a.active && a.status is .Ready { return .Some("no This page is in the light engine, where nothing can be pressed. Open what its links lead to instead.") }
     }
     if ix == a.active && a.status is .Loading { return .Some("no The page is still loading. Try again in a moment.") }
-    if ix == a.active && a.status is .Ready { return .Some("ok ${a.page.text}") }
+    if ix == a.active && a.status is .Ready { return .Some(if verb == "read" { "ok ${a.page.text}" } else { "no This page is in the light engine, which cannot do that. The full engine can show it for that." }) }
     if a.tabs[ix].media { return .Some("no Pages in the engine for calls cannot be read.") }
     if a.tabs[ix].swift { return .Some("no Pages in this engine cannot be read yet. The full engine can show them for that.") }
     if !a.tabs[ix].live { return .Some("no The tab is asleep. Show it first.") }
-    a.readers.push(Reader { fd, tab: a.tabs[ix].id, until: a.now + 10 })
-    if verb == "act" { a.tell("act ${a.tabs[ix].id} $what") } else { a.tell("read ${a.tabs[ix].id}") }
+    let id = a.tabs[ix].id
+    if verb == "upload" {
+        // `NAME\tPATHS`, a path on each line.
+        let plain = platelet.web.unescape(what)
+        let gap = plain.find("\t") ?? plain.len()
+        let list: str = plain[std.num.min(gap + 1, plain.len())..plain.len()].clone()
+        let paths: Vec<str> = []
+        for p in list.split("\n") { if !p.trim().is_empty() { paths.push(p.trim().clone()) } }
+        if paths.is_empty() { return .Some("no Name a file to give.") }
+        for p in paths { let why = upload_refused(p, a.tint.home); if !why.is_empty() { return .Some("no $why") } }
+        for p in paths { a.tell("drop-file $id $p") }
+        what = platelet.web.escape("upload\t${plain[0..gap]}\t")
+        a.toast = "An AI tool gave ${if paths.len() == 1 { platelet.keep.name_of(paths[0]) } else { "${paths.len()} files" }} to ${platelet.url.host(a.tabs[ix].url)}."
+    }
+    a.readers.push(Reader { fd, tab: id, until: a.now + 10 })
+    if verb == "act" || verb == "upload" { a.tell("act $id $what") }
+    else if verb == "fields" { a.tell("act $id ${platelet.web.escape("fields\t\t")}") }
+    else if verb == "look" { a.tell("look $id") }
+    else { a.tell("read $id") }
     .None
 }
 

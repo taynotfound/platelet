@@ -5,7 +5,7 @@ test "the protocol's greetings are answered" {
     let hello = step("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}")
     assert hello is .Say { line } && line.contains("\"id\":\"a\"") && line.contains("2025-03-26")
     let list = step("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
-    assert list is .Say { line } && std.json.Value.parse(line)?.get("result")?.get("tools")?.len() == 6
+    assert list is .Say { line } && std.json.Value.parse(line)?.get("result")?.get("tools")?.len() == 9
 }
 
 test "a tool call becomes a question, and its answer is quoted" {
@@ -14,4 +14,13 @@ test "a tool call becomes a question, and its answer is quoted" {
     let v = std.json.Value.parse(told("7", "ok a \"b\"\nc"))?
     assert v.get("result")?.get("content")?.at(0)?.get("text")?.as_str() == .Some("a \"b\"\nc")
     assert told("7", "no way").contains("\"isError\":true")
+}
+
+test "files and pictures go through the door as well" {
+    let up = step("{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"upload_file\",\"arguments\":{\"name\":\"Header\",\"paths\":[\"/h/a.png\",\"/h/b c.png\"]}}}")
+    assert up is .Ask { id, ask } && id == "8" && ask == "mcp upload - ${platelet.web.escape("Header\t/h/a.png\n/h/b c.png")}"
+    let none = step("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"upload_file\",\"arguments\":{}}}")
+    assert none is .Say { line } && line.contains("\"isError\":true")
+    assert step("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"look_at_page\",\"arguments\":{\"tab\":2}}}") is .Ask { id: _, ask } && ask == "mcp look 2"
+    assert step("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read_fields\",\"arguments\":{}}}") is .Ask { id: _, ask } && ask == "mcp fields "
 }

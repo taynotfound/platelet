@@ -92,13 +92,42 @@ test "two pages side by side, and a site's own settings" {
 }
 
 test "AI tools act only when let" {
-    let a = App { helper: .On, agents: true }
-    a.tabs = [Tab { id: 1, url: "https://a.example/", full: true, live: true }]
-    a.status = .Web
-    assert (a.agent(3, "act - click\\tBuy") ?? "").starts_with("no ")
-    a.act = true
-    assert a.agent(3, "act 1 click\\tBuy") is .None
-    assert a.out.contains("act 1 click\\tBuy")
+    provide { std.sys.Host } {
+        let a = App { helper: .On, agents: true }
+        a.tabs = [Tab { id: 1, url: "https://a.example/", full: true, live: true }]
+        a.status = .Web
+        assert (a.agent(3, "act - click\\tBuy") ?? "").starts_with("no ")
+        assert (a.agent(3, "upload - x\\t/etc/hostname") ?? "").starts_with("no ")
+        // Reading what is on the page needs no leave to act.
+        assert a.agent(3, "fields 1") is .None && a.out.contains("act 1 fields\\t\\t")
+        assert a.agent(3, "look 1") is .None && a.out.contains("look 1")
+        a.act = true
+        assert a.agent(3, "act 1 click\\tBuy") is .None
+        assert a.out.contains("act 1 click\\tBuy")
+    }
+}
+
+test "an AI tool gives a page only the reader's own files, none that are kept out of sight" {
+    provide { std.sys.Host } {
+        let home = "${std.sys.temp_dir()}/platelet-up-${std.sys.Clock.now()}"
+        for d in [home.clone(), "$home/Pictures", "$home/Pictures/.hid"] { std.sys.Fs.create_dir(d)? }
+        std.sys.Fs.write("$home/Pictures/sky.png", std.bytes.of_str("png"))?
+        std.sys.Fs.write("$home/Pictures/.hid/key", std.bytes.of_str("k"))?
+        assert platelet.state.upload_refused("$home/Pictures/sky.png", home) == ""
+        assert !platelet.state.upload_refused("$home/Pictures/.hid/key", home).is_empty()
+        assert !platelet.state.upload_refused("$home/Pictures/../Pictures/.hid/key", home).is_empty()
+        assert !platelet.state.upload_refused("$home/Pictures", home).is_empty()
+        assert !platelet.state.upload_refused("Pictures/sky.png", home).is_empty()
+        assert !platelet.state.upload_refused("/etc/hostname", home).is_empty()
+        let a = App { helper: .On, agents: true, act: true }
+        a.tint.home = home.clone()
+        a.tabs = [Tab { id: 1, url: "https://a.example/", full: true, live: true }]
+        a.status = .Web
+        assert a.agent(3, "upload 1 ${platelet.web.escape("Background\t$home/Pictures/sky.png")}") is .None
+        assert a.out.contains("drop-file 1 $home/Pictures/sky.png") && a.out.contains("act 1 ${platelet.web.escape("upload\tBackground\t")}")
+        assert a.toast.contains("sky.png") && a.toast.contains("a.example")
+        std.sys.Fs.remove_tree(home) catch { _ => {} }
+    }
 }
 
 test "proxies and profiles are looked at before they are used" {

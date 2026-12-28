@@ -2900,6 +2900,33 @@ static char *told(GObject *o, GAsyncResult *r) {
     return s;
 }
 
+// Files an AI tool gives to a field wait only a moment, so that a later upload of the person's own does not get them.
+static int dropped_turn;
+static gboolean let_files_go(gpointer u) {
+    if (dropped_turn == GPOINTER_TO_INT(u) && dropped_on) { g_clear_pointer(&dropped, g_ptr_array_unref); dropped_on = 0; }
+    return G_SOURCE_REMOVE;
+}
+static void on_upload(GObject *o, GAsyncResult *r, gpointer u) {
+    char *s = told(o, r), *flat = escape(s);
+    if (*s == '!') let_files_go(GINT_TO_POINTER(dropped_turn));
+    say("text %d %s", GPOINTER_TO_INT(u), flat);
+    g_free(s); g_free(flat);
+}
+
+// A picture of what is to be seen of the page, for an AI tool: a private file it reads once and removes.
+static void on_look(GObject *o, GAsyncResult *r, gpointer u) {
+    cairo_surface_t *picture = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(o), r, NULL);
+    char *path = g_build_filename(g_get_tmp_dir(), "platelet-look-XXXXXX.png", NULL);
+    int fd = picture && cairo_surface_status(picture) == CAIRO_STATUS_SUCCESS ? g_mkstemp_full(path, O_RDWR, 0600) : -1;
+    if (fd >= 0) close(fd);
+    bool good = fd >= 0 && cairo_surface_write_to_png(picture, path) == CAIRO_STATUS_SUCCESS;
+    if (fd >= 0 && !good) unlink(path);
+    char *flat = escape(path);
+    say("pictured %d %s", GPOINTER_TO_INT(u), good ? flat : "");
+    g_free(flat); g_free(path);
+    if (picture) cairo_surface_destroy(picture);
+}
+
 static void on_hint(GObject *o, GAsyncResult *r, gpointer u) { char *s = told(o, r); say("hinted %d %s", GPOINTER_TO_INT(u), *s ? s : "none"); g_free(s); }
 static void on_article(GObject *o, GAsyncResult *r, gpointer u) { char *s = told(o, r), *flat = escape(s); say("article %d %s", GPOINTER_TO_INT(u), flat); g_free(s); g_free(flat); }
 static void on_own_search(GObject *o, GAsyncResult *r, gpointer u) { char *s = told(o, r), *flat = escape(s); say("own-search %d %s", GPOINTER_TO_INT(u), flat); g_free(flat); g_free(s); }
@@ -3668,7 +3695,18 @@ static void run(char *line) {
     }
     else if (!strcmp(c, "own-search")) use_tools(v, "search", "", "", on_own_search, GINT_TO_POINTER(id));
     else if (!strcmp(c, "article")) use_tools(v, "article", "", "", on_article, GINT_TO_POINTER(id));
-    else if (!strcmp(c, "act")) { char *plain = unescape(arg); use_tools(v, "act", plain, "", on_text, GINT_TO_POINTER(id)); g_free(plain); }
+    else if (!strcmp(c, "act")) {
+        char *plain = unescape(arg);
+        if (!g_str_has_prefix(plain, "upload\t")) use_tools(v, "act", plain, "", on_text, GINT_TO_POINTER(id));
+        else if (!dropped || dropped_on) say("text %d !No files came with it.", id);
+        else {
+            dropped_on = v->id;
+            g_timeout_add_seconds(5, let_files_go, GINT_TO_POINTER(++dropped_turn));
+            use_tools(v, "act", plain, "", on_upload, GINT_TO_POINTER(id));
+        }
+        g_free(plain);
+    }
+    else if (!strcmp(c, "look")) webkit_web_view_get_snapshot(v->web, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE, NULL, on_look, GINT_TO_POINTER(id));
     else if (!strcmp(c, "unzap")) unzap(v);
     else if (!strcmp(c, "pick-show")) { char *plain = unescape(arg); use_tools(v, "pick-show", plain, "", NULL, NULL); g_free(plain); }
     else if (g_str_has_prefix(c, "zap") || !strcmp(c, "pick") || !strcmp(c, "pick-over") || !strcmp(c, "pick-off")) {

@@ -2619,6 +2619,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
             else if !a.tabs[ix].media { a.moving_shelf = true; a.out.push("shelf 0 $text") }
         }
         .ShelfIn => { if std.mem.replace(mut a.moving_shelf, false) { a.moved() } }
+        .Pictured { id, path } => a.read_out(id, if path.is_empty() { "no The page could not be pictured." } else { "img $path" })
         .Text { id, text } => a.read_out(id, if text.starts_with("!") { "no ${text[1..text.len()]}" } else if text.trim().is_empty() { "no The page shows no text yet. Try again in a moment." } else { "ok $text" })
         .Found { id, count } => { if id == shown { a.find.count = .Some(count) } }
         .Fetch { seq, what, rest } => a.fetched(seq, what, rest)

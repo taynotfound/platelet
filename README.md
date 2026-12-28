@@ -146,8 +146,10 @@ own computer, or any other address.
 "Ask about page" copies the page's text into the chat's input field, and you decide whether to send it. This is disabled in
 private tabs, and password fields are never read.
 
-The panel also has notes, one general and one per site. There is an MCP server too, so AI tools can list, open and read tabs.
-Clicking and typing need a second permission. Both are off by default.
+The panel also has notes, one general and one per site. There is an MCP server too, so AI tools can list, open and read tabs,
+list a page's form fields with what they hold, and get a picture of what a page shows. Clicking, typing (rich-text editors and
+lists of choices included) and giving a page files need a second permission. Both are off by default. Files can come only from
+the home folder, never from hidden folders, and Platelet says which file went to which site.
 
 <img src="docs/pictures/side-panel.png" width="900" alt="The side panel with an AI beside an article">
 

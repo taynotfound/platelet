@@ -58,6 +58,8 @@ pub enum Event {
     /// The site's picture: 32 by 32 pixels as base64.
     Icon { id: u64, data: str }
     Text { id: u64, text: str }
+    /// A picture of what is to be seen of the page, in a private file, for an AI tool. Empty if it failed.
+    Pictured { id: u64, path: str }
     /// A letter that no field of the page wants, when letters are commands.
     Letter { id: u64, key: str }
     Hinted { id: u64, what: str }
@@ -250,6 +252,7 @@ pub fn parse(line: str) -> Event {
         "icon" => .Icon { id, data: move rest }
         "napped" => .Napped { id, asleep: rest == "1" }
         "text" => .Text { id, text: unescape(rest) }
+        "pictured" => .Pictured { id, path: unescape(rest) }
         "press" => .Letter { id, key: move rest }
         "hinted" => .Hinted { id, what: move rest }
         "article" => .Article { id, html: unescape(rest) }
