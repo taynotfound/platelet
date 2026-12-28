@@ -615,12 +615,25 @@ static gboolean on_damage(GtkWidget *w, GdkEventExpose *e, gpointer u) {
     return FALSE;
 }
 
+static bool shown_here(gpointer w) {
+    for (int i = 0; i < SCREENS; i++) if ((screens[i].active && (gpointer)screens[i].active->window == w) || (screens[i].beside && (gpointer)screens[i].beside->window == w)) return true;
+    return aside && (gpointer)aside->window == w;
+}
+
 // The page has something new. It is fetched at once, as GTK's own clock would let it lie for up to a picture's time.
 static void stale(GdkWindow *g, cairo_region_t *part) {
     (void)part;
     gpointer w = NULL;
     gdk_window_get_user_data(g, &w);
-    if (w && !pip_holds(w)) on_damage(w, NULL, NULL);
+    if (!w) return;
+    // Left to itself, GTK would paint the window as well, before us: two pictures of its size made, filled and thrown
+    // away with the X server for each one of the page. For one that nobody fetches, GTK's painting keeps the page going.
+    bool ours = !pip_holds(w) && shown_here(w);
+    if (ours != !!g_object_get_data(G_OBJECT(g), "frozen")) {
+        g_object_set_data(G_OBJECT(g), "frozen", ours ? g : NULL);
+        if (ours) gdk_window_freeze_updates(g); else gdk_window_thaw_updates(g);
+    }
+    if (!pip_holds(w)) on_damage(w, NULL, NULL);
 }
 
 static void on_title(WebKitWebView *web, GParamSpec *p, gpointer u) {
