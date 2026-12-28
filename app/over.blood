@@ -560,8 +560,17 @@ fn hint_list(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                 v.row_ix(i, ui.Box { h: .Fixed(40.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(back), hover_bg: .Some(platelet.theme.state(back, s.on_surface, 0.08)) }) }) { mut v =>
                     v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, if h.tab > 0 { Icon.Open } else if h.marked { Icon.Star } else { Icon.Clock }, s.on_surface_variant) }
                     let title = if h.title.is_empty() { platelet.keep.bare(h.url) } else { h.title.clone() }
-                    words(mut v, "t", fit(mut v, title, w * 0.5, ui.Font.sized(14.0, ui.FACE_MEDIUM)), 14.0, ui.FACE_MEDIUM, s.on_surface)
-                    note(mut v, s, "u", fit(mut v, platelet.keep.bare(h.url), w * 0.38, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                    let tagged = h.tab > 0 && (if a.tab_at(h.tab) is .Some(ix) { a.tabs[ix].jar > 0 || a.tabs[ix].group != a.group } else { false })
+                    let tag: f32 = if tagged { 64.0 } else { 0.0 }
+                    words(mut v, "t", fit(mut v, title, w * 0.5 - tag, ui.Font.sized(14.0, ui.FACE_MEDIUM)), 14.0, ui.FACE_MEDIUM, s.on_surface)
+                    note(mut v, s, "u", fit(mut v, platelet.keep.bare(h.url), w * 0.38 - tag, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+                    // The same page can be open in a container and outside of it, or in another group.
+                    if h.tab > 0 && a.tab_at(h.tab) is .Some(ix) {
+                        let t = a.tabs[ix]
+                        v.space()
+                        if a.jar(t.jar) is .Some(j) { jar_dot(mut v, s, j.paint, 10.0); words(mut v, "j", fit(mut v, j.name, 100.0, ui.Font.sized(12.0, ui.FACE_MEDIUM)), 12.0, ui.FACE_MEDIUM, s.primary) }
+                        else if t.group != a.group { note(mut v, s, "g", fit(mut v, a.group_name(t.group), 100.0, ui.Font.sized(13.0, ui.FACE_REGULAR))) }
+                    }
                 }
                 if h.tab > 0 { v.on_click(.PickId { id: h.tab }) } else { v.on_click(.Open { url: h.url.clone() }) }
                 v.describe_as(.MenuItem, "", if here { ui.SELECTED } else { 0u8 })
