@@ -27,6 +27,8 @@ struct Link {
     /// Pictures may stay on the graphics card, as the engine was told; one of them is on the screen; there is no way for them.
     direct: bool = false
     direct_up: bool = false
+    /// The tab whose picture that is.
+    direct_of: u64 = 0
     direct_not: bool = false
     /// The window the last lines were about, as the engine was told.
     whose: str = ""
@@ -410,6 +412,11 @@ fn trade_push(mut a: platelet.state.App, mut l: Link, dirs: std.sync.Channel<str
 
 /// Lets the pictures of a page that is alone on the screen stay on the graphics card, and ends that.
 fn straight(a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, platelet.state.Msg>, mut l: Link) needs { ui.WindowHost, std.sys.Fs, platelet.wire.Pipes } {
+    // Another tab or a page of our own came to the front, which must not stay covered until the engine has answered.
+    if l.direct_up && (!(a.status is .Web) || a.tabs[a.active].id != l.direct_of) {
+        l.direct_up = false
+        let _ = r.with_window(a.win) { mut sh => platelet.wire.Pipes.direct_hide(sh.host_handle()) }
+    }
     let want = !l.direct_not && l.wire >= 0 && a.alone()
     if want == l.direct { return }
     if want {
@@ -441,10 +448,11 @@ fn event(mut a: platelet.state.App, mut r: ui.app.Runner<platelet.state.Win, pla
         // Too late, the page is no longer alone: the engine was told, and sends it anew.
         if !l.direct || a.tabs[a.active].id != id || w == 0 || h == 0 { return false }
         let shown = false
+        let at = a.page_at()
         let _ = r.with_window(a.win) { mut sh =>
-            shown = platelet.wire.Pipes.direct_show(sh.host_handle(), which.to_u32(), 0, 0, a.page_w().to_i32(), a.page_h().to_i32()) == 1
+            shown = platelet.wire.Pipes.direct_show(sh.host_handle(), which.to_u32(), at.0.to_i32(), at.1.to_i32(), a.page_w().to_i32(), a.page_h().to_i32()) == 1
         }
-        if shown { l.direct_up = true } else { l.direct_not = true }
+        if shown { l.direct_up = true; l.direct_of = id } else { l.direct_not = true }
         return false
     }
     if e is .Frame { id, buffer, w, h } {

@@ -15,7 +15,7 @@ Speed and memory come first, then the gaps listed under [known problems](README.
 - Extensions in the calls engine
 - Several windows, tried on several real screens
 - Dark pages without the loss of speed on pages that change all the time
-- Pages in a window handed to the desktop inside the graphics card, as those in full screen already are on Wayland; and the same on X11
+- Pages handed to the desktop inside the graphics card on X11 as well, as they already are on Wayland
 
 ## Later
 

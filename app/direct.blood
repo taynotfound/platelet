@@ -1,10 +1,11 @@
-/// Films in full screen without a detour: the page's picture stays on the graphics card, and the desktop shows it
-/// above the window. Nothing of ours could be seen over it, so it is only for a page that has the window to itself.
+/// Pages without a detour: their picture stays on the graphics card, and the desktop shows it above the window.
+/// Nothing of ours could be seen over it, so it is only for a page that nothing lies on.
 namespace platelet.state
 
-/// Whether the page has the window to itself. Has to know of everything `over` and `web_page` in the view put on top.
+/// Whether nothing lies on the page. Has to know of everything `over` and `web_page` in the view put on top.
 pub fn App.alone(a: App) -> bool {
-    if !a.bare() || a.holds() || a.aside_on() || a.pip_in_front() { return false }
+    if !a.bare() && !a.clear() { return false }
+    if a.holds() || a.aside_on() || a.pip_in_front() { return false }
     if a.find.open || a.deck.open || a.editing || a.parting == .Asked || !a.outside.is_empty() { return false }
     if a.question() is .Some(_) || a.passkey_shown() || a.addons.asks.len() > 0 { return false }
     if a.vault.fresh is .Some(_) { return false }
@@ -13,4 +14,18 @@ pub fn App.alone(a: App) -> bool {
     if a.offer is .Open || a.offer is .Busy || a.offer is .Failed { .. } { return false }
     if a.menu is .Some(_) || a.glimpse is .Some(_) || a.tab_menu is .Some(_) || a.spot is .Some(_) { return false }
     true
+}
+
+/// The same for what only a window with its bars has. Messages take their room from the page there.
+fn App.clear(a: App) -> bool {
+    let t = a.active
+    if !(a.status is .Web) || a.little || a.wm || a.at_app() || a.panel || a.panes.len() > 0 { return false }
+    if !a.tabs[t].full || a.tabs[t].swift || a.tabs[t].media { return false }
+    a.toast.is_empty() && !a.trail.held && a.swipe.reach() == 0.0 && !a.auto.on
+}
+
+/// Where the page starts in the window.
+pub fn App.page_at(a: App) -> (f32, f32) {
+    if a.bare() { return (0.0, 0.0) }
+    (a.side_w(), a.top_h() + a.bar_h())
 }
