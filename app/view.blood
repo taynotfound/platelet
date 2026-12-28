@@ -1605,7 +1605,7 @@ fn panel(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.
     let go = v.spring_from("panel in", 0.0, 1.0, ARRIVING)
     v.col("panel", ui.Box { w: .Fixed(platelet.state.PANEL), h: .Fill, gap: 4.0, pad: ui.Insets { left: 12.0 + (1.0 - go) * 70.0, top: 12.0, right: 12.0, bottom: 12.0 }, style: st }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.text("t", "Extensions", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(22.0, ui.FACE_REGULAR) }))
+            v.text("t", "This page", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(22.0, ui.FACE_REGULAR) }))
             v.space()
             icon_button(mut v, s, "x", .Close, 40.0, true, s.surface_container, .Panel)
         }
@@ -1623,7 +1623,7 @@ fn this_site(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     heading(mut v, s, "site", "This site")
     if a.extras.block { setting(mut v, s, "ads", "Allow ads", platelet.url.host(a.tabs[a.active].url), a.ads_here(), Row { radii: .None, room: 220.0 }, .Do { text: "ads" }) }
     if platelet.places.whole() { setting(mut v, s, "scripts", "Scripts", "Most sites need them", a.site_may("scripts"), Row { radii: .None, room: 220.0 }, .Do { text: "scripts" }) }
-    if a.sleep && platelet.places.whole() { setting(mut v, s, "awake", "Never unload", "Stays in memory while its tab is open", a.stays_awake(a.tabs[a.active].url), Row { radii: .None, room: 220.0 }, .Do { text: "awake" }) }
+    if a.sleep && platelet.places.whole() { setting(mut v, s, "awake", "Never unload", "Stays loaded behind other tabs", a.stays_awake(a.tabs[a.active].url), Row { radii: .None, room: 220.0 }, .Do { text: "awake" }) }
     setting(mut v, s, "sound", "Sound", "Whatever this site plays", a.site_may("sound"), Row { radii: .None, room: 220.0 }, .Do { text: "hush" })
     if a.sweep_on { setting(mut v, s, "keep", "Keep this site", "Signed in, when the others are forgotten", " ${a.kept_sites()} ".contains(" ${platelet.url.host(a.tabs[a.active].url)} "), Row { radii: .None, room: 220.0 }, .Do { text: "keep-site" }) }
     v.row("a1", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>

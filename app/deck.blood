@@ -81,7 +81,7 @@ pub const COMMANDS: [str; 345] = [
     "letters", "Letter keys on or off", ""
     "wm", "Window manager mode on or off", ""
     "status", "Status line on or off", ""
-    "panel", "Extensions", ""
+    "panel", "This page and blocking", ""
     "settings", "Settings", ""
     "side", "Side panel, open or close", "ctrl+shift+a"
     "side-ask", "Ask the side panel about this page", ""

@@ -175,6 +175,7 @@ jobs:
           xvfb-run -a python3 engine/tests/shot_test.py out/run.sh
           xvfb-run -a python3 engine/tests/act_test.py out/run.sh
           xvfb-run -a python3 engine/tests/article_test.py out/run.sh
+          xvfb-run -a python3 engine/tests/zap_test.py out/run.sh
           node engine/tests/film_test.js
           node engine/tests/ads_test.js
           node engine/tests/sharp_test.js

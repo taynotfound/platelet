@@ -299,8 +299,10 @@
     const name = n => {
         if (steady(n.id)) return '#' + CSS.escape(n.id);
         const c = [...n.classList].filter(steady).slice(0, 3).map(c => '.' + CSS.escape(c)).join('');
-        const same = n.parentElement ? [...n.parentElement.children].filter(o => o.tagName === n.tagName) : [n];
-        return n.tagName.toLowerCase() + (c || (same.length > 1 ? `:nth-of-type(${same.indexOf(n) + 1})` : ''));
+        const kin = n.parentElement ? [...n.parentElement.children].filter(o => o.tagName === n.tagName) : [n];
+        const plain = n.tagName.toLowerCase() + c;
+        // Rows of a list share their classes, so where it stands tells one from the others.
+        return plain + (kin.filter(o => o.matches(plain)).length > 1 ? `:nth-of-type(${kin.indexOf(n) + 1})` : '');
     };
     // A selector that means this one thing and nothing else, as far as that can be said.
     const alone = e => {
