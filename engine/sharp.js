@@ -19,6 +19,13 @@
     const speed = parseInt(p.getStatsForNerds().bandwidth_kbps) || 0;
     const fits = there.filter(q => speed >= (NEEDS[q] || 0));
     const best = fits.find(q => LINES[q] >= need) || fits[fits.length - 1];
+    // Back in the window a film made for the full screen is work for nothing.
+    const enough = there.find(q => LINES[q] >= need);
+    if (given && enough && LINES[enough] < LINES[given]) {
+      given = LINES[enough] < 720 ? '' : enough;
+      p.setPlaybackQualityRange(given || 'auto', given || 'auto');
+      return;
+    }
     if (!best || LINES[best] < 720 || LINES[best] <= (LINES[given] || 0) || v.videoHeight >= LINES[best]) return;
     given = best;
     p.setPlaybackQualityRange(best, best);

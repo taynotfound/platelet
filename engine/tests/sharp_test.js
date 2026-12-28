@@ -40,6 +40,15 @@ p.tick(); p.player.clientHeight = 1080; p.tell('fullscreenchange'); p.later();
 check('going to full screen asks for more', p.asked, ['hd720', 'hd1080']);
 
 p = page();
+p.tick(); p.video.videoHeight = 1080; p.player.clientHeight = 403; p.tell('fullscreenchange'); p.later(); p.tick();
+check('back in a small window the choice is YouTube\'s again', p.asked, ['hd1080', 'auto']);
+p.player.clientHeight = 1080; p.video.videoHeight = 480; p.tick();
+check('and full screen gets 1080p once more', p.asked, ['hd1080', 'auto', 'hd1080']);
+p = page();
+p.tick(); p.video.videoHeight = 1080; p.player.clientHeight = 800; p.tick(); p.tick();
+check('a somewhat smaller player gets 720p', p.asked, ['hd1080', 'hd720']);
+
+p = page();
 p.tick(); p.video.readyState = 2; p.tell('waiting'); p.later(); p.video.readyState = 4; p.tick();
 check('a film that stalls goes back to YouTube\'s choice', p.asked, ['hd1080', 'auto']);
 p.player.id = 'b'; p.tick();

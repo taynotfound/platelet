@@ -1222,7 +1222,7 @@ static gboolean on_choose(WebKitWebView *web, WebKitFileChooserRequest *r, gpoin
 }
 
 // GDK gives a window in memory no news of its state, which WebKit waits for.
-static char *film_script, *sharp_script;
+static char *film_script, *sharp_script, *glow_script;
 static gboolean tell_state(gpointer u) {
     View *v = find(GPOINTER_TO_INT(u) >> 1);
     if (!v) return G_SOURCE_REMOVE;
@@ -2055,9 +2055,10 @@ static void dress(View *v) {
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
-    // Needs YouTube's player itself, which only the page's own world has.
-    if (tube_on && sharp_script && tube_parts && strstr(tube_parts, "sharp")) {
-        WebKitUserScript *s = webkit_user_script_new(sharp_script, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, youtube, NULL);
+    // These need YouTube's player and its page's own functions, which only the page's own world has.
+    const char *inside[] = { tube_on ? glow_script : NULL, tube_on && tube_parts && strstr(tube_parts, "sharp") ? sharp_script : NULL };
+    for (int i = 0; i < 2; i++) if (inside[i]) {
+        WebKitUserScript *s = webkit_user_script_new(inside[i], WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, youtube, NULL);
         webkit_user_content_manager_add_script(m, s);
         webkit_user_script_unref(s);
     }
@@ -3485,8 +3486,8 @@ static void run(char *line) {
         return;
     }
     if (!strcmp(c, "pip-script") || !strcmp(c, "pip-page-script")) { pip_script(rest, c[4] == 'p'); dress_all(); return; }
-    if (!strcmp(c, "film-script") || !strcmp(c, "sharp-script") || !strcmp(c, "resume-script") || !strcmp(c, "song-script") || !strcmp(c, "song-page-script")) {
-        char **script = *c == 'f' ? &film_script : !strcmp(c, "song-script") ? &song_script : !strcmp(c, "song-page-script") ? &song_page_script : *c == 's' ? &sharp_script : &resume_script;
+    if (!strcmp(c, "film-script") || !strcmp(c, "sharp-script") || !strcmp(c, "glow-script") || !strcmp(c, "resume-script") || !strcmp(c, "song-script") || !strcmp(c, "song-page-script")) {
+        char **script = *c == 'f' ? &film_script : *c == 'g' ? &glow_script : !strcmp(c, "song-script") ? &song_script : !strcmp(c, "song-page-script") ? &song_page_script : *c == 's' ? &sharp_script : &resume_script;
         g_clear_pointer(script, g_free);
         if (!g_file_get_contents(rest, script, NULL, NULL)) say("log cannot read %s", rest);
         dress_all();
