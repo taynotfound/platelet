@@ -38,6 +38,13 @@ fn App.save_fetches(mut a: App) {
     a.write("downloads", move text)
 }
 
+/// Forgets the downloads that are over. Their files stay.
+fn App.clear_fetches(mut a: App) {
+    let i: u64 = 0
+    while i < a.fetches.len() { if a.fetches[i].state is .Going { i += 1 } else { let _ = a.fetches.remove(i) ?? return } }
+    a.save_fetches()
+}
+
 /// The downloads `save_fetches` wrote, newest first.
 pub fn read_fetches(text: str) -> Vec<Fetch> {
     let out: Vec<Fetch> = []
@@ -846,7 +853,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Move { act } => a.move_act(act)
         .Sync { act } => a.sync_act(act)
-        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.old = []; a.save_old(); a.past.fresh_visits = true; a.past.wipe = true; a.tell_full("films-forget"); a.toast = "History cleared." }
+        .ClearHistory => { a.past.since = a.now; a.save(); a.past.visits = []; a.past.closed = []; a.past.old = []; a.save_old(); a.past.fresh_visits = true; a.past.wipe = true; a.tell_full("films-forget"); a.clear_fetches(); a.toast = "History cleared." }
         .ClearData => a.clear_sites()
         .ForgetData => a.forget_here()
         .StopFetch { seq } => a.tell("dl-stop $seq")
@@ -854,7 +861,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Part => a.part()
         .PartWhen { how } => a.parting = how
         .OpenFile { path } => a.chore(.Outside { what: path.clone() })
-        .ClearFetches => { let i: u64 = 0; while i < a.fetches.len() { if a.fetches[i].state is .Going { i += 1 } else { let _ = a.fetches.remove(i) ?? return } }; a.save_fetches() }
+        .ClearFetches => a.clear_fetches()
         .Print => { if a.status is .Web { a.tell("print ${a.tabs[a.active].id}") } else { a.toast = "Switch this page to Full to print it." } }
         .Inspect => { if a.status is .Web { a.tell("inspect ${a.tabs[a.active].id}") } }
         .KeepPart { part } => {

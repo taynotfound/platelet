@@ -616,3 +616,12 @@ test "finished downloads are listed after a restart, but not those of private ta
     for ch in a.chores { if ch is .Save { path, text } { if path == "/x/downloads" { saved = text.clone() } } }
     assert saved.is_empty()
 }
+
+test "clearing history forgets the downloads that are over" {
+    let a = App {}
+    a.fetched(7, "start", "/d/a.pdf")
+    a.fetched(8, "start", "/d/b.pdf")
+    a.fetched(7, "done", "3")
+    a.update(.ClearHistory, mut ui.Cmds.new<Msg>())
+    assert a.fetches.len() == 1 && a.fetches[0].path == "/d/b.pdf"
+}
