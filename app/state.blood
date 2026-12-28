@@ -303,6 +303,8 @@ pub struct App {
     pub lent_until: u64 = 0
     pub paste: bool = false
     pub sites: Vec<platelet.engine.Site> = []
+    /// Sites where a film ran in the light engine since the start. Only in memory: it would tell what somebody watched.
+    film_hosts: Vec<str> = []
     pub panel: bool = false
     pub extras: Extras = Extras {}
     pub vault: Vault = Vault {}
@@ -977,11 +979,27 @@ fn App.push_light_sites(mut a: App) {
     let names = ""
     for s in a.sites { if s.engine == .Light { names.push(s.host); names.push(" ") } }
     a.out.push("light-sites $names")
+    for h in a.film_hosts { a.out.push("card-site $h") }
     if a.media is .Missing { a.out.push("media-sites "); return }
     // A site that has another engine by choice stays there: handed over, it would only come back, again and again.
     let not = ""
     for s in a.sites { if s.engine != .Media && platelet.engine.calls(s.host) { not.push(" -"); not.push(s.host) } }
     a.out.push("media-sites ${platelet.engine.call_sites()}$not")
+}
+
+/// The full engine unpacks films on the graphics card, or at least several pictures at once; the light one takes a whole
+/// thread for that. So a site with films belongs to the full one, unless the user chose otherwise. A film somebody
+/// just started is not taken away: the next page of the site opens there.
+fn App.film_began(mut a: App, id: u64, alone: bool) {
+    let t = a.tab_of(id) ?? return
+    if !a.tabs[t].swift || a.helper is .Missing { return }
+    let host = platelet.url.host(a.tabs[t].url)
+    if host.is_empty() || a.sites.any({ s => s.host == host && s.mine }) { return }
+    if !a.film_hosts.contains(host) {
+        if a.helper is .On { a.out.push("card-site $host") }
+        a.film_hosts.push(host)
+    }
+    if alone && t == a.active { a.load(0) }
 }
 
 /// The full engine leaves `url`, which tab `id` was going to, to the one for calls.
@@ -1514,7 +1532,7 @@ fn App.load(mut a: App, restore: i64) {
     a.tabs[a.active].site = platelet.site.Site {}
     let fits = a.swift_fits(url)
     // What Platelet once thought too much for its own light engine need not be for this one. What the user chose counts.
-    let choice = if fits { platelet.engine.before_swift(url, platelet.url.host(url), [x.clone() for x in a.sites if x.mine]) } else { platelet.engine.before(url, platelet.url.host(url), a.sites) }
+    let choice = if fits { a.beside_swift(url) } else { platelet.engine.before(url, platelet.url.host(url), a.sites) }
     let swift = fits && !(choice is .Some(.Full | .Media))
     let call = choice is .Some(.Media)
     if call && a.media is .Missing && a.offer is .None { a.offer = .Open }
@@ -1814,7 +1832,7 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.reading { a.reading = false; a.reopen(); return }
             a.tabs[a.active].site = platelet.site.Site {}
             if a.helper is .On { a.out.push("styles ") }
-            if a.status is .Web && a.tabs[a.active].live { a.tell("reload ${a.tabs[a.active].id}") } else { let at = a.list.offset(); a.load(at) }
+            if a.status is .Web && a.tabs[a.active].live && !a.outgrows_swift(a.active) { a.tell("reload ${a.tabs[a.active].id}") } else { let at = a.list.offset(); a.load(at) }
         }
         .Stop => {
             if a.auto.on { a.auto = Auto {}; return }
@@ -2566,6 +2584,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Found { id, count } => { if id == shown { a.find.count = .Some(count) } }
         .Fetch { seq, what, rest } => a.fetched(seq, what, rest)
         .Cleared { ok } => a.toast = if ok { "Cleared." } else { "Not everything could be cleared." }
+        .Film { id, alone } => a.film_began(id, alone)
         .Hop { id, url } => a.hopped(id, url)
         .Jar { id, had, url } => a.jar_wanted(id, had, url)
         .Hover { id, kind, link } => { if id == shown { a.hover = kind; a.link = move link } }

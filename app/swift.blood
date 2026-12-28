@@ -40,7 +40,16 @@ fn App.for_swift(a: App, line: str) -> bool {
 fn App.outgrows_swift(a: App, t: u64) -> bool {
     if !a.tabs[t].swift || a.tabs[t].id >= SWIFT_NUMBERS || a.helper is .Missing { return false }
     let url = a.tabs[t].url.clone()
-    platelet.engine.before_swift(url, platelet.url.host(url), [x.clone() for x in a.sites if x.mine]) is .Some(.Full)
+    a.beside_swift(url) is .Some(.Full)
+}
+
+/// Which engine a page needs instead of the one for ordinary pages, if any: by what the user chose, by what is known
+/// of the site, or because a film ran there since Platelet started.
+fn App.beside_swift(a: App, url: str) -> Option<platelet.engine.Engine> {
+    let host = platelet.url.host(url)
+    let mine = [x.clone() for x in a.sites if x.mine]
+    if !mine.any({ s => s.host == host }) && a.film_hosts.contains(host) { return .Some(.Full) }
+    platelet.engine.before_swift(url, host, mine)
 }
 
 /// Asks for the cookies of the full engine, if it still lacks them.

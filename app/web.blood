@@ -126,6 +126,8 @@ pub enum Event {
     Steering { line: str }
     /// A link to a site the light engine shows.
     Hop { id: u64, url: str }
+    /// A film began in the light engine, by itself or as somebody wanted it.
+    Film { id: u64, alone: bool }
     /// A page that always opens in one container was asked for in another.
     Jar { id: u64, had: bool, url: str }
     /// What the pointer is over: 1 for a link, 2 for a text field.
@@ -280,6 +282,7 @@ pub fn parse(line: str) -> Event {
         "ext-close" => .AddonCloses { id }
         "ext-front" => .AddonShows { id }
         "ext-move" => .AddonMoves { id, to: rest.parse_i64() ?? -1 }
+        "film" => .Film { id, alone: rest == "1" }
         "hop" => .Hop { id, url: move rest }
         "jar" => { let had = num(mut rest) == 1; .Jar { id, had, url: move rest } }
         "hover" => { let kind = num(mut rest).to_u32(); .Hover { id, kind, link: move rest } }

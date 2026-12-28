@@ -493,6 +493,13 @@ static bool brisk_site(const char *url) {
     return is;
 }
 
+// The pages of `host` get the card from the start: the app saw a film there.
+static void card_site(const char *host) {
+    if (!*host || (frail_sites && g_hash_table_contains(frail_sites, host))) return;
+    if (!brisk_sites) brisk_sites = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    if (g_hash_table_size(brisk_sites) < 1000) g_hash_table_add(brisk_sites, g_ascii_strdown(host, -1));
+}
+
 // Loads `url` in a new page process that has the card.
 static void renew(View *v, const char *url, bool card) {
     char *to = g_strdup(url);
@@ -3350,6 +3357,7 @@ static void run(char *line) {
         dress_all();
         return;
     }
+    if (!strcmp(c, "card-site")) { card_site(rest); return; }
     if (!strcmp(c, "media-sites")) { g_strfreev(media_sites); media_sites = *rest ? g_strsplit(rest, " ", -1) : NULL; return; }
     if (!strcmp(c, "jar-sites")) { g_strfreev(jar_sites); jar_sites = *rest ? g_strsplit(rest, " ", -1) : NULL; return; }
     if (!strcmp(c, "drop-jar")) {

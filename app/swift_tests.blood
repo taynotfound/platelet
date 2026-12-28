@@ -275,3 +275,38 @@ test "the card of a tab stays away once something was done, until the pointer le
     a.update(.Over { id: 2, x: 0.0, y: 0.0 }, mut c)
     assert a.glimpse is .Some(_)
 }
+
+test "a page that plays a film by itself moves to the full engine" {
+    let a = with_swift()
+    a.load(0)
+    let id = a.tabs[a.active].id
+    assert a.tabs[a.active].swift
+    a.helper = .On
+    a.accept_event(.Film { id, alone: true })
+    let card = a.out.find_index({ l => l == "card-site a.example" }) ?? 99
+    let load = a.out.find_index({ l => l.starts_with("load $id ") }) ?? 0
+    assert card < load
+    assert !a.tabs[a.active].swift && a.tabs[a.active].full
+}
+
+test "a film somebody started is not taken away, but the site opens there next" {
+    let a = with_swift()
+    a.load(0)
+    let id = a.tabs[a.active].id
+    a.accept_event(.Film { id, alone: false })
+    assert a.tabs[a.active].swift
+    a.status = .Web
+    a.tabs[a.active].live = true
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Reload, mut c)
+    assert !a.tabs[a.active].swift && a.tabs[a.active].full
+}
+
+test "a site somebody keeps in the light engine stays there with its films" {
+    let a = with_swift()
+    a.load(0)
+    let t = a.active
+    a.learn("a.example", .Light, true)
+    a.accept_event(.Film { id: a.tabs[t].id, alone: true })
+    assert a.tabs[t].swift
+}
