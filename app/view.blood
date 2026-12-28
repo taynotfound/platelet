@@ -7,7 +7,7 @@ pub const SLOT: u32 = 1
 pub const ASIDE_SLOT: u32 = 2
 
 @derive(Copy, Eq)
-enum Icon { Square, Back, Forward, Reload, Close, Plus, Minus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye, Pen }
+enum Icon { Square, Back, Forward, Reload, Close, Plus, Minus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye, Pen, Printer, Camera }
 
 fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
 
@@ -184,6 +184,31 @@ fn paint_at(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color, k: f32, dx: f32, dy
             c.line(spot(k, dx, dy, 10.0, 4.4), spot(k, dx, dy, 10.0, 15.6), st)
             if icon == .Loud { c.arc(spot(k, dx, dy, 10.5, 10.0), 3.4 * k, -0.9, 0.9, st); c.arc(spot(k, dx, dy, 10.5, 10.0), 6.4 * k, -0.9, 0.9, st) }
             else { c.line(spot(k, dx, dy, 13.0, 7.8), spot(k, dx, dy, 17.4, 12.2), st); c.line(spot(k, dx, dy, 17.4, 7.8), spot(k, dx, dy, 13.0, 12.2), st) }
+        }
+        .Printer => {
+            // The paper going in, the body, and the sheet coming out.
+            c.line(spot(k, dx, dy, 6.0, 7.0), spot(k, dx, dy, 6.0, 3.5), st)
+            c.line(spot(k, dx, dy, 6.0, 3.5), spot(k, dx, dy, 14.0, 3.5), st)
+            c.line(spot(k, dx, dy, 14.0, 3.5), spot(k, dx, dy, 14.0, 7.0), st)
+            c.line(spot(k, dx, dy, 3.0, 7.0), spot(k, dx, dy, 17.0, 7.0), st)
+            c.line(spot(k, dx, dy, 3.0, 7.0), spot(k, dx, dy, 3.0, 14.0), st)
+            c.line(spot(k, dx, dy, 17.0, 7.0), spot(k, dx, dy, 17.0, 14.0), st)
+            c.line(spot(k, dx, dy, 3.0, 14.0), spot(k, dx, dy, 6.0, 14.0), st)
+            c.line(spot(k, dx, dy, 14.0, 14.0), spot(k, dx, dy, 17.0, 14.0), st)
+            c.line(spot(k, dx, dy, 6.0, 11.5), spot(k, dx, dy, 14.0, 11.5), st)
+            c.line(spot(k, dx, dy, 6.0, 11.5), spot(k, dx, dy, 6.0, 16.5), st)
+            c.line(spot(k, dx, dy, 14.0, 11.5), spot(k, dx, dy, 14.0, 16.5), st)
+            c.line(spot(k, dx, dy, 6.0, 16.5), spot(k, dx, dy, 14.0, 16.5), st)
+        }
+        .Camera => {
+            c.line(spot(k, dx, dy, 2.5, 6.5), spot(k, dx, dy, 17.5, 6.5), st)
+            c.line(spot(k, dx, dy, 2.5, 6.5), spot(k, dx, dy, 2.5, 16.0), st)
+            c.line(spot(k, dx, dy, 17.5, 6.5), spot(k, dx, dy, 17.5, 16.0), st)
+            c.line(spot(k, dx, dy, 2.5, 16.0), spot(k, dx, dy, 17.5, 16.0), st)
+            c.line(spot(k, dx, dy, 7.0, 6.5), spot(k, dx, dy, 8.5, 4.0), st)
+            c.line(spot(k, dx, dy, 8.5, 4.0), spot(k, dx, dy, 11.5, 4.0), st)
+            c.line(spot(k, dx, dy, 11.5, 4.0), spot(k, dx, dy, 13.0, 6.5), st)
+            c.arc(spot(k, dx, dy, 10.0, 11.2), 3.0 * k, 0.0, 6.2832, st)
         }
         .Pen => {
             c.line(spot(k, dx, dy, 13.0, 3.5), spot(k, dx, dy, 16.5, 7.0), st)
