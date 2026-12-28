@@ -2265,8 +2265,11 @@ pub fn App.engine_gone(mut a: App, never_ran: bool) {
     a.aside_gone()
     a.out = []
     a.passkeys_gone(false)
-    a.menu = .None
-    a.framed = false
+    // It also ends when no tab needs it any more. The picture of another engine stays then.
+    if shown {
+        a.menu = .None
+        a.framed = false
+    }
     if !never_ran && a.revive(shown) || !shown { return }
     if never_ran { a.tabs[a.active].full = false; a.load(0) }
     else { a.status = .Failed { why: "The web engine stopped several times in a row. Reload the page to try once more." } }

@@ -310,3 +310,14 @@ test "a site somebody keeps in the light engine stays there with its films" {
     a.accept_event(.Film { id: a.tabs[t].id, alone: true })
     assert a.tabs[t].swift
 }
+
+test "a page of the light engine stays when the full engine ends beside it" {
+    let a = with_swift()
+    a.load(0)
+    assert a.tabs[a.active].swift
+    a.status = .Web
+    a.framed = true
+    a.helper = .On
+    a.engine_gone(false)
+    assert a.framed && a.status is .Web
+}

@@ -15,6 +15,7 @@
 - Media keys and the desktop's player steer videos and songs
 - A reading list: `Ctrl+Shift+Y` keeps a page for later, `Ctrl+Shift+L` opens the list
 - Save a picture of a whole page, from the menu
+- Fixed: pages in the light engine that went blank some seconds after a page in the full engine
 - Fixed: tabs that flipped back and forth without end after quick clicks on the engine button
 - Fixed: dark mode kept some pages busy without end, drew frames around everything, and froze late on big pages
 
