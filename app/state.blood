@@ -661,7 +661,8 @@ pub enum Msg {
     Pin { ix: u64 }
     Mute { ix: u64 }
     Twin { ix: u64 }
-    CloseOthers { ix: u64 }
+    /// `right`: only those after it.
+    CloseOthers { ix: u64, right: bool = false }
     MoveTab { ix: u64, by: i64 }
     NewPrivate
     Undo

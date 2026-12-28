@@ -457,6 +457,7 @@ fn tab_menu(a: platelet.state.App, m: platelet.state.TabMenu, mut v: ui.View<pla
         Entry { label: "Copy address", msg: .CopyText { text: t.url.clone() } }
         Entry { label: "Close", msg: .CloseTab { ix } }
         Entry { label: "Close the others", msg: .CloseOthers { ix } }
+        Entry { label: "Close those to the right", msg: .CloseOthers { ix, right: true } }
         Entry { label: "Bring back closed tab", msg: .Undo }
         Entry { label: "New private tab", msg: .NewPrivate }
     ]

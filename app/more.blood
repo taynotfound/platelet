@@ -792,11 +792,11 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let t = a.tabs[ix]
             a.add_beside(ix, Tab { id: a.next_id, group: t.group, url: t.url.clone(), title: t.title.clone(), back: t.back.clone(), full: t.full, media: t.media, alone: t.alone, jar: t.jar }, true)
         }
-        .CloseOthers { ix } => {
+        .CloseOthers { ix, right } => {
             if ix >= a.tabs.len() { return }
             let id = a.tabs[ix].id
             a.pick(ix)
-            let i: u64 = 0
+            let i: u64 = if right { ix + 1 } else { 0 }
             while i < a.tabs.len() { if a.tabs[i].id != id && a.here(i) && !a.tabs[i].pinned { if !a.close_tab(i) { return } } else { i += 1 } }
         }
         .MoveTab { ix, by } => {
