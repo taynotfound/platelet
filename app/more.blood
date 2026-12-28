@@ -383,13 +383,21 @@ pub fn App.marked(a: App, url: str) -> bool {
 }
 
 /// Gives the bookmark of `url` a name of the reader's own. With none, it is called by its address.
-fn App.rename_mark(mut a: App, url: str, name: str) {
-    for i in 0..a.past.marks.len() { if a.past.marks[i].url == url { a.past.marks[i].title = name.clone() } }
+/// Names the bookmark of `url` anew and moves it to `at`, which a bookmark there before gives way to.
+pub fn App.rename_mark(mut a: App, url: str, name: str, at: str) {
+    if at != url && a.marked(url) { a.unmark(at); a.past.gone.push(url.clone()); a.ungone(at) }
+    for i in 0..a.past.marks.len() { if a.past.marks[i].url == url { a.past.marks[i].title = name.clone(); a.past.marks[i].url = at.clone() } }
     a.save_marks()
 }
 
 /// The field a bookmark is renamed in, above the list of them.
 pub fn mark_id() -> ui.Id { ui.key("all").child("root").child("middle").child("body").child("own").child("mark-edit").child("mark-box").child("mark") }
+
+/// A bookmark kept again is no longer one the reader took away.
+fn App.ungone(mut a: App, url: str) {
+    let i: u64 = 0
+    while i < a.past.gone.len() { if a.past.gone[i] == url { let _ = a.past.gone.remove(i) ?? return } else { i += 1 } }
+}
 
 fn App.unmark(mut a: App, url: str) {
     let i: u64 = 0
@@ -793,7 +801,7 @@ fn App.more(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Mark => {
             let url = a.tabs[a.active].url.clone()
             if !platelet.keep.on_web(url) { return }
-            if a.marked(url) { a.unmark(url); a.past.gone.push(url) } else { a.past.marks.push(platelet.keep.Mark { url, title: a.tabs[a.active].title.clone() }) }
+            if a.marked(url) { a.unmark(url); a.past.gone.push(url) } else { a.ungone(url); a.past.marks.push(platelet.keep.Mark { url, title: a.tabs[a.active].title.clone() }) }
             a.save_marks()
         }
         .DropMark { url } => { a.unmark(url); a.past.gone.push(url.clone()); a.save_marks() }

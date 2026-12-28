@@ -713,6 +713,7 @@ fn marks_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
         // Its key is in `mark_id`, which puts the caret in it.
         v.col("mark-edit", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(20.0) }) }) { mut v =>
             typed(mut v, s, "mark", "Name of ${platelet.keep.bare(a.form.mark_url)}", width - 24.0, a.form.mark, .MarkName, .Do { text: "mark-name" })
+            typed(mut v, s, "at", "Address", width - 24.0, a.form.mark_at, .MarkAt, .Do { text: "mark-name" })
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 filled(mut v, s, "save", "Save", 96.0, .Do { text: "mark-name" })
                 tonal(mut v, s, "keep", "Cancel", 96.0, .Do { text: "mark-keep" })

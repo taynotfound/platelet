@@ -515,6 +515,24 @@ test "a bookmark takes a name of its own, and Escape leaves it as it was" {
     assert a.past.marks[0].title == "Short name" && a.form.mark_url.is_empty()
 }
 
+test "a bookmark moves to an address typed for it, and one already there gives way" {
+    let a = App {}
+    a.past.marks.push(platelet.keep.Mark { url: "https://x.org/a", title: "A" })
+    a.past.marks.push(platelet.keep.Mark { url: "https://x.org/b", title: "B" })
+    a.past.gone.push("https://x.org/b")
+    send(mut a, .Do { text: "mark-edit https://x.org/a" })
+    assert a.form.mark_at.value == "https://x.org/a"
+    a.form.mark_at.set(" x.org/b ")
+    send(mut a, .Do { text: "mark-name" })
+    assert a.past.marks.len() == 1 && a.past.marks[0].url == "https://x.org/b" && a.past.marks[0].title == "A"
+    // An import does not bring the old address back, and the new one is no longer taken away.
+    assert a.past.gone.len() == 1 && a.past.gone[0] == "https://x.org/a"
+    send(mut a, .Do { text: "mark-edit https://x.org/b" })
+    a.form.mark_at.set("")
+    send(mut a, .Do { text: "mark-name" })
+    assert a.past.marks[0].url == "https://x.org/b"
+}
+
 test "Escape closes the card of containers" {
     let a = App {}
     a.visit("https://a.org/")

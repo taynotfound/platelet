@@ -162,7 +162,7 @@ pub struct Ask { pub slug: str, pub name: str, pub wants: Vec<str> }
 
 /// The fields of the look, search and setup pages.
 @derive(Copy)
-pub enum Slot { Awake, GroupName, JarName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop, Logins, Passwords, MarkName }
+pub enum Slot { Awake, GroupName, JarName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop, Logins, Passwords, MarkName, MarkAt }
 
 /// Pixels on their way to the screen.
 pub struct Raster { pub w: u32, pub h: u32, pub rgba: Vec<u8> }
@@ -187,6 +187,8 @@ pub struct Form {
     pub awake: ui.TextField = ui.TextField {}
     /// The new name of the bookmark of `mark_url`, while it is being renamed.
     pub mark: ui.TextField = ui.TextField {}
+    /// Its address, which can change too.
+    pub mark_at: ui.TextField = ui.TextField {}
     pub mark_url: str = ""
     /// What was wrong with the last thing typed on each page.
     pub look_why: str = ""
@@ -1275,6 +1277,7 @@ fn App.slot(mut a: App, slot: Slot, change: ui.FieldChange) {
         .List => a.form.list.apply_change(change)
         .Profile => a.form.profile.apply_change(change)
         .MarkName => a.form.mark.apply_change(change)
+        .MarkAt => a.form.mark_at.apply_change(change)
     }
 }
 

@@ -456,10 +456,19 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         }
         "later-done" => { a.later_done(rest); return }
         "mark-edit" => {
-            for m in a.past.marks { if m.url == rest { a.form.mark.set(m.title); a.form.mark_url = rest.clone(); cmds.focus(mark_id()) } }
+            for m in a.past.marks { if m.url == rest { a.form.mark.set(m.title); a.form.mark_at.set(m.url); a.form.mark_url = rest.clone(); cmds.focus(mark_id()) } }
             return
         }
-        "mark-name" => { let to = a.form.mark_url.clone(); let name = flat(a.form.mark.value.trim()); a.rename_mark(to, name); a.form.mark_url = ""; return }
+        "mark-name" => {
+            let was = a.form.mark_url.clone()
+            let typed = a.form.mark_at.value.trim().clone()
+            // An address that makes no sense leaves the old one.
+            let at = match platelet.url.address(typed) { .Some(u) => if typed.is_empty() || u.contains(" ") { was.clone() } else { u }, .None => was.clone() }
+            let name = flat(a.form.mark.value.trim())
+            a.rename_mark(was, name, at)
+            a.form.mark_url = ""
+            return
+        }
         "mark-keep" => { a.form.mark_url = ""; return }
         "reading" => .Open { url: "platelet://later" }
         "move" => .Import
