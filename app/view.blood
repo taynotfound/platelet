@@ -878,7 +878,7 @@ fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
     let rows = (n + across - 1) / across
     let greet = a.style.greeting
     let below = a.recent_pages().len().to_f32() / (if room < 520.0 { 1.0 } else { 2.0 }) * 64.0
-    let tall = rows.to_f32() * 148.0 + 76.0 + 56.0 + below + if a.home_edit { 500.0 } else { 0.0 } + if greet { 290.0 } else { 0.0 }
+    let tall = rows.to_f32() * 148.0 + 76.0 + 56.0 + below + if a.home_edit { 500.0 } else { 0.0 } + if greet { 290.0 } else { 0.0 } + if a.tabs[a.active].alone { 32.0 } else { 0.0 }
     // By another name it starts at its top, where the settings are.
     v.scroll(if a.home_edit { "home-edit" } else { "home" }, ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { left: 16.0, top: std.num.max<f32>((a.page_h() - tall) / 2.0, 16.0), right: 16.0, bottom: 24.0 } }) { mut v =>
         v.col("mid", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
@@ -892,6 +892,13 @@ fn home(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
                 v.text("name", "Platelet", v.style(ui.Style { color: .Some(s.on_surface), font: ui.Font.sized(57.0, ui.FACE_BOLD) }))
             }
             let line = std.num.min<f32>(room, 176.0 * 4.0 + 36.0)
+            // A private tab looks like any other here, and among many its own title is cut away.
+            if a.tabs[a.active].alone {
+                v.row("alone", ui.Box { w: .Fixed(line), gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+                    v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Eye, s.tertiary) }
+                    v.text("t", fit(mut v, "Private tab. What you open here stays out of your history, and what sites keep is gone once Platelet closes.", line - 30.0, ui.Font.sized(14.0, ui.FACE_REGULAR)), v.style(ui.Style { color: .Some(s.on_surface_variant), font: ui.Font.sized(14.0, ui.FACE_REGULAR) }))
+                }
+            }
             let bg = s.surface_container_high
             v.row("find", ui.Box { w: .Fixed(line), h: .Fixed(56.0), gap: 14.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), radius: s.pill(), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) }) }) { mut v =>
                 v.canvas_static("i", ui.Size { w: 20.0, h: 20.0 }) { mut c => paint(mut c, .Search, s.on_surface_variant) }
