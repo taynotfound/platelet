@@ -851,12 +851,14 @@ static bool to_jar(View *v, const char *url) {
     return true;
 }
 
-// Whether a site belongs to the engine for calls and protected video.
+// Whether a site belongs to the engine for calls and protected video. One with a "-" before it does not, by choice.
 static bool for_calls(const char *url) {
     GUri *u = g_uri_parse(url, G_URI_FLAGS_NONE, NULL);
     const char *host = u ? g_uri_get_host(u) : NULL;
     bool is = false;
-    for (int i = 0; host && media_sites[i] && !is; i++) {
+    for (int i = 0; host && media_sites[i]; i++) {
+        if (media_sites[i][0] == '-') { if (!g_ascii_strcasecmp(media_sites[i] + 1, host)) { is = false; break; } continue; }
+        if (is) continue;
         size_t n = strlen(media_sites[i]), h = strlen(host);
         is = n && h >= n && !strcmp(host + h - n, media_sites[i]) && (h == n || host[h - n - 1] == '.');
     }

@@ -977,7 +977,23 @@ fn App.push_light_sites(mut a: App) {
     let names = ""
     for s in a.sites { if s.engine == .Light { names.push(s.host); names.push(" ") } }
     a.out.push("light-sites $names")
-    a.out.push(if a.media is .Missing { "media-sites " } else { "media-sites ${platelet.engine.call_sites()}" })
+    if a.media is .Missing { a.out.push("media-sites "); return }
+    // A site that has another engine by choice stays there: handed over, it would only come back, again and again.
+    let not = ""
+    for s in a.sites { if s.engine != .Media && platelet.engine.calls(s.host) { not.push(" -"); not.push(s.host) } }
+    a.out.push("media-sites ${platelet.engine.call_sites()}$not")
+}
+
+/// The full engine leaves `url`, which tab `id` was going to, to the one for calls.
+fn App.hopped(mut a: App, id: u64, url: str) {
+    let t = a.tab_of(id) ?? return
+    if t == a.active { a.visit(url); return }
+    // A tab in the back loads it when somebody comes to it.
+    let old = std.mem.replace(mut a.tabs[t].url, url.clone())
+    a.tabs[t].back.push(move old)
+    a.tabs[t].forward = []
+    a.tabs[t].title = platelet.url.host(url)
+    if a.tabs[t].live { a.tell("close $id"); a.tabs[t].live = false; a.tabs[t].can_back = false; a.tabs[t].can_forward = false }
 }
 
 /// The page area, in points.
@@ -2550,7 +2566,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
         .Found { id, count } => { if id == shown { a.find.count = .Some(count) } }
         .Fetch { seq, what, rest } => a.fetched(seq, what, rest)
         .Cleared { ok } => a.toast = if ok { "Cleared." } else { "Not everything could be cleared." }
-        .Hop { url } => a.visit(url)
+        .Hop { id, url } => a.hopped(id, url)
         .Jar { id, had, url } => a.jar_wanted(id, had, url)
         .Hover { id, kind, link } => { if id == shown { a.hover = kind; a.link = move link } }
         .Caret { id, on, x, y, w, h } => { if on { a.typing = .Some(Typing { id, x, y, w, h }) } else if a.typing is .Some(t) && t.id == id { a.typing = .None } }

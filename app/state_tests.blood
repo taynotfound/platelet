@@ -111,6 +111,29 @@ test "a choice for a site outlives the page and is saved" {
     assert b.status is .Loading
 }
 
+test "a site taken from the engine for calls is not sent back to it" {
+    let a = App { helper: .On, media: .On }
+    a.visit("https://account.deezer.com/login")
+    let c = ui.Cmds.new<Msg>()
+    a.update(.SwitchEngine, mut c)
+    a.update(.SwitchEngine, mut c)
+    assert a.out.any({ s => s.starts_with("media-sites ") && s.contains(" deezer.com ") && s.ends_with(" -account.deezer.com") })
+}
+
+test "a page handed over changes its own tab and no other" {
+    let a = App { helper: .On, media: .On }
+    a.visit("https://github.com/")
+    let first = a.tabs[0].id
+    let c = ui.Cmds.new<Msg>()
+    a.update(.NewTab, mut c)
+    let here = a.tabs[a.active].url.clone()
+    a.accept_event(.Hop { id: first, url: "https://www.deezer.com/" })
+    assert a.active == 1 && a.tabs[1].url == here
+    assert a.tabs[0].url == "https://www.deezer.com/" && !a.tabs[0].live
+    a.accept_event(.Hop { id: 999, url: "https://www.deezer.com/" })
+    assert a.tabs[1].url == here
+}
+
 test "a login is only sent to a page in the full engine" {
     let a = App {}
     a.vault.found.push(platelet.chores.Login { name: "x", user: "me", pass: "a b" })
