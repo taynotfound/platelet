@@ -335,6 +335,8 @@ static void after_direct(void) {
 // For a page alone in full screen: its picture stays on the card. False if there is no new one, or no way for it.
 static bool paint_direct(int w, int h) {
     if (scr != &screens[0] || scr->beside || !direct_on() || pip_holds(scr->active->window)) return false;
+    // Only the card makes pictures that can stay on it. Trying with others drew the page once more each time, without end.
+    if (webkit_settings_get_hardware_acceleration_policy(webkit_web_view_get_settings(scr->active->web)) == WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER) return false;
     static uint32_t dot;
     cairo_surface_t *surface = cairo_image_surface_create_for_data((uint8_t *)&dot, CAIRO_FORMAT_ARGB32, 1, 1, 4);
     cairo_t *cr = cairo_create(surface);
@@ -2005,6 +2007,19 @@ static gboolean on_song(WebKitUserContentManager *m, JSCValue *said, WebKitScrip
     return TRUE;
 }
 
+// A slim bar of our own for every page, below what the page asks for itself.
+static void slim_bars(WebKitUserContentManager *m) {
+    static WebKitUserStyleSheet *slim;
+    if (!slim) slim = webkit_user_style_sheet_new(
+        // A colour for the bar, which dark mode gives, would bring back the wide one.
+        "* { scrollbar-color: auto !important }"
+        "::-webkit-scrollbar { width: 11px; height: 11px; background: transparent }"
+        "::-webkit-scrollbar-corner { background: transparent }"
+        "::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, .55); background-clip: padding-box; border: 2px solid transparent; border-radius: 6px; min-height: 32px; min-width: 32px }"
+        "::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: rgba(128, 128, 128, .85) }", WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_STYLE_LEVEL_USER, NULL, NULL);
+    webkit_user_content_manager_add_style_sheet(m, slim);
+}
+
 // Applies ad blocking and dark mode to one view, as they stand now.
 static void dress(View *v) {
     if (v->own) return;
@@ -2065,7 +2080,10 @@ static void dress(View *v) {
         webkit_user_script_unref(s);
     }
     guard_dress(v->web, m, gpc);
-    if (!v->alone) ext_dress(m);
+    // Takes all styles away first, so ours come after it.
+    if (!v->alone) ext_dress(m); else webkit_user_content_manager_remove_all_style_sheets(m);
+    slim_bars(m);
+    put_styles(v, true);
     pip_dress(m, WORLD);
     // In the page's own world: it changes what the page is told of full screen.
     if (film_script) {
@@ -2299,7 +2317,6 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
     webkit_settings_set_javascript_can_open_windows_automatically(s, FALSE);
     if (!v->own) guard_view(v->web, id, v->alone);
     ime_dress(v->web, on_caret);
-    put_styles(v, true);
     dress(v);
     webkit_web_view_set_zoom_level(v->web, level(zoom));
     v->window = g_object_new(hidden_get_type(), "type", GTK_WINDOW_TOPLEVEL, "decorated", FALSE, NULL);
@@ -3800,6 +3817,9 @@ int main(int argc, char **argv) {
         g_free(mesa);
     }
     gtk_init(NULL, NULL);
+    // The scrollbar that lies over the page fades in and out for four seconds after each move of the pointer, and has the
+    // page painted sixty times a second for it. One with its own place stands still.
+    g_object_set(gtk_settings_get_default(), "gtk-overlay-scrolling", FALSE, NULL);
     static const PipHost pips = { pip_said, pip_moved };
     pip_start(&pips);
     steer_start(&(SteerHost){ ext_steer_ask, ext_steer_told }, argv[1]);
