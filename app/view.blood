@@ -421,7 +421,10 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
             let title = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
             v.col_ix(a.tabs[i].id, ui.Box { w: .Fixed(if a.tabs[i].pinned { 48.0 } else { each }), h: .Fixed(a.top_h() - 6.0), style: st }) { mut v =>
                 v.on_click(.Pick { ix: i })
-                v.row("in", ui.Box { h: .Fixed(a.top_h() - 6.0 - LOAD_LINE), gap: 8.0, align: .Center, pad: ui.Insets { left: if a.tabs[i].pinned { 14.0 } else { 12.0 }, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                // Its picture and the button to close it need 80 points. Below that the tab in front has only the button.
+                let crowded = active && !a.tabs[i].pinned && each < 80.0
+                v.row("in", ui.Box { h: .Fixed(a.top_h() - 6.0 - LOAD_LINE), gap: 8.0, align: .Center, pad: ui.Insets { left: if crowded { std.num.max<f32>((each - 26.0) / 2.0, 0.0) } else if a.tabs[i].pinned { 14.0 } else { 12.0 }, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                    if crowded { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }); return }
                     face(a, mut v, s, i)
                     if a.tabs[i].pinned { return }
                     let loud = a.tabs[i].loud || a.tabs[i].muted

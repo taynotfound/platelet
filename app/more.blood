@@ -616,7 +616,11 @@ fn App.suggest(mut a: App) {
     let n: u64 = 0
     for i in 0..a.tabs.len() {
         if i == a.active || a.tabs[i].alone || n == 3 || !platelet.keep.on_web(a.tabs[i].url) || !platelet.keep.fits(want, platelet.keep.bare(a.tabs[i].url), a.tabs[i].title) { continue }
-        a.hints.insert(n, platelet.keep.Hint { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone(), marked: false, tab: a.tabs[i].id }) catch { _ => return }
+        // The same address from bookmarks or history would be a second line that leads to the same page.
+        let marked = false
+        let j: u64 = n
+        while j < a.hints.len() { if a.hints[j].tab == 0 && a.hints[j].url == a.tabs[i].url { marked = marked || a.hints[j].marked; a.hints.remove(j) catch { _ => return } } else { j += 1 } }
+        a.hints.insert(n, platelet.keep.Hint { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone(), marked, tab: a.tabs[i].id }) catch { _ => return }
         n += 1
     }
 }

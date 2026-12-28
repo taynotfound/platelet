@@ -488,3 +488,15 @@ test "places in films are kept with the history, and go with it" {
     a.sweep_on = true
     assert a.films_line() == "films-stay 0"
 }
+
+test "an open tab is suggested once, not again as its bookmark" {
+    let a = App {}
+    a.visit("https://en.wikipedia.org/wiki/Heart")
+    a.tabs[0].title = "Heart"
+    a.past.marks.push(platelet.keep.Mark { url: "https://en.wikipedia.org/wiki/Heart", title: "Heart" })
+    send(mut a, .NewTab)
+    a.omni.set("hea")
+    a.suggest()
+    assert a.hints.len() == 1
+    assert a.hints[0].tab == a.tabs[0].id && a.hints[0].marked
+}
