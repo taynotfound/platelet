@@ -3,7 +3,7 @@
 namespace platelet.state
 
 /// Name, what it does, and its usual key.
-pub const COMMANDS: [str; 342] = [
+pub const COMMANDS: [str; 345] = [
     "palette", "All commands", "ctrl+shift+p"
     "open", "Open an address or search", ""
     "open-here", "Change this address", ""
@@ -111,6 +111,7 @@ pub const COMMANDS: [str; 342] = [
     "sweep", "Forget sites when Platelet closes, on or off", ""
     "site", "What this site may do, and what was blocked", "ctrl+shift+i"
     "forget-site", "Forget this site: sign-in, stored data, permissions and history", ""
+    "bitwarden", "All logins in Bitwarden: search and copy them", "ctrl+shift+k"
     "guard", "How much sites learn: balanced, strict or off", ""
     "bad-sites", "Check pages against a list of sites that steal passwords, on or off", ""
     "permissions", "What sites may do", ""
@@ -486,6 +487,7 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
         "dark" => .Theme
         "site" => { a.site_card(); return }
         "forget-site" => { a.forget_here(); return }
+        "bitwarden" => .Passwords
         "guard" => { a.set_guard(rest); return }
         "bad-sites" => { a.set_bad(); return }
         "go-on" => { a.go_on(); return }

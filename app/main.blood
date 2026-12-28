@@ -205,6 +205,15 @@ fn shell(a: platelet.state.App, mut sh: ui.app.Shell<platelet.state.Win, platele
         })
         sh.on_close(.LoginsAway)
     }
+    if a.passwords {
+        sh.window_with(platelet.state.PASSWORDS_WINDOW, "Passwords - Platelet", ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size { w: 640.0, h: 620.0 }, min: .Some(ui.app.Size { w: 420.0, h: 300.0 }) }
+            theme: if a.dark { .Dark } else { .Light }
+            motion: if a.lively { .Full } else { .Instant }
+            glides: a.glides
+        })
+        sh.on_close(.PasswordsAway)
+    }
     // Replies arrive on a channel, so look for them often while any are due, and never otherwise.
     if a.waits_for_pages() || a.chores_due > a.chores.len() { sh.every("net", std.time.millis(30), .Tick) }
     if a.todo.len() > 0 { sh.every("todo", std.time.millis(1), .Tick) }
@@ -892,7 +901,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     // that, and an engine it needs is started.
     turn(mut a, mut r, mut l, mut l2, mut l3, mut l4, w)
     let told = platelet.speak.Told { caret: (0, 0, 0) }
-    while r.next(mut a, shell, { id, s, mut v => if id == platelet.state.LOGINS_WINDOW { platelet.view.more_logins(s, mut v) } else { platelet.view.draw(s, mut v) } }, { mut s, move m, mut c => s.update(move m, mut c) }, { mut s, id => s.attend(id) }) {
+    while r.next(mut a, shell, { id, s, mut v => if id == platelet.state.LOGINS_WINDOW { platelet.view.more_logins(s, mut v) } else if id == platelet.state.PASSWORDS_WINDOW { platelet.view.passwords(s, mut v) } else { platelet.view.draw(s, mut v) } }, { mut s, move m, mut c => s.update(move m, mut c) }, { mut s, id => s.attend(id) }) {
         turn(mut a, mut r, mut l, mut l2, mut l3, mut l4, w)
         let reader = ui.host_capabilities().has(ui.CAP_A11Y)
         if reader || told.reader {

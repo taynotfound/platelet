@@ -257,6 +257,55 @@ pub fn App.more_logins(a: App) -> Vec<u64> {
     out
 }
 
+/// The window with every login of the vault. Without an open vault it asks for the master password first.
+pub const PASSWORDS_WINDOW: Win = Win { n: 201 }
+
+pub fn App.open_passwords(mut a: App) {
+    if !platelet.places.whole() { a.toast = "Bitwarden cannot be opened from Platelet on Windows yet."; return }
+    a.passwords = true
+    a.vault.said = ""
+    a.vault.want.set("")
+    a.vault.items = []
+    a.search_vault()
+}
+
+/// Asks the vault for what fits the text in that window.
+pub fn App.search_vault(mut a: App) {
+    if !(a.vault.state is .Open) { return }
+    let want = a.vault.want.value.trim().clone()
+    a.vault.items_for = want.clone()
+    a.ask(.Search { want })
+}
+
+/// Copies a user name, password or code of the login at `place`, or opens its site.
+pub fn App.password_do(mut a: App, place: u64, what: str) {
+    if !(a.vault.state is .Open) { return }
+    let item = a.vault.items.find({ i => i.place == place }) ?? return
+    match what {
+        "user" => { a.copy = .Some(item.user.clone()); a.vault.said = "The user name of ${item.name} is copied."; a.toast = a.vault.said.clone() }
+        "password" => a.ask(.Secret { place, code: false, what: "Password" })
+        "code" => a.ask(.Secret { place, code: true, what: "Code" })
+        "visit" => {
+            let url = if item.at.contains("://") { item.at.clone() } else { "https://${item.at}" }
+            if !platelet.keep.on_web(url) { a.toast = "That login has no address of the web."; return }
+            a.new_tab()
+            a.visit(url)
+        }
+        _ => {}
+    }
+}
+
+/// A password or code from the vault goes to the clipboard, and leaves it again after a while.
+pub fn App.lend_secret(mut a: App, what: str, text: str) {
+    if !(a.vault.state is .Open) { return }
+    if text.is_empty() { a.toast = if what == "Code" { "Bitwarden has no usable code for this login." } else { "This login has no password." }; return }
+    a.lent = text.clone()
+    a.lent_until = a.now + CODE_STAYS
+    a.copy = .Some(text.clone())
+    a.toast = "$what copied. It leaves the clipboard in $CODE_STAYS seconds."
+    a.vault.said = a.toast.clone()
+}
+
 pub fn App.fill_from_window(mut a: App, ix: u64) {
     if a.logins_open() { a.fill_login(ix) }
     a.logins = .None

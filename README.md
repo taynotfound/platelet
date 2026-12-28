@@ -155,6 +155,9 @@ Clicking and typing need a second permission. Both are off by default.
 
 - Bitwarden is built in and needs no extension. It fills logins and offers to save new ones
 - A golden key in a login field shows that Bitwarden has a login for the site. One click fills it in
+- Ctrl+Shift+K opens a window with every login of the vault. Search it by name, user or address, and copy a user name,
+  password or one-time code. A password is only fetched from the vault when it is copied, and leaves the clipboard after
+  30 seconds
 - Passkeys from your Bitwarden vault, a USB security key, or your phone via QR code
 - Passkeys also work inside embedded frames, if the site allows it
 

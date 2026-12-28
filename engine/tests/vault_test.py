@@ -160,8 +160,30 @@ with tempfile.TemporaryDirectory() as home:
         check("one-time code, " + name.split("\t")[0], got in ("code " + before, "code " + one_time(*args)), True)
     for name in "Counts\tn", "Broken\tx", "Nobody\tc":
         check("no code, " + name.split("\t")[0], v.say(f"code coded.example\t{name}"), "code ")
+    v.p.stdin.write("search coded\n"); v.p.stdin.flush()
+    coded = []
+    while (l := v.p.stdout.readline().rstrip("\n")) != "end": coded.append(l.split("\t"))
+    first = [i for i in coded if i[1] == "Coded"][0]
+    before = one_time("sha256", 8, 60)
+    got = v.say("secret-code " + first[0].split(" ")[1])
+    check("a login with a code says so, and gives it", (first[-1], got in ("secret " + before, "secret " + one_time("sha256", 8, 60))), ("1", True))
     check("no code for another host", v.say("code coded.example.net\tCoded\tc"), "code ")
     check("no login for a lookalike", v.find("example.com.evil.net"), [])
+    v.p.stdin.write("search \n"); v.p.stdin.flush()
+    items = []
+    while (l := v.p.stdout.readline().rstrip("\n")) != "end": items.append(l.split("\t"))
+    check("the whole vault can be searched, without passwords", (len(items), any("tab" in "\t".join(i) for i in items)), (12, False))
+    v.p.stdin.write("search MAIL\n"); v.p.stdin.flush()
+    mail = []
+    while (l := v.p.stdout.readline().rstrip("\n")) != "end": mail.append(l.split("\t"))
+    check("search by name, whatever the case", [i[1:4] for i in mail], [["Mail", "me", "https://mail.example.com/login"]])
+    v.p.stdin.write("search example.org\n"); v.p.stdin.flush()
+    org = []
+    while (l := v.p.stdout.readline().rstrip("\n")) != "end": org.append(l.split("\t"))
+    check("search by address", [i[1] for i in org], ["Elsewhere"])
+    check("the password of one found", v.say("secret " + mail[0][0].split(" ")[1]), "secret tab\\there")
+    check("nothing for a place that is not there", v.say("secret 999"), "secret ")
+    check("no code for a login without one", v.say("secret-code " + mail[0][0].split(" ")[1]), "secret ")
     check("a login that is there", v.say("offer mail.example.com\tme\ttab\\there"), "known")
     check("another password", v.say("offer mail.example.com\tme\tother"), "changed")
     check("a new login", v.say("offer new.example.net\tme\tpä\\\\ss"), "new")

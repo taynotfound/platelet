@@ -228,7 +228,8 @@ pub fn finish(typed: str, marks: Vec<Mark>, visits: Vec<Visit>) -> str {
     if typed.contains(" ") || typed.starts_with("@") { return "" }
     let low = std.text.ascii_lower_str(typed.clone())
     for p in ["https://", "http://", "www."] { if low.starts_with(p) { low = low[p.len()..low.len()].clone() } }
-    if low.is_empty() { return "" }
+    // Right after a slash the front page is as likely as any page below it.
+    if low.is_empty() || low.ends_with("/") { return "" }
     let deep = low.contains("/")
     let best = ""
     let most: u64 = 0

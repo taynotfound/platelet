@@ -4,6 +4,9 @@ namespace platelet.chores
 /// `code` says that Bitwarden has one-time codes for it too.
 pub struct Login { pub name: str, pub user: str, pub pass: str, pub code: bool = false }
 
+/// A login in the window with all of them. `place` is where it is in the vault; its password stays there until asked for.
+pub struct Item { pub place: u64, pub name: str, pub user: str, pub at: str, pub code: bool = false }
+
 pub enum Vault {
     SignedOut
     /// Bitwarden wants a code from `place` before it lets this device in.
@@ -18,6 +21,10 @@ pub struct Account { pub server: str, pub email: str, pub password: str, pub cod
 pub enum Ask {
     Unlock { account: Account }
     Find { host: str }
+    /// Every login that has the text in its name, user name or address.
+    Search { want: str }
+    /// The password of the login at a place `Search` told, or its one-time code. `what` goes along with the answer.
+    Secret { place: u64, code: bool, what: str }
     /// The one-time code of a sign-in that was found for `host`.
     OneTime { host: str, name: str, user: str }
     /// Is this sign-in in the vault already?
@@ -153,6 +160,9 @@ pub enum Done {
     BadHosts { count: u64 }
     Vault { state: Vault, why: str }
     Logins { host: str, found: Vec<Login> }
+    Items { want: str, items: Vec<Item> }
+    /// "" if there is none.
+    Secret { what: str, text: str }
     /// "new", "known" or "changed".
     Offered { login: Login, word: str }
     /// "" if there is none.
@@ -552,6 +562,15 @@ pub fn login_of(line: str) -> Option<Login> {
     .Some(Login { name: platelet.web.unescape(p[0]), user: platelet.web.unescape(p[1]), pass: platelet.web.unescape(p[2]), code: p.len() == 4 && p[3] == "1" })
 }
 
+/// Reads one `item` line.
+pub fn item_of(line: str) -> Option<Item> {
+    if !line.starts_with("item ") { return .None }
+    let p = parts(line[5..line.len()].clone())
+    if p.len() != 4 && p.len() != 5 { return .None }
+    let place = std.num.parse_u64(p[0]) ?? return .None
+    .Some(Item { place, name: platelet.web.unescape(p[1]), user: platelet.web.unescape(p[2]), at: platelet.web.unescape(p[3]), code: p.len() == 5 && p[4] == "1" })
+}
+
 fn sealed(l: Login) -> str { "${platelet.web.escape(l.name)}\t${platelet.web.escape(l.user)}\t${platelet.web.escape(l.pass)}" }
 
 /// Runs the Bitwarden process for one unlock, until the vault is locked again. The master
@@ -588,6 +607,20 @@ fn session(program: str, mut way: str, move first: Account, asks: std.sync.Chann
                     if login_of(l) is .Some(one) { found.push(Login { name: one.name.clone(), user: one.user.clone(), pass: one.pass.clone(), code: one.code }) }
                 }
                 going = done.try_send(.Logins { host: host.clone(), found: move found }) is .Ok(_)
+            }
+            .Search { want } => {
+                p.write_all(std.bytes.of_str("search ${platelet.web.escape(want)}\n")) catch { _ => {} }
+                let items: Vec<Item> = []
+                while answer(mut p, mut unread) is .Some(l) {
+                    if l == "end" { break }
+                    if item_of(l) is .Some(one) { items.push(one) }
+                }
+                going = done.try_send(.Items { want: want.clone(), items: move items }) is .Ok(_)
+            }
+            .Secret { place, code, what } => {
+                p.write_all(std.bytes.of_str("${if code { "secret-code" } else { "secret" }} $place\n")) catch { _ => {} }
+                let l = answer(mut p, mut unread) ?? ""
+                going = done.try_send(.Secret { what: what.clone(), text: if l.starts_with("secret ") { platelet.web.unescape(l[7..l.len()]) } else { "" } }) is .Ok(_)
             }
             .OneTime { host, name, user } => {
                 p.write_all(std.bytes.of_str("code ${platelet.web.escape(host)}\t${platelet.web.escape(name)}\t${platelet.web.escape(user)}\n")) catch { _ => {} }
@@ -647,6 +680,8 @@ pub fn vault(program: str, asks: std.sync.Channel<Ask>, done: std.sync.Channel<D
                 if !session(program, mut way, move first, asks, done) { return }
             }
             .Find { host } => { if done.try_send(.Logins { host: host.clone(), found: [] }) is .Err(_) { return } }
+            .Search { want } => { if done.try_send(.Items { want: want.clone(), items: [] }) is .Err(_) { return } }
+            .Secret { what, .. } => { if done.try_send(.Secret { what: what.clone(), text: "" }) is .Err(_) { return } }
             .OneTime { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Offer { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }
             .Keep { .. } => { if done.try_send(.Nothing) is .Err(_) { return } }

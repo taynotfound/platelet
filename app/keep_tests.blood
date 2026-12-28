@@ -40,6 +40,7 @@ test "an address is finished as it is typed" {
     assert finish("example.org/news/t", [], visits) == "oday"
     assert finish("example.org/news/o", [], visits) == ""
     assert finish("example.org", [], visits) == ""
+    assert finish("example.org/", [], visits) == "" && finish("http://example.org/news/", [], visits) == ""
     assert finish("git", [], []) == "hub.com"
     assert finish("git hub", [], []) == "" && finish("", [], visits) == "" && finish("@w", [], visits) == ""
 }

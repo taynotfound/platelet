@@ -42,9 +42,9 @@ pub fn starter(engine: str) -> str { if std.os.windows() { "$engine/start.exe" }
 pub fn full() -> str { if std.os.windows() { "Chromium" } else { "WebKitGTK" } }
 
 /// Commands that need what only the engine on Linux has so far.
-const LACKING: [str; 24] = [
+const LACKING: [str; 25] = [
     "reader", "zap", "unzap", "restyle", "style", "hint", "hint-behind", "hint-copy", "source", "search-add", "pdf", "shot", "shot-page", "letters", "insert", "app"
-    "trade", "far", "sync", "vpn", "push", "awake", "keep-login", "scripts"
+    "trade", "far", "sync", "vpn", "push", "awake", "keep-login", "scripts", "bitwarden"
 ]
 
 /// Whether `command` does nothing on this system. It is left out of lists there, and says so when it is asked for.

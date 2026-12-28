@@ -7,8 +7,10 @@
 // Lines in, fields split by tabs, with `\n`, `\t` and `\\` written out:
 //   login SERVER EMAIL PASSWORD CODE KIND    CODE and KIND answer an earlier `code`
 //   find HOST
+//   search TEXT, secret PLACE, secret-code PLACE
 // and those of `passkeys.h` and `secrets.h`.
-// Lines out: `open COUNT`, `code KIND WHERE`, `error TEXT`, `login NAME USER PASSWORD`, `end`
+// Lines out: `open COUNT`, `code KIND WHERE`, `error TEXT`, `login NAME USER PASSWORD`, `item PLACE NAME USER ADDRESS`,
+// `secret TEXT`, `end`
 #include "way.h"
 #include <gcrypt.h>
 #include <glib/gstdio.h>
@@ -636,6 +638,45 @@ static void find(const char *host) {
     printf("end\n");
 }
 
+// Whether `want`, folded already, is in `s`.
+static bool holds(const char *s, const char *want) {
+    if (!*want) return true;
+    if (!s) return false;
+    char *f = g_utf8_casefold(s, -1);
+    bool in = strstr(f, want) != NULL;
+    g_free(f);
+    return in;
+}
+
+// Every login whose name, user name or an address has `want` in it, for the window with all passwords. Each is
+// told by its place in the vault, with its first address, and without the password.
+static void search(const char *want) {
+    char *w = g_utf8_casefold(want, -1);
+    guint n = 0;
+    for (guint i = 0; i < logins->len && n < 500; i++) {
+        Login *l = logins->pdata[i];
+        bool hit = holds(l->name, w) || holds(l->user, w);
+        for (guint j = 0; !hit && j < l->uris->len; j++) hit = holds(((Uri *)l->uris->pdata[j])->uri, w);
+        if (!hit) continue;
+        char *name = flat(l->name), *user = flat(l->user), *at = flat(l->uris->len ? ((Uri *)l->uris->pdata[0])->uri : "");
+        printf("item %u\t%s\t%s\t%s%s\n", i, name, user, at, l->totp && *l->totp ? "\t1" : "");
+        g_free(name); g_free(user); g_free(at);
+        n++;
+    }
+    g_free(w);
+    printf("end\n");
+}
+
+// The password or the one-time code of the login at that place, as `search` told it.
+static void secret_at(const char *place, bool code) {
+    char *end = NULL;
+    guint64 i = g_ascii_strtoull(place, &end, 10);
+    Login *l = end != place && i < logins->len ? logins->pdata[i] : NULL;
+    char *out = !l ? NULL : code ? (l->totp && *l->totp ? one_time(l->totp, g_get_real_time() / G_USEC_PER_SEC) : NULL) : flat(l->pass);
+    printf("secret %s\n", out ? out : "");
+    if (out) { OPENSSL_cleanse(out, strlen(out)); g_free(out); }
+}
+
 // The one-time code of a sign-in that `find` gave for this host.
 static void tell_code(const char *host, const char *name, const char *user) {
     for (guint i = 0; i < logins->len; i++) {
@@ -735,6 +776,9 @@ int main(int argc, char **argv) {
             g_object_unref(http);
             http = new_session(30, "Platelet/0.1");
         } else if (!strncmp(line, "find ", 5)) find(line + 5);
+        else if (!strncmp(line, "search ", 7)) { unflat(line + 7); search(line + 7); }
+        else if (!strncmp(line, "secret ", 7)) secret_at(line + 7, false);
+        else if (!strncmp(line, "secret-code ", 12)) secret_at(line + 12, true);
         else if (!strncmp(line, "code ", 5)) {
             char **a = g_strsplit(line + 5, "\t", 3);
             if (g_strv_length(a) == 3) {

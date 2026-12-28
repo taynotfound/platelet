@@ -346,7 +346,7 @@ pub fn keysym(k: ui.KeyIn) -> u32 {
 
 /// Letters that are the browser's with Ctrl, and with Ctrl and Shift.
 const PLAIN: [u32; 27] = ['o', 'l', 'n', 'u', 't', 'w', 'r', '+', '-', '=', '0', 'f', 'd', 'h', 'j', 'p', 'b', 'g', '1', '2', '3', '4', '5', '6', '7', '8', '9']
-const SHIFTED: [u32; 13] = ['r', 't', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's', 'l', 'y']
+const SHIFTED: [u32; 14] = ['r', 't', 'n', 'i', 'e', 'g', 'b', 'o', 'p', 'a', 's', 'l', 'y', 'k']
 
 /// The side buttons of a mouse, and the keys some keyboards have for back and forward.
 pub const BACK_KEY: u32 = 0xF710

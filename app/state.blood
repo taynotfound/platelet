@@ -159,7 +159,7 @@ pub struct Ask { pub slug: str, pub name: str, pub wants: Vec<str> }
 
 /// The fields of the look, search and setup pages.
 @derive(Copy)
-pub enum Slot { Awake, GroupName, JarName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop, Logins }
+pub enum Slot { Awake, GroupName, JarName, Reply, Find, Sift, Colour, LookName, EngineName, EngineUrl, EngineKey, TileName, TileUrl, Deck, Proxy, PushAt, Shared, List, Profile, Backdrop, Logins, Passwords }
 
 /// Pixels on their way to the screen.
 pub struct Raster { pub w: u32, pub h: u32, pub rgba: Vec<u8> }
@@ -223,6 +223,13 @@ pub struct Vault {
     pub changed: bool = false
     /// The sign-in that was just filled in and has a one-time code, which the site will want next.
     pub coded: Option<Coded> = Option<Coded>.None
+    /// The window with all logins: what is typed there, and what fits it.
+    pub want: ui.TextField = ui.TextField {}
+    pub items: Vec<platelet.chores.Item> = []
+    /// What the items fit, so that an older answer cannot take the place of a newer one.
+    pub items_for: str = ""
+    /// What was last copied there, said in that window itself.
+    pub said: str = ""
 }
 
 /// Offered in the tab `tab` until `until`.
@@ -287,6 +294,8 @@ pub struct App {
     /// That menu holds logins and not what a page asked for.
     pub key_menu: bool = false
     pub logins: Option<MoreLogins> = Option.None
+    /// The window with all passwords is open.
+    pub passwords: bool = false
     pub logins_filter: ui.TextField = ui.TextField {}
     /// The list of tabs the engine was last given.
     pub tabs_told: str = ""
@@ -742,6 +751,10 @@ pub enum Msg {
     /// The window with the logins the short list has no room for.
     MoreLogins
     LoginsAway
+    /// The window with all passwords, and what is done there: `what` is "user", "password", "code" or "visit".
+    Passwords
+    PasswordsAway
+    PasswordDo { place: u64, what: str }
     FillMore { ix: u64 }
     Zoom { by: f32 }
     SwitchEngine
@@ -1197,11 +1210,13 @@ fn App.slot(mut a: App, slot: Slot, change: ui.FieldChange) {
         return
     }
     if slot is .Find { a.find.seeks = 0; let _ = a.find.field.apply_change(change); a.seek(); return }
+    if slot is .Passwords { let _ = a.vault.want.apply_change(change); a.search_vault(); return }
     let _ = match slot {
         .GroupName => a.form.group.apply_change(change)
         .JarName => a.form.jar.apply_change(change)
         .Reply => a.reply.apply_change(change)
         .Logins => a.logins_filter.apply_change(change)
+        .Passwords => a.vault.want.apply_change(change)
         .Find => a.find.field.apply_change(change)
         .Deck => a.deck.field.apply_change(change)
         .Sift => a.sift.apply_change(change)
@@ -2086,6 +2101,9 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Fill { ix } => a.fill_login(ix)
         .FillMore { ix } => a.fill_from_window(ix)
         .MoreLogins => a.open_logins()
+        .Passwords => a.open_passwords()
+        .PasswordsAway => a.passwords = false
+        .PasswordDo { place, what } => a.password_do(place, what)
         .LoginsAway => a.logins = .None
         .MenuStep { by } => a.menu_step(by)
         .OneTime { ix } => {
@@ -2350,7 +2368,10 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
             if a.helper is .On { a.out.push("vault-open ${bit(a.vault.state is .Open)}") }
             a.find_logins()
             a.passkey_vault()
+            if a.passwords { a.search_vault() }
         }
+        .Items { want, items } => { if want == a.vault.items_for { a.vault.items = move items } }
+        .Secret { what, text } => a.lend_secret(what, text)
         .OneTime { code } => {
             // The vault may have been locked in the meantime.
             if !(a.vault.state is .Open) { return }

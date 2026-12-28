@@ -125,3 +125,55 @@ test "the page has the keyboard again once the commands or the find bar are put 
     a.update(.FindClose, mut c)
     assert !a.find.open && a.to_page
 }
+
+fn an_item(place: u64, user: str, code: bool) -> platelet.chores.Item { platelet.chores.Item { place, name: "Shop", user: user.clone(), at: "https://shop.example/login", code } }
+
+test "the window with all passwords searches the vault as one types" {
+    let a = at_login()
+    send(mut a, .Passwords)
+    assert a.passwords && a.asks.any({ q => q is .Search { want: "" } })
+    a.vault.want.set("sho")
+    send(mut a, .Type { slot: .Passwords, change: ui.FieldChange { operation: ui.FieldOperation.Type, selection: ui.FieldSelection { anchor: 3, caret: 3 }, text: "p" } })
+    assert a.asks.any({ q => q is .Search { want: "shop" } })
+    // An answer to what was typed before comes too late to count.
+    a.accept_done(.Items { want: "sho", items: [an_item(1, "x", false)] })
+    assert a.vault.items.is_empty()
+    a.accept_done(.Items { want: "shop", items: [an_item(4, "ann", true)] })
+    assert a.vault.items.len() == 1
+}
+
+test "a password is fetched only when it is copied, and leaves the clipboard again" {
+    let a = at_login()
+    send(mut a, .Passwords)
+    a.accept_done(.Items { want: "", items: [an_item(4, "ann", true)] })
+    send(mut a, .PasswordDo { place: 4, what: "user" })
+    assert a.copy is .Some(t) && t == "ann"
+    send(mut a, .PasswordDo { place: 4, what: "password" })
+    assert a.asks.any({ q => q is .Secret { place: 4, code: false, .. } })
+    a.accept_done(.Secret { what: "Password", text: "hunter2" })
+    assert a.copy is .Some(t) && t == "hunter2" && a.lent == "hunter2" && a.lent_until == a.now + CODE_STAYS
+    send(mut a, .PasswordDo { place: 4, what: "visit" })
+    assert a.tabs[a.active].url == "https://shop.example/login"
+    // Nothing for a place that is not in the list, nor once the vault is locked.
+    a.asks = []
+    send(mut a, .PasswordDo { place: 9, what: "password" })
+    assert a.asks.is_empty()
+    a.vault.state = .SignedOut
+    a.accept_done(.Secret { what: "Password", text: "late" })
+    assert a.lent == "hunter2"
+}
+
+test "a locked vault asks for its password in that window first, and searches once open" {
+    let a = at_login()
+    a.vault.state = .SignedOut
+    send(mut a, .Passwords)
+    assert a.passwords && !a.asks.any({ q => q is .Search { .. } })
+    a.accept_done(.Vault { state: .Open, why: "" })
+    assert a.asks.any({ q => q is .Search { .. } })
+}
+
+test "an item line of Bitwarden is read" {
+    assert platelet.chores.item_of("item 7\tMail\tme\\tyou\thttps://m.example\t1") is .Some(i) && i.place == 7 && i.user == "me\tyou" && i.code
+    assert platelet.chores.item_of("item 7\tMail\tme\thttps://m.example") is .Some(j) && !j.code
+    assert platelet.chores.item_of("item x\tMail\tme\tat") is .None && platelet.chores.item_of("login a\tb\tc") is .None
+}
