@@ -652,6 +652,18 @@ static void on_title(WebKitWebView *web, GParamSpec *p, gpointer u) {
     if (v && t) say("title %d %s", v->id, t);
 }
 
+// Where the page can go to. Pages such as YouTube change their address without loading anything, so a load is not
+// enough to tell it.
+static void say_history(WebKitWebView *web) {
+    View *v = view_of(web);
+    if (v) say("history %d %d %d", v->id, webkit_web_view_can_go_back(web), webkit_web_view_can_go_forward(web));
+}
+
+static void on_steps(WebKitBackForwardList *l, WebKitBackForwardListItem *added, gpointer removed, WebKitWebView *web) {
+    (void)l; (void)added; (void)removed;
+    say_history(web);
+}
+
 static void on_uri(WebKitWebView *web, GParamSpec *p, gpointer u) {
     (void)p; (void)u;
     View *v = view_of(web);
@@ -696,7 +708,7 @@ static void on_load(WebKitWebView *web, WebKitLoadEvent event, gpointer u) {
         v->effort_at = 0;
         v->chose = v->sending = 0;
         keys_came(web, v->id);
-        say("history %d %d %d", v->id, webkit_web_view_can_go_back(web), webkit_web_view_can_go_forward(web));
+        say_history(web);
     }
 }
 
@@ -2336,6 +2348,7 @@ static View *open_view(int id, const char *url, View *from, bool alone, int jar)
     g_signal_connect(v->window, "damage-event", G_CALLBACK(on_damage), NULL);
     g_signal_connect(v->web, "notify::title", G_CALLBACK(on_title), NULL);
     g_signal_connect(v->web, "notify::uri", G_CALLBACK(on_uri), NULL);
+    g_signal_connect_object(webkit_web_view_get_back_forward_list(v->web), "changed", G_CALLBACK(on_steps), v->web, 0);
     g_signal_connect(v->web, "notify::estimated-load-progress", G_CALLBACK(on_progress), NULL);
     g_signal_connect(v->web, "load-changed", G_CALLBACK(on_load), NULL);
     g_signal_connect(v->web, "load-failed", G_CALLBACK(on_fail), NULL);
