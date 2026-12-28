@@ -1654,7 +1654,7 @@ fn extras(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet
         let ads = if x.updating { "Fetching filter lists…".clone() } else if !x.why.is_empty() { x.why.clone() } else if x.rules > 0 { "${x.rules} rules" } else { "Lists load with the first full page".clone() }
         setting(mut v, s, "block", "Block ads and trackers", ads, x.block, extra_row(s, 0, .Shield, 8, wide), .Block)
         setting(mut v, s, "dark", "Dark mode everywhere", "Darkens sites that are not dark", x.dark, extra_row(s, 1, .Moon, 4, wide), .DarkPages)
-        if x.dark && wide { setting(mut v, s, "dark-apps", "Dark mode in heavy web apps", "Google Docs, Discord and the like. Makes them about a third slower", x.dark_apps, extra_row(s, 1, .Moon, 6, wide), .DarkApps) }
+        if x.dark && wide { setting(mut v, s, "dark-apps", "Dark mode in heavy web apps", "Google Docs, Discord and such. About a third slower", x.dark_apps, extra_row(s, 1, .Moon, 6, wide), .DarkApps) }
         setting(mut v, s, "clean", "Clean links", "Drops tracking tags from addresses", x.clean, extra_row(s, 2, .Link, 6, wide), .Clean)
         if platelet.places.whole() { setting(mut v, s, "sponsor", "SponsorBlock", "Skips sponsored parts on YouTube", x.sponsor, extra_row(s, 3, .Skip, 10, wide), .Sponsor) }
         if platelet.places.whole() { setting(mut v, s, "tube", "Calmer YouTube", "Choose what it takes away", x.tube, extra_row(s, 4, .Play, 8, wide), .Tube) }
