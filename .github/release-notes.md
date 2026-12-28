@@ -5,21 +5,18 @@
 
 **On Windows (first test version):** download `Platelet-windows-x64.zip`, unpack all of it, and open `platelet.exe`. It is meant for 64-bit Windows 10 and 11. The program is not signed, so Windows will probably warn about an unknown publisher: "More info", then "Run anyway". So far it has only run on a test machine without a real graphics card, so please report how it goes on yours.
 
-**New since 0.1.0-alpha.6:**
+**New since 0.1.0-alpha.7**, most of it in the engines for Linux:
 
-- **A first version for Windows.** What it lacks is listed below
-- **Half-watched videos stay.** A tab with a video stopped midway is no longer unloaded, so you keep your place. You can also choose sites that never unload, in the settings or in a tab's menu
-- A moon on a tab's icon shows that it is unloaded
-- Rest the pointer on a tab to look into it
-- Look at a link in a small window: `Shift` and a click, or from the link's menu
-- The start page shows the pages you viewed last, and can be changed right there
-- Tabs in the light engine are unloaded in the background too, and come back at the same place
-- The light engine no longer flashes white before a dark page
-- A YouTube tab takes about a quarter less memory: about 600 MB in place of 785 on our laptop
-- Settings open in a tab of their own, and the built-in tools are listed under Extensions
-- The desktop's own title bar can be switched off
-- Fixed: autoplay on YouTube. The next video did not start after the last part of one was skipped as a sponsor segment, or when a silenced video ended out of view
-- Fixed: pages that stayed blank after the engine changed or the window got another size
+- **Much less work for the processor.** On our laptop YouTube in full screen went from 251 % to 91 % of a processor thread for the whole system, in a window from 172 % to 61 %, and a page that stands still from 58 % to about 10 %. Firefox still needs less for YouTube in a window (39 to 44 %)
+- Pages with videos move from the light engine to the full one, which unpacks them on the graphics chip. A video you start yourself is not interrupted: the site opens there on the next page or reload
+- YouTube plays sharper videos, and has autoplay on by default
+- YouTube no longer notices the ad blocker by one of its probes. We do not know yet whether its warning stays away for everybody
+- Videos and songs go on where they were stopped
+- Media keys and the desktop's player steer videos and songs
+- A reading list: `Ctrl+Shift+Y` keeps a page for later, `Ctrl+Shift+L` opens the list
+- Save a picture of a whole page, from the menu
+- Fixed: tabs that flipped back and forth without end after quick clicks on the engine button
+- Fixed: dark mode kept some pages busy without end, drew frames around everything, and froze late on big pages
 
 From 0.1.0-alpha.2 or later, Platelet offers this version by itself on Linux. From 0.1.0-alpha.1, download it by hand once.
 
