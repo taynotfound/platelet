@@ -26,7 +26,7 @@ pub const COMMANDS: [str; 345] = [
     "group-previous", "Previous tab group", "ctrl+alt+pageup"
     "container", "Containers: sites with cookies of their own, or a new tab in one, such as container Work", ""
     "container-site", "Always open this site in the container it is in, or no longer", ""
-    "split", "Show two pages side by side", ""
+    "split", "Show two pages side by side, or one again", ""
     "unsplit", "Back to one page", ""
     "window", "Open this page in a window of its own", ""
     "keep", "Keep the little window as a tab", ""

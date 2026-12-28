@@ -1628,7 +1628,7 @@ fn this_site(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     if a.sweep_on { setting(mut v, s, "keep", "Keep this site", "Signed in, when the others are forgotten", " ${a.kept_sites()} ".contains(" ${platelet.url.host(a.tabs[a.active].url)} "), Row { radii: .None, room: 220.0 }, .Do { text: "keep-site" }) }
     v.row("a1", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
         if platelet.places.whole() { tonal(mut v, s, "read", "Reader", 88.0, .Do { text: "reader" }) }
-        tonal(mut v, s, "split", "Side by side", 116.0, .Do { text: "split" })
+        tonal(mut v, s, "split", if a.pair_of(a.tabs[a.active].id) is .Some(_) { "One page" } else { "Side by side" }, 116.0, .Do { text: "split" })
         if platelet.places.whole() { tonal(mut v, s, "pdf", "PDF", 68.0, .Do { text: "pdf" }) }
     }
     if platelet.places.whole() { v.row("a2", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
