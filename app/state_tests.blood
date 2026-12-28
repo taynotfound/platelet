@@ -500,3 +500,17 @@ test "an open tab is suggested once, not again as its bookmark" {
     assert a.hints.len() == 1
     assert a.hints[0].tab == a.tabs[0].id && a.hints[0].marked
 }
+
+test "a bookmark takes a name of its own, and Escape leaves it as it was" {
+    let a = App {}
+    a.past.marks.push(platelet.keep.Mark { url: "https://x.org/a", title: "A long title | Site" })
+    send(mut a, .Do { text: "mark-edit https://x.org/a" })
+    assert a.form.mark_url == "https://x.org/a" && a.form.mark.value == "A long title | Site"
+    a.form.mark.set("  Short\tname ")
+    send(mut a, .Do { text: "mark-name" })
+    assert a.past.marks[0].title == "Short name" && a.form.mark_url.is_empty()
+    send(mut a, .Do { text: "mark-edit https://x.org/a" })
+    a.form.mark.set("Never")
+    send(mut a, .Stop)
+    assert a.past.marks[0].title == "Short name" && a.form.mark_url.is_empty()
+}

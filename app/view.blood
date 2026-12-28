@@ -7,7 +7,7 @@ pub const SLOT: u32 = 1
 pub const ASIDE_SLOT: u32 = 2
 
 @derive(Copy, Eq)
-enum Icon { Square, Back, Forward, Reload, Close, Plus, Minus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye }
+enum Icon { Square, Back, Forward, Reload, Close, Plus, Minus, Home, Sun, Moon, Tune, Leaf, Globe, Shield, Link, Skip, Lock, Puzzle, Info, Drop, Play, Chat, Search, Brush, Sidebar, Star, Marked, Clock, Down, Keys, Loud, Quiet, Pin, Phone, Open, Eye, Pen }
 
 fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
 
@@ -184,6 +184,13 @@ fn paint_at(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color, k: f32, dx: f32, dy
             c.line(spot(k, dx, dy, 10.0, 4.4), spot(k, dx, dy, 10.0, 15.6), st)
             if icon == .Loud { c.arc(spot(k, dx, dy, 10.5, 10.0), 3.4 * k, -0.9, 0.9, st); c.arc(spot(k, dx, dy, 10.5, 10.0), 6.4 * k, -0.9, 0.9, st) }
             else { c.line(spot(k, dx, dy, 13.0, 7.8), spot(k, dx, dy, 17.4, 12.2), st); c.line(spot(k, dx, dy, 17.4, 7.8), spot(k, dx, dy, 13.0, 12.2), st) }
+        }
+        .Pen => {
+            c.line(spot(k, dx, dy, 13.0, 3.5), spot(k, dx, dy, 16.5, 7.0), st)
+            c.line(spot(k, dx, dy, 13.0, 3.5), spot(k, dx, dy, 4.5, 12.0), st)
+            c.line(spot(k, dx, dy, 16.5, 7.0), spot(k, dx, dy, 8.0, 15.5), st)
+            c.line(spot(k, dx, dy, 4.5, 12.0), spot(k, dx, dy, 3.5, 16.5), st)
+            c.line(spot(k, dx, dy, 3.5, 16.5), spot(k, dx, dy, 8.0, 15.5), st)
         }
         .Pin => {
             c.line(spot(k, dx, dy, 7.0, 3.5), spot(k, dx, dy, 13.0, 3.5), st)

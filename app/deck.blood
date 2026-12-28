@@ -453,6 +453,12 @@ fn App.obey(mut a: App, text: str, mut cmds: ui.Cmds<Msg>) {
             return
         }
         "later-done" => { a.later_done(rest); return }
+        "mark-edit" => {
+            for m in a.past.marks { if m.url == rest { a.form.mark.set(m.title); a.form.mark_url = rest.clone(); cmds.focus(mark_id()) } }
+            return
+        }
+        "mark-name" => { let to = a.form.mark_url.clone(); let name = flat(a.form.mark.value.trim()); a.rename_mark(to, name); a.form.mark_url = ""; return }
+        "mark-keep" => { a.form.mark_url = ""; return }
         "reading" => .Open { url: "platelet://later" }
         "move" => .Import
         "bookmarks" | "history" | "downloads" | "settings" | "shortcuts" => .Open { url: "platelet://$name" }

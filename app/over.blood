@@ -656,17 +656,24 @@ fn line(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.t
 }
 
 fn site_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64, n: u64, width: f32, host: str, title: str, below: str, move open: Option<platelet.state.Msg>, move drop: platelet.state.Msg) {
+    edit_row(a, mut v, s, i, n, width, host, title, below, move open, .None, move drop)
+}
+
+/// The same, with a pencil before the cross when there is something to `edit`.
+fn edit_row(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, i: u64, n: u64, width: f32, host: str, title: str, below: str, move open: Option<platelet.state.Msg>, move edit: Option<platelet.state.Msg>, move drop: platelet.state.Msg) {
     let bg = s.surface_container
+    let room = if edit is .Some(_) { width - 52.0 } else { width }
     let hot = open is .Some(_)
     v.row_ix(i, ui.Box { h: .Fixed(60.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, if hot { 0.08 } else { 0.0 })) }) }) { mut v =>
         if move open is .Some(msg) { v.on_click(move msg) }
         if hot { v.describe_as(.Link, "$title. $below", 0u8) }
         picture(a, mut v, s, host)
-        v.col("w", ui.Box { w: .Fixed(width - 120.0), gap: 2.0 }) { mut v =>
-            words(mut v, "t", fit(mut v, title, width - 130.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)), 15.0, ui.FACE_MEDIUM, s.on_surface)
-            note(mut v, s, "u", fit(mut v, below, width - 130.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
+        v.col("w", ui.Box { w: .Fixed(room - 120.0), gap: 2.0 }) { mut v =>
+            words(mut v, "t", fit(mut v, title, room - 130.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)), 15.0, ui.FACE_MEDIUM, s.on_surface)
+            note(mut v, s, "u", fit(mut v, below, room - 130.0, ui.Font.sized(13.0, ui.FACE_REGULAR)))
         }
         v.space()
+        if move edit is .Some(msg) { icon_button(mut v, s, "edit", .Pen, 36.0, true, bg, move msg); v.describe_as(.Button, "Rename", 0u8) }
         icon_button(mut v, s, "x", .Close, 36.0, true, bg, move drop)
     }
 }
@@ -689,10 +696,20 @@ fn marks_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plat
     let i = a.past.marks.len()
     while i > 0 && hits.len() < ROWS { i -= 1; let m = a.past.marks[i]; if (!want.is_empty() || m.folder == a.movein.shelf) && platelet.keep.fits(want, m.url, "${m.title} ${m.folder}") { hits.push(i) } }
     if a.past.marks.is_empty() { v.row("none", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v => note(mut v, s, "n", "The star in the address bar keeps a page here. So does Ctrl+D.") } }
+    if !a.form.mark_url.is_empty() {
+        // Its key is in `mark_id`, which puts the caret in it.
+        v.col("mark-edit", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(s.surface_container), radius: s.r(20.0) }) }) { mut v =>
+            typed(mut v, s, "mark", "Name of ${platelet.keep.bare(a.form.mark_url)}", width - 24.0, a.form.mark, .MarkName, .Do { text: "mark-name" })
+            v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                filled(mut v, s, "save", "Save", 96.0, .Do { text: "mark-name" })
+                tonal(mut v, s, "keep", "Cancel", 96.0, .Do { text: "mark-keep" })
+            }
+        }
+    }
     v.col("list", ui.Box { gap: 3.0 }) { mut v =>
         for k in 0..hits.len() {
             let m = a.past.marks[hits[k]]
-            site_row(a, mut v, s, k, hits.len(), width, platelet.url.host(m.url), if m.title.is_empty() { m.url.clone() } else { m.title.clone() }, if want.is_empty() || m.folder.is_empty() { platelet.keep.bare(m.url) } else { "${m.folder} · ${platelet.keep.bare(m.url)}" }, .Some(.Open { url: m.url.clone() }), .DropMark { url: m.url.clone() })
+            edit_row(a, mut v, s, k, hits.len(), width, platelet.url.host(m.url), if m.title.is_empty() { m.url.clone() } else { m.title.clone() }, if want.is_empty() || m.folder.is_empty() { platelet.keep.bare(m.url) } else { "${m.folder} · ${platelet.keep.bare(m.url)}" }, .Some(.Open { url: m.url.clone() }), .Some(.Do { text: "mark-edit ${m.url}" }), .DropMark { url: m.url.clone() })
         }
     }
     if hits.len() == ROWS { note(mut v, s, "more", "Showing the newest $ROWS of ${a.past.marks.len()}. Search for the others.") }

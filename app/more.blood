@@ -382,6 +382,15 @@ pub fn App.marked(a: App, url: str) -> bool {
     false
 }
 
+/// Gives the bookmark of `url` a name of the reader's own. With none, it is called by its address.
+fn App.rename_mark(mut a: App, url: str, name: str) {
+    for i in 0..a.past.marks.len() { if a.past.marks[i].url == url { a.past.marks[i].title = name.clone() } }
+    a.save_marks()
+}
+
+/// The field a bookmark is renamed in, above the list of them.
+pub fn mark_id() -> ui.Id { ui.key("all").child("root").child("middle").child("body").child("own").child("mark-edit").child("mark-box").child("mark") }
+
 fn App.unmark(mut a: App, url: str) {
     let i: u64 = 0
     while i < a.past.marks.len() { if a.past.marks[i].url == url { let _ = a.past.marks.remove(i) ?? return } else { i += 1 } }
