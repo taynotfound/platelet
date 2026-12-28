@@ -514,3 +514,12 @@ test "a bookmark takes a name of its own, and Escape leaves it as it was" {
     send(mut a, .Stop)
     assert a.past.marks[0].title == "Short name" && a.form.mark_url.is_empty()
 }
+
+test "Escape closes the card of containers" {
+    let a = App {}
+    a.visit("https://a.org/")
+    a.jarring = true
+    a.jar_mover = a.tabs[0].id
+    send(mut a, .Stop)
+    assert !a.jarring && a.jar_mover == 0
+}

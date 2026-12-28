@@ -315,18 +315,22 @@ fn jar_sheet(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
         note(mut v, s, "what", "Cookies, sign-ins and storage of their own.")
         let none: u64 = if moving { 1 } else { 0 }
         let n = a.jars.len() + none
+        // Where the page is now, as the groups show theirs. Picking it changes nothing.
+        let now: u64 = if a.tab_at(a.jar_mover) is .Some(ix) { a.tabs[ix].jar } else { u64.MAX }
         v.scroll("list", ui.Box { h: .Fixed(std.num.min<f32>(n.to_f32() * 47.0, std.num.max<f32>(a.h - top - 340.0, 94.0))), gap: 3.0 }) { mut v =>
             for i in 0..n {
-                let bg = s.surface_container_highest
-                v.row_ix(i, ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)) }) }) { mut v =>
-                    if i < none { v.on_click(.Do { text: "jar-go 0" }); v.spacer("dot", .Fixed(28.0), .Fixed(1.0)); words(mut v, "t", "No container", 15.0, ui.FACE_MEDIUM, s.on_surface); return }
+                let here = moving && (if i < none { now == 0 } else { a.jars[i - none].id == now })
+                let bg = if here { s.primary_container } else { s.surface_container_highest }
+                let ink = if here { s.on_primary_container } else { s.on_surface }
+                v.row_ix(i, ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(bg), radii: .Some(joined(s, i, n)), hover_bg: .Some(platelet.theme.state(bg, ink, 0.08)) }) }) { mut v =>
+                    if i < none { v.on_click(.Do { text: "jar-go 0" }); v.spacer("dot", .Fixed(28.0), .Fixed(1.0)); words(mut v, "t", "No container", 15.0, ui.FACE_MEDIUM, ink); return }
                     let j = a.jars[i - none]
                     v.on_click(.Do { text: "jar-go ${j.id}" })
                     // The dot changes the colour.
                     v.row("dot", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v => jar_dot(mut v, s, j.paint, 16.0) }
                     v.on_click(.Do { text: "jar-paint ${j.id}" })
                     let doomed = a.jar_doomed == j.id
-                    words(mut v, "t", if doomed { "Press again to delete all in it" } else { fit(mut v, j.name, 280.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)) }, 15.0, ui.FACE_MEDIUM, if doomed { s.primary } else { s.on_surface })
+                    words(mut v, "t", if doomed { "Press again to delete all in it" } else { fit(mut v, j.name, 280.0, ui.Font.sized(15.0, ui.FACE_MEDIUM)) }, 15.0, ui.FACE_MEDIUM, if doomed { s.primary } else { ink })
                     v.space()
                     if !moving { icon_button(mut v, s, "x", .Close, 32.0, true, bg, .Do { text: "jar-drop ${j.id}" }) }
                 }
