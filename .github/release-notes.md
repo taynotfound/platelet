@@ -7,7 +7,7 @@
 
 **New since 0.1.0-alpha.7**, most of it in the engines for Linux:
 
-- **Much less work for the processor.** On our laptop YouTube in full screen went from 251 % to 91 % of a processor thread for the whole system, in a window from 172 % to 61 %, and a page that stands still from 58 % to about 10 %. Firefox still needs less for YouTube in a window (39 to 44 %)
+- **Much less work for the processor.** On our laptop YouTube in full screen went from 251 % to about 90 % of a processor thread for the whole system, in a window from 172 % to about 60 %, and a page that stands still from 58 % to about 10 %. Firefox still needs less for YouTube in a window (39 to 44 %)
 - Pages with videos move from the light engine to the full one, which unpacks them on the graphics chip. A video you start yourself is not interrupted: the site opens there on the next page or reload
 - YouTube plays sharper videos, and has autoplay on by default
 - YouTube no longer notices the ad blocker by one of its probes. We do not know yet whether its warning stays away for everybody
