@@ -1549,16 +1549,25 @@ static void on_pdf(WebKitPrintOperation *op, gpointer u) {
     g_object_unref(op);
 }
 
+// The reader's downloads folder: the one the desktop names, or ~/Downloads, as the engine for ordinary pages has it.
+static const char *downloads_folder(void) {
+    static char *own;
+    const char *dir = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+    if (dir && g_strcmp0(dir, g_get_home_dir())) return dir;
+    if (!own) own = g_build_filename(g_get_home_dir(), "Downloads", NULL);
+    g_mkdir_with_parents(own, 0700);
+    return own;
+}
+
 // A file in the downloads folder that is not there yet, named after the page.
 static char *new_file(View *v, const char *kind) {
-    const char *folder = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD), *title = webkit_web_view_get_title(v->web);
-    if (!folder) folder = g_get_home_dir();
+    const char *folder = downloads_folder(), *title = webkit_web_view_get_title(v->web);
     char *cut = g_strndup(title && *title ? title : "Page", 120), *name = g_utf8_make_valid(cut, -1);
     g_free(cut);
     for (char *c = name; *c; c++) if (*c == '/' || (unsigned char)*c < 32) *c = ' ';
     if (*name == '.') *name = ' ';
     char *path = g_strdup_printf("%s/%s.%s", folder, g_strstrip(name), kind);
-    for (int n = 2; g_file_test(path, G_FILE_TEST_EXISTS); n++) { g_free(path); path = g_strdup_printf("%s/%s (%d).%s", folder, name, n, kind); }
+    for (int n = 1; g_file_test(path, G_FILE_TEST_EXISTS); n++) { g_free(path); path = g_strdup_printf("%s/%s (%d).%s", folder, name, n, kind); }
     g_free(name);
     return path;
 }
@@ -1806,17 +1815,19 @@ static void on_hover(WebKitWebView *web, WebKitHitTestResult *hit, guint mods, g
     say_hover(v);
 }
 
-// A free path among the reader's downloads for a file called `name`.
+// A free path among the reader's downloads for a file called `name`: report.pdf, then report (1).pdf.
 static char *place_for(const char *name) {
-    const char *dir = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+    const char *dir = downloads_folder();
     char *clean = g_path_get_basename(name && *name ? name : "download");
     // No hidden files, and no name that is a folder.
     for (char *c = clean; *c == '.' || *c == '/'; c++) *c = '_';
-    char *path = g_build_filename(dir ? dir : g_get_home_dir(), clean, NULL);
+    const char *dot = strrchr(clean, '.');
+    int stem = dot && dot != clean ? (int)(dot - clean) : (int)strlen(clean);
+    char *path = g_build_filename(dir, clean, NULL);
     for (int i = 1; g_file_test(path, G_FILE_TEST_EXISTS) && i < 1000; i++) {
         g_free(path);
-        char *numbered = g_strdup_printf("%d-%s", i, clean);
-        path = g_build_filename(dir ? dir : g_get_home_dir(), numbered, NULL);
+        char *numbered = g_strdup_printf("%.*s (%d)%s", stem, clean, i, clean + stem);
+        path = g_build_filename(dir, numbered, NULL);
         g_free(numbered);
     }
     g_free(clean);
