@@ -15,7 +15,10 @@ body { background: #fff; color: #111; }
 #strong { background: var(--blue, #f0f4ff) !important; }
 #plain { background: var(--blue); }
 #framed { border: 1px solid var(--line) !important; }
-</style><div class=names><p id=bare>a</p></div><p id=strong>b</p><p id=plain>c</p><p id=framed>d</p>"""
+</style><div class=names><p id=bare>a</p></div><p id=strong>b</p><p id=plain>c</p><p id=framed>d</p>
+<iframe id=seen src=/inner width=300 height=100></iframe><iframe id=unseen src=/inner width=0 height=0 style="border:0"></iframe>"""
+# Its rules keep Dark Reader from hearing of changes at once, so it has to look for them.
+INNER = b"<!doctype html><style>body { background: #fff; color: #111 }</style><p id=late>late</p>"
 
 
 def check(what, ok, got=""):
@@ -28,8 +31,10 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
+        if self.path == "/inner":
+            self.send_header("Content-Security-Policy", "script-src 'none'")
         self.end_headers()
-        self.wfile.write(PAGE)
+        self.wfile.write(INNER if self.path == "/inner" else PAGE)
 
     def log_message(self, *a):
         pass
@@ -79,6 +84,20 @@ try:
     check("a background from a variable turns dark", is_dark(of("plain", "backgroundColor")), of("plain", "backgroundColor"))
     check("also one marked as important", is_dark(of("strong", "backgroundColor")), of("strong", "backgroundColor"))
     check("a real border stays, in dark", of("framed", "borderTopStyle") == "solid" and is_dark(of("framed", "borderTopColor")), of("framed", "border"))
+    back = lambda frame, what="body": js(line, f"(d => getComputedStyle(d.querySelector('{what}')).backgroundColor)(document.getElementById('{frame}').contentDocument)")
+
+    def turns(frame, what="body", secs=6):
+        end = time.time() + secs
+        while time.time() < end and not is_dark(back(frame, what)):
+            time.sleep(.1)
+        return is_dark(back(frame, what))
+
+    check("a frame in the page is dark", turns("seen"), back("seen"))
+    check("a frame without a size is left alone", not is_dark(back("unseen")), back("unseen"))
+    js(line, "document.getElementById('unseen').style.cssText = 'width:300px;height:100px'")
+    check("and dark once it has one", turns("unseen"), back("unseen"))
+    js(line, "document.getElementById('seen').contentDocument.querySelector('style:not(.darkreader)').sheet.insertRule('#late { background: rgb(250, 250, 250) }', 0)")
+    check("a rule that comes late is made dark", turns("seen", "#late", 3), back("seen", "#late"))
 finally:
     proc.kill()
     shutil.rmtree(home, ignore_errors=True)

@@ -57,7 +57,10 @@
         takeRecords() { const held = this.#held; this.#held = []; return held.concat(super.takeRecords()); }
     }
 
+    // Many pages carry frames that nobody sees. One is made dark when it gets a size.
+    const seen = () => self === top || (innerWidth > 4 && innerHeight > 4);
     const darken = () => {
+        if (!seen()) { addEventListener("resize", darken, { once: true }); return; }
         if (typeof DarkReader === "undefined") { plateletDark(Later); DarkReader.setFetchMethod(window.fetch); }
         if (!DarkReader.isEnabled()) DarkReader.enable(theme, fixes);
     };
@@ -94,10 +97,15 @@
         document.addEventListener("DOMContentLoaded", decide);
         // A long page need not be hidden until all of it is there. Its style sheets are in by the first picture:
         // if it has a dark colour then, it can be seen at once. A light one gets a moment to change its mind.
+        // Asking for a frame has WebKit put the whole page together, so this must come to an end: a frame that was
+        // made empty is never told that it is loaded, and nobody sees one without a size.
+        const until = performance.now() + 2000;
         const look = () => {
             if (decided) return;
+            if (document.readyState !== "loading") { decide(); return; }
+            if (!seen()) { addEventListener("resize", look, { once: true }); return; }
             const back = document.body && [document.body, document.documentElement].map(e => luminance(getComputedStyle(e).backgroundColor)).find(l => l !== null);
-            if (back == null) { requestAnimationFrame(look); return; }
+            if (back == null) { if (performance.now() < until) requestAnimationFrame(look); else setTimeout(look, 250); return; }
             if (back < 0.35) decide(); else setTimeout(decide, 400);
         };
         requestAnimationFrame(look);

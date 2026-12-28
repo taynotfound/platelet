@@ -8,6 +8,8 @@
  * empty style alone, as each would make the browser style the whole page anew. containsCSSImport no longer
  * waits for Google's fonts before the rest of a style is darkened. shorthandVarDepPropRegexps no longer takes
  * a variable such as --theme-content-border for the border itself, which drew a frame around every element.
+ * watchUsingRAF and watchForSheetChangesUsingRAF look five times a second and not at every frame, as asking for
+ * a frame makes WebKit put the whole page together, sixty times a second for as long as it is open.
  */
 
 (function (global, factory) {
@@ -5691,7 +5693,7 @@
             cancelAsyncOperations = true;
             clear();
             if (frameId) {
-                cancelAnimationFrame(frameId);
+                clearTimeout(frameId);
                 frameId = null;
             }
         }
@@ -5774,7 +5776,7 @@
         }
         let frameId = null;
         function watchUsingRAF(callback) {
-            frameId = requestAnimationFrame(() => {
+            frameId = setTimeout(() => {
                 if (canUseSheetProxy$1) {
                     return;
                 }
@@ -5782,7 +5784,7 @@
                     handleArrayChange(callback);
                 }
                 watchUsingRAF(callback);
-            });
+            }, 200);
         }
         function addSheetChangeEventListener(type, listener) {
             node.addEventListener(type, listener);
@@ -6877,12 +6879,12 @@
                     stopWatchingForSheetChangesUsingRAF();
                     return;
                 }
-                rulesCheckFrameId = requestAnimationFrame(checkForUpdate);
+                rulesCheckFrameId = setTimeout(checkForUpdate, 200);
             };
             checkForUpdate();
         }
         function stopWatchingForSheetChangesUsingRAF() {
-            rulesCheckFrameId && cancelAnimationFrame(rulesCheckFrameId);
+            rulesCheckFrameId && clearTimeout(rulesCheckFrameId);
         }
         return {
             start: watchForSheetChangesUsingRAF,
