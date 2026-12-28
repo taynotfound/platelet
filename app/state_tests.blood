@@ -595,3 +595,24 @@ test "back from a page of Platelet's own leads through the steps the engine took
     send(mut a, .Back)
     assert a.tabs[0].url == "https://a.org/"
 }
+
+test "finished downloads are listed after a restart, but not those of private tabs" {
+    let a = App {}
+    a.past.folder = "/x"
+    a.fetched(7, "start", "/d/a b.pdf")
+    a.fetched(7, "from", "kept https://a.org/a\tb.pdf")
+    a.fetched(8, "start", "/d/secret.pdf")
+    a.fetched(8, "from", "alone https://b.org/s.pdf")
+    a.fetched(9, "start", "/d/going.bin")
+    a.fetched(9, "from", "kept https://c.org/g.bin")
+    a.fetched(8, "done", "5")
+    a.fetched(7, "done", "1200")
+    let saved = ""
+    for ch in a.chores { if ch is .Save { path, text } { if path == "/x/downloads" { saved = text.clone() } } }
+    let back = read_fetches(saved)
+    assert back.len() == 1 && back[0].path == "/d/a b.pdf" && back[0].got == 1200 && back[0].from == "https://a.org/a\tb.pdf" && back[0].state is .Done
+    a.past.history = false
+    a.update(.ClearFetches, mut ui.Cmds.new<Msg>())
+    for ch in a.chores { if ch is .Save { path, text } { if path == "/x/downloads" { saved = text.clone() } } }
+    assert saved.is_empty()
+}

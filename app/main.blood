@@ -808,6 +808,8 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     a.media_folder = "$data/platelet/media-engine"
     a.read_push(std.sys.Fs.read_text("$data/$place/push") catch { _ => "" })
     a.past.marks = platelet.keep.read_marks(platelet.chores.read_whole("$data/$place/bookmarks"))
+    a.fetches = platelet.state.read_fetches(platelet.chores.read_whole("$data/$place/downloads"))
+    for i in 0..a.fetches.len() { if !(std.sys.Fs.exists(a.fetches[i].path) catch { _ => true }) { a.fetches[i].state = .Failed { why: "No longer in its folder" } } }
     a.past.old = platelet.keep.read_tabs(platelet.chores.read_whole("$data/$place/tabs-old")).tabs
     a.past.visits = platelet.keep.read_visits(platelet.chores.read_whole("$data/$place/history"))
     a.last_in = platelet.state.read_last_in(platelet.chores.read_whole("$data/$place/engines"))

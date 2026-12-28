@@ -1973,7 +1973,7 @@ fn own_page(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: platel
             "bookmarks" => { banner(mut v, s, width, "Bookmarks", "Kept on this computer, for you alone.", true); marks_page(a, mut v, s, width) }
             "later" => { banner(mut v, s, width, "Reading list", "For when there is time.", true); later_page(a, mut v, s, width) }
             "history" => { banner(mut v, s, width, "History", "Where you have been. It never leaves this computer.", false); history_page(a, mut v, s, width) }
-            "downloads" => { banner(mut v, s, width, "Downloads", "What this session has saved.", true); downloads_page(a, mut v, s, width) }
+            "downloads" => { banner(mut v, s, width, "Downloads", "What you have saved.", true); downloads_page(a, mut v, s, width) }
             "shortcuts" => { banner(mut v, s, width, "Shortcuts", "For fingers that know the way.", false); shortcuts_page(a, mut v, s, width) }
             "vault" if !platelet.places.whole() => note(mut v, s, "none", "Bitwarden cannot be opened from Platelet on Windows yet.")
             "vault" => {
