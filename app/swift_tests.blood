@@ -321,3 +321,88 @@ test "a page of the light engine stays when the full engine ends beside it" {
     a.engine_gone(false)
     assert a.framed && a.status is .Web
 }
+
+test "a sign-in in the light engine goes along to the full one, in place of what that had" {
+    let a = with_swift()
+    a.swift.state = .On
+    a.helper = .On
+    a.load(0)
+    let id = a.tabs[a.active].id
+    // Nothing is known of the site yet: the full engine is asked, and its cookies come in beside the light one's.
+    assert says(a.out, "move-cookies 0 https://a.example/")
+    a.accept_event(.Cookies { jar: 0, text: "old" })
+    assert a.swift.out.contains("cookies 0 old")
+    a.accept_event(.Url { id, url: "https://a.example/signed-in" })
+    assert a.last_engine("a.example") == .Some(1)
+    a.learn("www.a.example", .Full, true)
+    a.new_tab()
+    a.visit("https://www.a.example/app")
+    assert !a.tabs[a.active].swift
+    assert says(a.swift.out, "move-cookies 0 https://www.a.example/app")
+    a.accept_event(.Cookies { jar: 0, text: "fresh" })
+    let cookies = a.out.find_index({ l => l == "cookies-over 0 fresh" }) ?? 99
+    let load = a.out.find_index({ l => l.starts_with("load ${a.tabs[a.active].id} https://www.a.example/app") }) ?? 0
+    assert cookies < load
+    // The full engine has them now. Another tab there waits for nobody.
+    a.accept_event(.Url { id: a.tabs[a.active].id, url: "https://www.a.example/app" })
+    assert a.last_engine("a.example") == .Some(0)
+    a.out = []
+    a.swift.out = []
+    a.new_tab()
+    a.visit("https://www.a.example/other")
+    assert !says(a.swift.out, "move-cookies") && says(a.out, "load ${a.tabs[a.active].id} https://www.a.example/other")
+}
+
+test "the full engine's file stands in for it when it does not run" {
+    let a = with_swift()
+    a.swift.state = .On
+    a.full_jar = "/nowhere/cookies.sqlite"
+    a.last_in = [LastIn { site: "a.example", engine: 0 }]
+    a.load(0)
+    assert a.moving == a.tabs[a.active].id
+    assert a.chores.any({ c => c is .SiteJar { site: "a.example", .. } })
+    a.accept_done(.SiteJar { text: "x" })
+    assert a.swift.out.contains("cookies-over 0 x") && says(a.swift.out, "load ${a.tabs[a.active].id} https://a.example/")
+}
+
+test "the light engine starts to hand over a sign-in it is known to have" {
+    let a = with_swift()
+    a.helper = .On
+    a.last_in = [LastIn { site: "a.example", engine: 1 }]
+    a.learn("a.example", .Full, true)
+    a.load(0)
+    assert a.swift.state is .Starting && says(a.swift.out, "move-cookies 0 https://a.example/")
+    // Not when nothing is known of the site.
+    let b = with_swift()
+    b.helper = .On
+    b.learn("a.example", .Full, true)
+    b.load(0)
+    assert b.swift.state is .Off && says(b.out, "load ${b.tabs[b.active].id} https://a.example/")
+}
+
+test "an engine whose cookies did not come in time does not count as the newest" {
+    let a = with_swift()
+    a.swift.state = .On
+    a.helper = .On
+    a.last_in = [LastIn { site: "a.example", engine: 0 }]
+    a.load(0)
+    let id = a.tabs[a.active].id
+    a.now = a.moving_at + 60
+    let c = ui.Cmds.new<Msg>()
+    a.update(.Tick, mut c)
+    assert a.moving == 0
+    a.accept_event(.Url { id, url: "https://a.example/" })
+    assert a.last_engine("a.example") == .Some(0)
+    // Another site in the same tab counts again.
+    a.accept_event(.Url { id, url: "https://b.example/" })
+    assert a.last_engine("b.example") == .Some(1)
+}
+
+test "where each site was last is kept, and only cookies of the site come from the file" {
+    let all: Vec<LastIn> = [LastIn { site: "a.example", engine: 1 }, LastIn { site: "b.co.uk", engine: 2 }]
+    let back = read_last_in(write_last_in(all))
+    assert back.len() == 2 && back[1].site == "b.co.uk" && back[1].engine == 2
+    assert read_last_in("x\t9\n\t1\nbad\n").is_empty()
+    let text = platelet.chores.site_cookies(".a.example\t/\tw\t1\t0\t1\t1\t1\nwww.a.example\t/\tv\t2\t0\t1\t1\t1\nb.example\t/\tz\t3\t0\t1\t1\t1", "a.example")
+    assert text.contains("\\tw\\t") && text.contains("\\tv\\t") && !text.contains("\\tz\\t")
+}

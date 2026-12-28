@@ -197,6 +197,10 @@ jobs:
           name: hemoglobin
           path: out
 
+      - name: Cookies that come to the light engine
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: chmod +x out/hemo && python3 engine/tests/light_cookies_test.py out/hemo
+
       - name: AppImage
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: |

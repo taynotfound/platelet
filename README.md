@@ -79,7 +79,8 @@ Things we could not try ourselves, so your report helps most here:
 
 Platelet picks the engine for each page. The button in the address bar shows which one is active, and a click on it changes
 to the other: do that when a page looks wrong. Platelet remembers your choice for the site. Cookies and what a page has
-stored come along, so you stay signed in.
+stored come along, so you stay signed in. A site that opens in another engine than last time brings its sign-in from
+there as well, even when that engine no longer runs.
 
 Hemoglobin is a separate program by Gustaf Ekfeldt, written in Blood from scratch. Platelet carries [a modified
 version](https://github.com/taynotfound/Hemoglobin) of it. It is young. Each page runs in a process of its own, which
@@ -630,6 +631,8 @@ nothing about you.
 ## Known problems
 
 - The light engine is young. Some pages look or work differently there; the button in the address bar opens them in WebKit.
+- A sign-in comes along when a site opens in a tab, not when a link inside a page that is already open leads to it. A
+  reload of the site in a new tab brings it.
 - Dark mode for every site costs time in heavy web apps, so it is off there unless you turn it on in the settings.
 - Extensions do not work if they block requests or need a program outside the browser.
 - The calls engine has no extensions.

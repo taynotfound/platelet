@@ -3029,11 +3029,17 @@ static void move_cookies(const char *rest) {
     if (u) g_uri_unref(u);
 }
 
-// Takes cookies as on_cookies tells them. A site that has some here keeps its own, unless these are to replace them.
+// Takes cookies as on_cookies tells them. Those that are to replace a site's own take the place of all of them. The others
+// come in beside what is here: one with the name of a cookie that is here comes in only if it lasts longer, as it was
+// set later then.
 typedef struct { char *text; bool over; } Taking;
 static char *owner_of(const char *domain) {
     const char *host = *domain == '.' ? domain + 1 : domain, *base = soup_tld_get_base_domain(host, NULL);
     return g_strdup(base ? base : host);
+}
+static gint64 end_of(SoupCookie *c) {
+    GDateTime *end = soup_cookie_get_expires(c);
+    return end ? g_date_time_to_unix(end) : 0;
 }
 static void on_had(GObject *o, GAsyncResult *r, gpointer u) {
     Taking *t = u;
@@ -3043,17 +3049,22 @@ static void on_had(GObject *o, GAsyncResult *r, gpointer u) {
     char **lines = g_strsplit(t->text, "\n", -1);
     for (char **l = lines; *l; l++) { char *end = strchr(*l, '\t'); if (end) { char *d = g_strndup(*l, end - *l); g_hash_table_add(come, owner_of(d)); g_free(d); } }
     for (GList *l = all; l; l = l->next) {
-        char *owner = owner_of(soup_cookie_get_domain(l->data));
-        if (t->over && g_hash_table_contains(come, owner)) webkit_cookie_manager_delete_cookie(m, l->data, NULL, NULL, NULL);
-        g_hash_table_add(had, owner);
+        SoupCookie *c = l->data;
+        char *owner = owner_of(soup_cookie_get_domain(c));
+        bool gone = t->over && g_hash_table_contains(come, owner);
+        if (gone) webkit_cookie_manager_delete_cookie(m, c, NULL, NULL, NULL);
+        else g_hash_table_insert(had, g_strdup_printf("%s\t%s\t%s", soup_cookie_get_domain(c), soup_cookie_get_path(c), soup_cookie_get_name(c)), c);
+        g_free(owner);
     }
     for (char **l = lines; *l; l++) {
         char **p = g_strsplit(*l, "\t", -1);
         if (g_strv_length(p) == 8) {
-            char *owner = owner_of(p[0]);
-            if (t->over || !g_hash_table_contains(had, owner)) {
+            gint64 end = g_ascii_strtoll(p[4], NULL, 10);
+            char *key = g_strdup_printf("%s\t%s\t%s", p[0], p[1], p[2]);
+            SoupCookie *here = g_hash_table_lookup(had, key);
+            g_free(key);
+            if (!here || (strcmp(soup_cookie_get_value(here), p[3]) && end > end_of(here))) {
                 SoupCookie *k = soup_cookie_new(p[2], p[3], p[0], p[1], -1);
-                gint64 end = g_ascii_strtoll(p[4], NULL, 10);
                 if (end) { GDateTime *d = g_date_time_new_from_unix_utc(end); if (d) { soup_cookie_set_expires(k, d); g_date_time_unref(d); } }
                 soup_cookie_set_secure(k, *p[5] == '1');
                 soup_cookie_set_http_only(k, *p[6] == '1');
@@ -3061,7 +3072,6 @@ static void on_had(GObject *o, GAsyncResult *r, gpointer u) {
                 webkit_cookie_manager_add_cookie(m, k, NULL, NULL, NULL);
                 soup_cookie_free(k);
             }
-            g_free(owner);
         }
         g_strfreev(p);
     }

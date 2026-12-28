@@ -87,6 +87,8 @@ pub enum Chore {
     AskFile
     /// The cookies in that file of the full engine.
     Jar { file: str, cache: str }
+    /// Those of one site only.
+    SiteJar { file: str, cache: str, site: str }
     /// Reads the things named by the letters in `what` from the profile at `path`, or from all with "*".
     /// Without letters, `path` is a file.
     Bring { home: str, config: str, cache: str, path: str, what: str, quiet: bool }
@@ -125,6 +127,7 @@ pub enum Done {
     Updated { release: platelet.update.Release, why: str }
     Around { found: platelet.borrow.Found }
     Jar { text: str }
+    SiteJar { text: str }
     /// A path, or nothing when the user changed their mind.
     FileChosen { path: str }
     Carried { lines: Vec<str> }
@@ -1042,6 +1045,10 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
             std.sys.Fs.write(file.replace("webkit/cookies.sqlite", "swift-in"), std.bytes.of_str("")) catch { _ => {} }
             .Jar { text }
         }
+        .SiteJar { file, cache, site } => {
+            let all = if std.sys.Fs.exists(file) catch { _ => false } { moved(helper, cache, ["jar", file.clone(), "-"]) } else { "" }
+            .SiteJar { text: site_cookies(all, site) }
+        }
         .Around { home, config, cache } => .Around { found: platelet.borrow.read_found(moved(helper, cache, ["find", home.clone(), config.clone()])) }
         .Bring { home, config, cache, path, what, quiet } => {
             let text = if what.is_empty() { moved(helper, cache, ["file", home.clone(), path.clone()]) } else { moved(helper, cache, ["bring", home.clone(), config.clone(), path.clone(), what.clone()]) }
@@ -1086,4 +1093,17 @@ pub fn run(c: Chore, helper: str, mut way: Way) -> Done needs { http.Client, std
             .Nothing
         }
     }
+}
+
+/// The lines of `all` for cookies of `site`, as the engines tell them, escaped as on the way to one.
+pub fn site_cookies(all: str, site: str) -> str {
+    let out = ""
+    for l in all.split("\n") {
+        let at = l.find("\t") ?? continue
+        let domain = if l.starts_with(".") { l[1..at].clone() } else { l[0..at].clone() }
+        if platelet.hosts.site(domain) != site { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(l)
+    }
+    platelet.web.escape(out)
 }

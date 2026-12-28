@@ -801,6 +801,8 @@ fn prepare(mut a: platelet.state.App, engine: str) needs { std.sys.Clock, std.sy
     a.past.marks = platelet.keep.read_marks(platelet.chores.read_whole("$data/$place/bookmarks"))
     a.past.old = platelet.keep.read_tabs(platelet.chores.read_whole("$data/$place/tabs-old")).tabs
     a.past.visits = platelet.keep.read_visits(platelet.chores.read_whole("$data/$place/history"))
+    a.last_in = platelet.state.read_last_in(platelet.chores.read_whole("$data/$place/engines"))
+    a.full_jar = "$data/$place/webkit/cookies.sqlite"
     for g in platelet.chores.read_whole("$data/$place/bookmarks-gone").split("\n") { if !g.is_empty() { a.past.gone.push(g.clone()) } }
     let own = std.sys.Env.var("PLATELET_MEDIA") is .None
     if own && platelet.chores.swap_media(a.media_folder, platelet.chores.MEDIA_VERSION) { a.drop_media = true }
@@ -950,6 +952,7 @@ fn browse(w: Wires, engine: str, start: str, little: bool, app: bool, wm: bool, 
     if a.aside.dirty { platelet.chores.write_private(a.aside.path, platelet.aside.write_notes(a.aside.book)) }
     if a.past.tabs && !a.first { platelet.chores.write_whole("${a.past.folder}/tabs", a.session(), "last") }
     if a.past.fresh_visits { platelet.chores.write_whole("${a.past.folder}/history", platelet.keep.write_visits(a.past.visits), "last") }
+    if a.last_fresh { platelet.chores.write_whole("${a.past.folder}/engines", platelet.state.write_last_in(a.last_in), "last") }
     if a.past.wipe { for n in ["tabs", "history"] { std.sys.Fs.remove("${a.past.folder}/$n.old") catch { _ => {} } } }
 }
 

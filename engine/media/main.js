@@ -61,13 +61,22 @@ function darken(wc) {
     wc.executeJavaScriptInIsolatedWorld(98, [{ code: dark_script }]).catch(() => { });
 }
 
-// The sign-ins of a site, as the other engine has them. Those this engine already has stay as they are.
-async function take_cookies(rest) {
-    const n = parseInt(rest), text = unescape(rest.slice(String(n).length + 1)), jar = home(n).cookies, have = new Set((await jar.get({})).map(c => `${c.domain}\t${c.path}\t${c.name}`));
-    await Promise.all(text.split('\n').map(line => {
-        const [domain, where, name, value, ends, secure, hidden, same] = line.split('\t');
-        if (!name || have.has(`${domain}\t${where}\t${name}`)) return null;
-        const c = { url: `${secure === '1' ? 'https' : 'http'}://${domain.replace(/^\./, '')}${where}`, name, value, path: where, secure: secure === '1', httpOnly: hidden === '1', sameSite: ['no_restriction', 'lax', 'strict'][+same] };
+// The sign-ins of a site, as the other engine has them. With `over` they take the place of all the site has here.
+// Otherwise one with the name of a cookie that is here comes in only if it lasts longer, as it was set later then.
+async function take_cookies(rest, over) {
+    const n = parseInt(rest), text = unescape(rest.slice(String(n).length + 1)), jar = home(n).cookies, lines = text.split('\n').map(l => l.split('\t')).filter(p => p.length === 8 && p[2]);
+    const bare = d => d.replace(/^\./, ''), sites = new Set(lines.map(p => bare(p[0])));
+    const of_them = d => [...sites].some(s => d === s || d.endsWith('.' + s) || s.endsWith('.' + d));
+    const had = await jar.get({}), have = new Map();
+    for (const c of had) {
+        const at = (c.hostOnly || c.domain.startsWith('.') ? '' : '.') + c.domain;
+        if (over && of_them(bare(c.domain))) await jar.remove(`${c.secure ? 'https' : 'http'}://${bare(c.domain)}${c.path}`, c.name).catch(() => null);
+        else have.set(`${at}\t${c.path}\t${c.name}`, c);
+    }
+    await Promise.all(lines.map(([domain, where, name, value, ends, secure, hidden, same]) => {
+        const here = have.get(`${domain}\t${where}\t${name}`);
+        if (here && (here.value === value || (+ends || 0) <= (here.expirationDate || 0))) return null;
+        const c = { url: `${secure === '1' ? 'https' : 'http'}://${bare(domain)}${where}`, name, value, path: where, secure: secure === '1', httpOnly: hidden === '1', sameSite: ['no_restriction', 'lax', 'strict'][+same] };
         if (c.sameSite === 'no_restriction' && !c.secure) c.sameSite = 'unspecified';
         // A name without a dot in front belongs to that one host, and so do those with these prefixes.
         if (domain.startsWith('.')) c.domain = domain;
@@ -75,6 +84,19 @@ async function take_cookies(rest) {
         return jar.set(c).catch(() => null);
     }));
     say('cookies-in 0');
+}
+
+// The cookies of a site for another engine, as on_cookies in webkit.c tells them. `rest` is the container and an
+// address whose host is the site.
+async function give_cookies(rest) {
+    const n = parseInt(rest), url = rest.slice(String(n).length + 1).trim();
+    let site = '';
+    try { site = new URL(url).hostname; } catch { }
+    const all = site ? await home(n).cookies.get({ domain: site }).catch(() => []) : [];
+    const lines = all.filter(c => ![c.name, c.value, c.path].some(x => /[\t\n]/.test(x))).map(c => [
+        (c.hostOnly ? '' : '.') + c.domain.replace(/^\./, ''), c.path, c.name, c.value, Math.floor(c.expirationDate || 0), c.secure ? 1 : 0, c.httpOnly ? 1 : 0,
+        c.sameSite === 'strict' ? 2 : c.sameSite === 'lax' ? 1 : c.sameSite === 'no_restriction' ? 0 : 1].join('\t'));
+    say(`cookies ${n} ${escape(lines.join('\n'))}`);
 }
 
 // The session of container `n`, or the usual one for 0. Each container keeps cookies, storage and cache in a
@@ -719,7 +741,8 @@ function run(line) {
             way = Promise.all(all.map(s => s.setProxy(rules))).then(() => Promise.all(all.map(s => s.closeAllConnections()))).catch(() => { });
             for (const v of views.values()) v.wc.setWebRTCIPHandlingPolicy(guard.calls(proxy));
             return;
-        case 'cookies': take_cookies(rest); return;
+        case 'cookies': case 'cookies-over': take_cookies(rest, verb === 'cookies-over'); return;
+        case 'move-cookies': give_cookies(rest); return;
         case 'block': blocking = rest === '1'; return;
         case 'hosts': fs.readFile(rest, 'utf8', (e, text) => {
             if (e) return;

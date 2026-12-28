@@ -80,6 +80,8 @@ pub struct Tab {
     pub swift: bool = false
     /// That one had it last.
     came_swift: bool = false
+    /// The site whose cookies did not come in time, so that this engine's are not the newest of it.
+    astray: str = ""
     pub media: bool = false
     /// When it was last in front, in seconds since 1970.
     pub seen: u64 = 0
@@ -535,6 +537,13 @@ pub struct App {
     pub moving_at: u64 = 0
     /// The cookies on the way are newer than what the other engine has.
     moving_over: bool = false
+    /// They come from an engine that has to start first, or from a file.
+    moving_slow: bool = false
+    /// Which engine had each site last: `swift.blood`. Kept in a file, as cookies are.
+    pub last_in: Vec<LastIn> = []
+    pub last_fresh: bool = false
+    /// The full engine's cookies, for when it does not run.
+    pub full_jar: str = ""
     /// The full engine still puts away what pages keep. The page must not load before that.
     moving_shelf: bool = false
     /// Such links get one.
@@ -1938,7 +1947,11 @@ pub fn App.update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Tick => {
             for x in std.mem.replace(mut a.todo, []) { if x.starts_with("press ") { a.press(x[6..x.len()], mut cmds) } else { a.obey(x, mut cmds) } }
             // An engine that says nothing about its cookies does not keep the page waiting for ever.
-            if a.moving > 0 && a.now > a.moving_at + 3 { a.moved() }
+            if a.moving > 0 && a.now > a.moving_at + a.moving_wait() {
+                if a.tab_at(a.moving) is .Some(ix) { a.tabs[ix].astray = site_of(a.tabs[ix].url) }
+                a.moving_over = false
+                a.moved()
+            }
         }
         .Wire => a.ready = true
         .SwiftWire => a.swift.ready = true
@@ -2376,6 +2389,7 @@ pub fn App.accept_done(mut a: App, move d: platelet.chores.Done) {
         .Carried { lines } => a.carried(lines)
         .Given { what, paths } => a.given(what, paths)
         .Jar { text } => a.swift_filled(text)
+        .SiteJar { text } => a.pass_cookies(0, text)
         .FileChosen { path } => {
             if path.is_empty() { return }
             let .Some(url) = platelet.url.address(path) else { return }
@@ -2425,6 +2439,7 @@ pub fn App.accept_event(mut a: App, move heard: platelet.web.Event) {
                 return
             }
             a.tabs[t].mixed = false
+            a.note_engine(t)
             a.visited(t)
             if id == shown {
                 if !(ui.TextField.selected(a.omni).len() > 0) { a.show_address() }

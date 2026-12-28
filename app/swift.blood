@@ -63,29 +63,120 @@ pub fn App.swift_filled(mut a: App, text: str) {
     if !text.is_empty() { a.swift.out.insert(0, "cookies 0 ${platelet.web.escape(text)}") catch { _ => {} } }
 }
 
-/// Which engine may know the sign-ins of the active tab's page, when that is about to load for the first time in another.
+/// The engine that last showed a page of a site, by the number `engine_of` gives: its cookies are the newest. Sign-ins
+/// go from there to an engine that gets the site next, and in place of what that one had.
+pub struct LastIn { pub site: str, pub engine: u64 }
+
+/// So many sites are remembered, the ones seen longest ago go first.
+const LAST_SITES: u64 = 4000
+
+/// Seconds that a page waits for the cookies of an engine that has to start first, and of one that runs.
+const WAIT_STARTING: u64 = 10
+const WAIT_RUNNING: u64 = 3
+
+pub fn App.last_engine(a: App, site: str) -> Option<u64> {
+    let i = a.last_in.len()
+    while i > 0 { i -= 1; if a.last_in[i].site == site { return .Some(a.last_in[i].engine) } }
+    .None
+}
+
+fn site_of(url: str) -> str { platelet.hosts.site(platelet.url.host(url)) }
+
+/// A page of tab `t` arrived, so its engine has the newest cookies of that site. Not when they could not be brought
+/// there first: then the engine before still has the better ones.
+pub fn App.note_engine(mut a: App, t: u64) {
+    if a.tabs[t].alone || a.tabs[t].jar > 0 || !platelet.keep.on_web(a.tabs[t].url) { return }
+    let site = site_of(a.tabs[t].url)
+    if site.is_empty() { return }
+    if site == a.tabs[t].astray { return }
+    a.tabs[t].astray = ""
+    let engine = a.engine_of(t)
+    let n = a.last_in.len()
+    if n > 0 && a.last_in[n - 1].site == site && a.last_in[n - 1].engine == engine { return }
+    a.last_in = [l.clone() for l in a.last_in if l.site != site]
+    a.last_in.push(LastIn { site, engine })
+    if a.last_in.len() > LAST_SITES { let _ = a.last_in.remove(0) ?? return }
+    a.last_fresh = true
+}
+
+pub fn read_last_in(text: str) -> Vec<LastIn> {
+    let out: Vec<LastIn> = []
+    for l in text.split("\n") {
+        let p = l.split("\t")
+        if p.len() != 2 || p[0].is_empty() { continue }
+        let e = std.num.parse_u64(p[1]) ?? continue
+        if e <= 2 { out.push(LastIn { site: p[0].clone(), engine: e }) }
+    }
+    out
+}
+
+pub fn write_last_in(all: Vec<LastIn>) -> str {
+    let out = ""
+    for l in all { out.push("${l.site}\t${l.engine}\n") }
+    out
+}
+
+/// Asks the engine with the newest cookies of the active tab's site for them, when its page is about to load for the
+/// first time in another. False if there is nothing to wait for.
 fn App.asks_for_cookies(mut a: App) -> bool {
     let t = a.active
     if a.tabs[t].alone { return false }
+    let into = a.engine_of(t)
+    let url = a.tabs[t].url.clone()
     // Page storage costs the full engine a page of its own, so it only comes along when somebody switches.
-    let line = "${if a.moving_over { "move-all" } else { "move-cookies" }} ${a.tabs[t].jar} ${a.tabs[t].url}"
-    if a.tabs[t].came_swift || (!a.tabs[t].swift && !a.tabs[t].media && a.tabs[t].jar == 0) {
-        if !(a.swift.state is .On) || a.tabs[t].swift || a.tabs[t].jar > 0 { return false }
-        a.swift.out.push(line)
+    let switched = a.moving_over
+    let verb = if switched { "move-all" } else { "move-cookies" }
+    // Containers are only in the full engine and in the one for calls.
+    if a.tabs[t].jar > 0 {
+        if into != 2 || !(a.helper is .On) { return false }
+        a.out.push("$verb ${a.tabs[t].jar} $url")
+        a.moving_slow = false
         return true
     }
-    if !(a.helper is .On) || !(a.tabs[t].swift || a.tabs[t].media) { return false }
-    a.out.push(line)
+    let site = site_of(url)
+    let last = a.last_engine(site)
+    // It had the site last itself, so what it has is what counts.
+    if !switched && last == .Some(into) { return false }
+    let known = last is .Some(e) && e != into
+    let from = if last is .Some(e) && e != into { e } else if into == 1 { 0 } else { 1 }
+    a.moving_over = switched || known
+    a.moving_slow = false
+    if from == 1 {
+        if a.swift.state is .Missing { return false }
+        if !(a.swift.state is .On) {
+            // Waited for, or even started, only for cookies it is known to have.
+            if !known { return false }
+            a.moving_slow = true
+            a.tell_swift("$verb 0 $url")
+            return true
+        }
+        a.swift.out.push("$verb 0 $url")
+        return true
+    }
+    if from == 2 {
+        if !(a.media is .On) { return false }
+        a.media_out.push("move-cookies 0 https://$site/")
+        return true
+    }
+    if a.helper is .Missing { return false }
+    if a.helper is .On { a.out.push("$verb 0 $url"); return true }
+    // The full engine does not run: its file has them.
+    if a.full_jar.is_empty() { return false }
+    a.moving_slow = true
+    a.chore(.SiteJar { file: a.full_jar.clone(), cache: a.cache.clone(), site })
     true
 }
+
+/// How long the page waits for its cookies.
+fn App.moving_wait(a: App) -> u64 { if a.moving_slow { WAIT_STARTING } else { WAIT_RUNNING } }
 
 /// The cookies of a site from one engine, for the one that waits for them.
 fn App.pass_cookies(mut a: App, jar: u64, text: str) {
     let over = std.mem.replace(mut a.moving_over, false)
     let line = "${if over { "cookies-over" } else { "cookies" }} $jar $text"
     let ix = a.tab_at(a.moving) ?? { a.moving = 0; return }
-    if a.tabs[ix].media { a.media_out.push("cookies $jar $text") }
-    else if text.is_empty() {}
+    if text.is_empty() {}
+    else if a.tabs[ix].media { a.media_out.push(line) }
     else if a.tabs[ix].swift { a.swift.out.push(line) }
     else { a.out.push(line) }
     if !a.moving_shelf { a.moved() }
