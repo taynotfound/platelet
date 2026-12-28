@@ -523,3 +523,11 @@ test "Escape closes the card of containers" {
     send(mut a, .Stop)
     assert !a.jarring && a.jar_mover == 0
 }
+
+test "Escape closes the card about the site" {
+    let a = App {}
+    a.visit("https://a.org/")
+    a.guard.card = true
+    send(mut a, .Stop)
+    assert !a.guard.card
+}
