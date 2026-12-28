@@ -268,7 +268,9 @@ fn App.fill_deck(mut a: App) {
             if i == a.active || out.len() > 60 { continue }
             if kind == .Split && (t.alone || !(t.url.starts_with("https://") || t.url.starts_with("http://"))) { continue }
             if (kind == .Open && want.is_empty()) || !platelet.keep.fits(want, platelet.keep.bare(t.url), t.title) { continue }
-            out.push(Item { label: if t.title.is_empty() { platelet.keep.bare(t.url) } else { t.title.clone() }, note: "Tab", act: if kind == .Split { "split-with ${t.id}" } else { "tab-id ${t.id}" } })
+            // Where it is, when that tells it apart: the same page can be open in a container, private, or in another group.
+            let note = if t.alone { "Private tab".clone() } else if a.jar(t.jar) is .Some(j) { "Tab in container ${j.name}" } else if t.group != a.group { "Tab in group ${a.group_name(t.group)}" } else { "Tab".clone() }
+            out.push(Item { label: if t.title.is_empty() { platelet.keep.bare(t.url) } else { t.title.clone() }, note, act: if kind == .Split { "split-with ${t.id}" } else { "tab-id ${t.id}" } })
         }
     }
     if (kind == .Open || (kind == .All && !want.is_empty())) && !a.tabs[a.active].alone {

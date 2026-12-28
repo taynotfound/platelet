@@ -406,14 +406,19 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
     let shown: Vec<u64> = []
     let here: u64 = 0
     for i in 0..a.tabs.len() { if a.here(i) { if i == a.active { here = shown.len() }; shown.push(i) } }
-    let most = std.num.max<u64>(((a.w - 72.0 - window_w(a) - group_w(a)) / 56.0).to_u64(), 1)
+    let all = shown.len()
+    // Those left out are counted at the end of the row, which takes room from the others.
+    let room = a.w - 72.0 - window_w(a) - group_w(a)
+    let most = std.num.max<u64>((room / 56.0).to_u64(), 1)
+    if all > most { most = std.num.max<u64>(((room - MORE_W) / 56.0).to_u64(), 1) }
     let from = if shown.len() <= most || here < most / 2 { 0 } else { std.num.min<u64>(here - most / 2, shown.len() - most) }
     shown = shown[from..std.num.min<u64>(shown.len(), from + most)].to_vec()
     let n = shown.len()
+    let left_out = all - n
     let small: u64 = 0
     for i in shown { if a.tabs[i].pinned { small += 1 } }
     // Pinned tabs show their picture only.
-    let each = std.num.min<f32>(220.0, std.num.max<f32>(52.0, (a.w - 72.0 - window_w(a) - group_w(a) - small.to_f32() * 52.0) / std.num.max<u64>(n - small, 1).to_f32() - 4.0))
+    let each = std.num.min<f32>(220.0, std.num.max<f32>(52.0, (room - (if left_out > 0 { MORE_W } else { 0.0 }) - small.to_f32() * 52.0) / std.num.max<u64>(n - small, 1).to_f32() - 4.0))
     v.row("tabs", ui.Box { h: .Fixed(a.top_h()), style: v.style(ui.Style { bg: .Some(s.frame) }), gap: 4.0, align: .End, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } }) { mut v =>
         if a.groups.len() > 0 { group_chip(a, mut v, s, group_w(a) - 4.0, a.top_h() - 12.0) }
         for i in shown {
@@ -449,6 +454,15 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
             v.on_input { move e => tab_input(e, i, tab, over, false) }
             if !a.tabs[i].pinned { v.on_drag { e => drop_tab(e, i, each + 4.0, false) } }
         }
+        if left_out > 0 {
+            let bg = s.surface_container_highest
+            let st = v.style(ui.Style {
+                bg: .Some(bg), color: .Some(s.on_surface_variant), radius: s.pill(), text_align: .Some(.Center), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+                hover_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.08)), pressed_bg: .Some(platelet.theme.state(bg, s.on_surface, 0.12))
+            })
+            v.row("more-gap", ui.Box { h: .Fill, align: .Center }) { mut v => v.button_box("more", "+$left_out", .Fixed(MORE_W - 4.0), .Fixed(28.0), st, .Do { text: "tabs" }) }
+            v.describe_as(.Button, "$left_out more tabs", 0u8)
+        }
         icon_button(mut v, s, "new", .Plus, if a.style.tight { 30.0 } else { 36.0 }, true, s.frame, .NewTab)
         if a.own_buttons() { window_buttons(mut v, s, s.frame, true) }
     }
@@ -464,6 +478,9 @@ fn window_buttons(mut v: ui.View<platelet.state.Msg>, s: platelet.theme.Scheme, 
     icon_button(mut v, s, "most", .Square, WINDOW_BUTTON, true, bg, .Window { act: 3 })
     icon_button(mut v, s, "end", .Close, WINDOW_BUTTON, true, bg, .Window { act: 6 })
 }
+
+/// Room for the count of the tabs that do not fit in the row.
+const MORE_W: f32 = 44.0
 
 /// How large the buttons of the window are, and how much room they and a part to hold it by take in the tab row.
 const WINDOW_BUTTON: f32 = 32.0
