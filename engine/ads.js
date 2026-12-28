@@ -3,8 +3,16 @@
 // Runs in the page's own world, at the very start.
 (() => {
     const NAMES = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
+    // Films by their id: whose last answer had ads, which were asked for anew because of that and when, and which
+    // YouTube only gives in the usual way.
+    const stale = new Set(), renewed = new Map(), usual = new Set();
     const cut = o => {
         if (!o || typeof o !== 'object') return o;
+        const id = o.videoDetails?.videoId;
+        if (id && o.streamingData) {
+            const ads = o.adPlacements?.length || o.adSlots?.length || o.playerAds?.length;
+            if (ads && !usual.has(id) && !(Date.now() - renewed.get(id) < 60000)) stale.add(id); else stale.delete(id);
+        }
         for (const k of NAMES) if (k in o) delete o[k];
         if (o.playerResponse) cut(o.playerResponse);
         // The notice that ad blockers are not allowed can come along with a video.
@@ -14,12 +22,47 @@
         if (Array.isArray(o.entries)) o.entries = o.entries.filter(e => !e?.command?.reelWatchEndpoint?.adClientParams?.isAd);
         return o;
     };
+    // Cutting ads out of an answer is only the second best: the server knows that it sent them, and may hold the film
+    // back when they never play ("Something went wrong", sound without a picture). So the page asks for films in the
+    // way that gets an answer without ads. Some answers are not asked for like that, such as the one
+    // that comes with the page itself. If one had ads, the player gets the film anew, once, when it starts. Films that YouTube refuses to give this way
+    // are asked for as usual.
+    const PLAIN = 'eAFgAQ';
+    const plain = o => typeof o?.videoId === 'string' && o.playbackContext?.contentPlaybackContext && !o.params && !usual.has(o.videoId)
+        ? { ...o, params: PLAIN } : o;
+    JSON.stringify = new Proxy(JSON.stringify, { apply: (f, self, args) => {
+        const o = args[0];
+        // By itself, or together with what stands around the next film.
+        if (o?.context?.client) {
+            const inner = plain(o.playerRequest), whole = inner === o.playerRequest ? plain(o) : { ...o, playerRequest: inner };
+            if (whole !== o) args = [whole, ...args.slice(1)];
+        }
+        return Reflect.apply(f, self, args);
+    } });
+    const anew = (p, id, at) => {
+        const n = p.getPlaylist?.()?.length ? p.getPlaylistIndex?.() : -1;
+        if (n >= 0) p.playVideoAt(n); else p.loadVideoById(id, at);
+    };
+    const refused = () => {
+        const p = document.querySelector('#movie_player'), id = p?.getVideoData?.()?.video_id;
+        if (!id || usual.has(id) || !p.querySelector('.ytp-error')) return;
+        usual.add(id);
+        anew(p, id, Math.floor(p.getCurrentTime?.() || 0));
+    };
+    addEventListener('DOMContentLoaded', () => new MutationObserver(ms => {
+        if (ms.some(m => [...m.addedNodes].some(n => n.classList?.contains('ytp-error')))) setTimeout(refused, 300);
+    }).observe(document.documentElement, { childList: true, subtree: true }));
+    addEventListener('play', e => {
+        const p = e.target.closest?.('#movie_player'), id = p?.getVideoData?.()?.video_id;
+        if (!id || !p.loadVideoById || !stale.delete(id)) return;
+        renewed.set(id, Date.now());
+        anew(p, id, Math.floor(p.getCurrentTime?.() || 0));
+    }, true);
     for (const name of ['ytInitialPlayerResponse', 'ytInitialReelWatchSequenceResponse']) {
         let value;
-        Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => value, set: v => { value = cut(v); } });
+        Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => value,
+            set: v => { value = cut(v); } });
     }
-    // The player asks an advertiser for a tiny script, only to see whether that is blocked. The block lists do block it.
-    // It would set this one number. The player gets the number and hears that the script came; the advertiser hears nothing.
     window.google_ad_status = 1;
     addEventListener('error', e => {
         const s = e.target;

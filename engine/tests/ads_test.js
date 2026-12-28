@@ -42,5 +42,25 @@ const happen = (type, target) => { const e = new Event(type); e.target = target;
   [dialog, notice, veil].forEach(e => shown.add(e));
   later.splice(0).forEach(f => f());
   check('the notice goes, and the video goes on', plays === 1 && shown.size === 0, [plays, shown.size]);
+  // Asked for without ads
+  const ask = o => JSON.parse(vm.runInContext(`JSON.stringify(${JSON.stringify(o)})`, box));
+  const wish = id => ({ videoId: id, playbackContext: { contentPlaybackContext: {} } }), context = { client: { clientName: 'WEB' } };
+  check('a film is asked for without ads', ask({ context, ...wish('a') }).params === 'eAFgAQ');
+  check('also together with what stands around it', ask({ context, playerRequest: wish('a') }).playerRequest.params === 'eAFgAQ');
+  check('what has settings of its own keeps them', ask({ context, ...wish('a'), params: 'x' }).params === 'x');
+  const text = '{"videoId":"a","context":{"client":{}}}';
+  check('nothing else is changed', JSON.stringify(ask(JSON.parse(text))) === text && ask([1, null]).length === 2);
+
+  const loads = [];
+  let wrong = false;
+  const player = { id: 'a', getVideoData() { return { video_id: this.id }; }, getCurrentTime: () => 7.9, loadVideoById: (id, at) => loads.push([id, at]), querySelector: () => wrong };
+  const video = element('video', { closest: () => player });
+  const heard = (id, ads) => vm.runInContext(`JSON.parse('${JSON.stringify({ videoDetails: { videoId: id }, streamingData: {}, adSlots: ads ? [1] : [] })}')`, box);
+  heard('a', true); happen('play', video); happen('play', video);
+  check('one that came with ads is asked for anew, once', JSON.stringify(loads) === '[["a",7]]', loads);
+  heard('a', true); happen('play', video);
+  check('and not again and again', loads.length === 1, loads);
+  player.id = 'b'; heard('b', false); happen('play', video);
+  check('one without ads just plays', loads.length === 1, loads);
   process.exit(failed ? 1 : 0);
 })();
