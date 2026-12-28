@@ -469,7 +469,9 @@ fn tab_strip(a: platelet.state.App, mut v: ui.View<platelet.state.Msg>, s: plate
                     // A middle click still closes it.
                     let closing = active || each > 140.0
                     let room = each - (if closing { 84.0 } else { 50.0 }) - (if loud { 34.0 } else { 0.0 })
-                    if room >= 20.0 { v.text_box("t", fit(mut v, a.tabs[i].title, room - 2.0, ui.Font.sized(13.0, ui.FACE_MEDIUM)), .Fixed(room), .Fixed(18.0), title) }
+                    // A cut that leaves no letter says nothing.
+                    let short = if room >= 20.0 { fit(mut v, a.tabs[i].title, room - 2.0, ui.Font.sized(13.0, ui.FACE_MEDIUM)) } else { "" }
+                    if short != "…" && !short.is_empty() { v.text_box("t", short, .Fixed(room), .Fixed(18.0), title) }
                     v.space()
                     if loud { icon_button(mut v, s, "loud", if a.tabs[i].muted { Icon.Quiet } else { Icon.Loud }, 26.0, true, bg, .Mute { ix: i }) }
                     if closing { icon_button(mut v, s, "x", .Close, 26.0, true, bg, .CloseTab { ix: i }) }
