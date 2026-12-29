@@ -349,6 +349,17 @@ test "one page too many sends another to sleep, and none that is written in" {
     assert naps(a) == "nap 3;nap 4;nap 5;"
 }
 
+test "with sleep off, no number of pages sends one to sleep" {
+    let a = App { now: 1000, helper: .On, status: .Web, looks: 20, sleep: false }
+    a.tabs = []
+    for i in 1..21u64 { a.tabs.push(Tab { id: i, url: "https://a$i.example/", full: true, live: i < 20, used: i }) }
+    a.active = 11
+    send(mut a, .Pick { ix: 19 })
+    a.now += 10_000
+    a.doze()
+    assert naps(a) == "" && a.live_count() == 20
+}
+
 test "pages that had to stay are not without end" {
     let a = App { now: 1000, helper: .On, status: .Web, looks: 20 }
     a.tabs = []

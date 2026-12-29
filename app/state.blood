@@ -1114,6 +1114,8 @@ fn App.live_count(a: App) -> u64 {
 /// Sends pages to sleep while there are too many. Each is asked first, as only the engine knows
 /// whether something was written in it.
 fn App.thin(mut a: App) {
+    // Whoever wants them all awake has the memory for it.
+    if !a.sleep { return }
     let n: u64 = 0
     for t in a.tabs { if t.live && !t.media && !t.swift && a.now >= t.asked { n += 1 } }
     while n > MAX_LIVE {

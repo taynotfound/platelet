@@ -105,7 +105,7 @@ Ordinary pages stay out of WebKit, which needs more memory for them: 476 MB agai
 
 Background tabs are unloaded after about half a minute and keep their history and scroll position. A moon on their icon shows it. Pinned
 tabs, tabs that play sound, pages with a film stopped midway in the last ten minutes or with something typed in, and sites that may send
-you notifications stay loaded. So do the sites you choose, in the settings or in a tab's menu.
+you notifications stay loaded. So do the sites you choose, in the settings or in a tab's menu, and all of them with "Let tabs sleep" off.
 
 Pages in the full engine are drawn without the graphics card at first, because its driver takes up to 90 MB for each of them.
 A page that is too slow that way is loaded again with the card, and its site has it from then on until you close Platelet. If
