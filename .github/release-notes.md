@@ -5,24 +5,25 @@
 
 **On Windows (first test version):** download `Platelet-windows-x64.zip`, unpack all of it, and open `platelet.exe`. It is meant for 64-bit Windows 10 and 11. The program is not signed, so Windows will probably warn about an unknown publisher: "More info", then "Run anyway". So far it has only run on a test machine without a real graphics card, so please report how it goes on yours.
 
-**New since 0.1.0-alpha.8**, on Linux:
+**New since 0.1.0-alpha.9**, on Linux:
+
+- **Sign-ins come along between engines.** A site that opens in another engine has the sign-in from the engine that showed it last
+- **A window for all your Bitwarden logins.** `Ctrl+Shift+K` searches them as you type and copies a user name, password or code. A copied password leaves the clipboard after 30 seconds
+- **Less work for lively pages in the light engine.** On a page with 80 small pulsing dots it needs about a third of the processor time it did. Applications built with newer tools open sooner, and consoles such as those of game server panels cost less to draw
+- AI assistants connected over MCP can type into rich-text editors, choose from lists, upload files you name and look at a picture of a page
+- Fixed: tabs went to sleep although "Let tabs sleep" was off
+- Fixed: "Back" lost its pages when a tab changed engine
+- Fixed: DuckDuckGo results, and other strict sites, stayed white in dark mode
+- Fixed: hiding one row of a list hid all of them, for example every title on Hacker News
+- Fixed: reader view showed only the references of long Wikipedia articles
+- Peek windows have a close button and one for their sound
+- Bookmarks can be renamed and their address changed. Downloads are still listed after a restart. The menu of a tab can close those to its right
+- Tabs that do not fit in the row are counted, and narrow tabs keep their titles
+
+**New in 0.1.0-alpha.9**, on Linux:
 
 - **YouTube with the ad blocker.** YouTube could hold a video back when ads were blocked: sound without a picture, and "Something went wrong". Platelet now asks for videos in a way that comes without ads. It worked in our tests, with and without a login, but YouTube changes such things often. If it fails, choose "Allow or block ads on this site" in the commands (`Ctrl+Shift+P`), and please report it
 - Fixed: "Back" from a second YouTube video could lead to the start page, and not to the first video. The same went for other sites that change their address without loading a page
-
-**New in 0.1.0-alpha.8**, most of it in the engines for Linux:
-
-- **Much less work for the processor.** On our laptop YouTube in full screen went from 251 % to about 90 % of a processor thread for the whole system, in a window from 172 % to about 60 %, and a page that stands still from 58 % to about 10 %. Firefox still needs less for YouTube in a window (39 to 44 %)
-- Pages with videos move from the light engine to the full one, which unpacks them on the graphics chip. A video you start yourself is not interrupted: the site opens there on the next page or reload
-- YouTube plays sharper videos, and has autoplay on by default
-- YouTube no longer notices the ad blocker by one of its probes. We do not know yet whether its warning stays away for everybody
-- Videos and songs go on where they were stopped
-- Media keys and the desktop's player steer videos and songs
-- A reading list: `Ctrl+Shift+Y` keeps a page for later, `Ctrl+Shift+L` opens the list
-- Save a picture of a whole page, from the menu
-- Fixed: pages in the light engine that went blank some seconds after a page in the full engine
-- Fixed: tabs that flipped back and forth without end after quick clicks on the engine button
-- Fixed: dark mode kept some pages busy without end, drew frames around everything, and froze late on big pages
 
 From 0.1.0-alpha.2 or later, Platelet offers this version by itself on Linux. From 0.1.0-alpha.1, download it by hand once.
 
