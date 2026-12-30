@@ -1,31 +1,63 @@
-# A tag such as v0.1.0-alpha.1 packs an AppImage, opens pages with it on a clean Ubuntu, and only then publishes it.
+# Packs a new version, opens pages with it on a clean Ubuntu and on Windows, and only then keeps it as a draft.
+#
+# To make a release: raise VERSION in app/update.blood, write .github/release-notes.md, and push both to `main`.
+# Nobody has to push a tag, which sessions in the cloud cannot do: GitHub makes it once the draft is published.
+# A pushed tag such as v0.1.0-alpha.1 works as well, and so does starting this by hand on `main`.
 name: release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    # Not looked at for tags.
+    paths: [app/update.blood]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# Two runs for one version would both write its draft.
+concurrency:
+  group: release
 
 jobs:
   # Platelet compares its own version with the tags to know of updates.
   version:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+      new: ${{ steps.look.outputs.new }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Compare them
+      - name: Which version it is, and whether it is out already
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          grep -qF "VERSION: str = \"${GITHUB_REF_NAME#v}\"" app/update.blood || {
-            echo "::error::app/update.blood has another version than the tag"; exit 1
-          }
+          version=$(sed -n 's/.*VERSION: str = "\([^"]*\)".*/\1/p' app/update.blood)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]] || { echo "::error::no version in app/update.blood"; exit 1; }
+          tag=v$version
+          case "$GITHUB_REF" in
+            refs/tags/*) [ "$GITHUB_REF_NAME" = "$tag" ] || { echo "::error::app/update.blood has another version than the tag"; exit 1; } ;;
+            refs/heads/main) ;;
+            *) echo "::error::releases are made from main or a tag"; exit 1 ;;
+          esac
+          # Publishing a draft makes its tag, which starts this once more. Drafts are not in this list.
+          out=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          new=true
+          if grep -qxF "$tag" <<< "$out"; then new=false; echo "$tag is out already." >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
+    if: needs.version.outputs.new == 'true'
     uses: ./.github/workflows/ci.yml
+    with:
+      pack: true
 
   open:
     needs: build
@@ -36,6 +68,7 @@ jobs:
 
   windows:
     needs: version
+    if: needs.version.outputs.new == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/windows.yml
@@ -75,7 +108,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [open, windows, sources]
+    needs: [version, open, windows, sources]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -96,15 +129,18 @@ jobs:
         with:
           name: windows
           path: out
-      # As a draft, which only the owner sees: the packed file is tried by hand first. Then:
-      # gh release edit TAG --draft=false
+      # As a draft, which only the owner sees: the packed file is tried by hand first. Then the owner presses
+      # "Publish release" on GitHub, or runs: gh release edit TAG --draft=false
       - name: Keep it as a draft of a testing alpha
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           cd out
           sha256sum Platelet-x86_64.AppImage Platelet-windows-x64.zip library-sources.tar symbols.tar.xz > SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+          # An older draft of the same version gives way. One that is out stays as it is.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; done
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
             --title "Platelet ${TAG#v}" --notes-file ../.github/release-notes.md \
             Platelet-x86_64.AppImage Platelet-windows-x64.zip library-sources.tar symbols.tar.xz SHA256SUMS

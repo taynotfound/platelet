@@ -633,6 +633,8 @@ nothing about you.
 
 </details>
 
+**Making a release:** raise `VERSION` in `app/update.blood`, describe the changes in `.github/release-notes.md`, and push both to `main`. GitHub then builds and tests the packages for Linux and Windows and keeps them as a draft. No tag and no build on your own computer is needed. The owner tries the draft and publishes it on GitHub, which also makes the tag.
+
 ## Known problems
 
 - The light engine is young. Some pages look or work differently there; the button in the address bar opens them in WebKit.

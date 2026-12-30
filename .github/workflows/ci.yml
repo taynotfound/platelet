@@ -1,6 +1,6 @@
 # Written from pack/, engine/build.sh and the development setup.
 #
-# Checks and tests every push; packs the AppImage on a version tag and on demand.
+# Checks and tests every push; packs the AppImage for a release and on demand.
 # It publishes nothing: the AppImage is only kept as an artifact of the run. release.yml publishes it, with the
 # sources that THIRD_PARTY_NOTICES asks for.
 name: ci
@@ -10,8 +10,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # By `release`, for a version tag.
+  # By `release`, for a new version.
   workflow_call:
+    inputs:
+      pack:
+        description: Whether to pack the AppImage too
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,16 +33,16 @@ env:
   RUNTIME_URL: "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
   RUNTIME_SHA256: "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 
-# A newer push makes the older run pointless. Tags and hand-started runs always finish.
+# A newer push makes the older run pointless. Releases and hand-started runs always finish.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref_type == 'branch' && 'push' || github.run_id }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ !inputs.pack && github.event_name == 'push' && github.ref_type == 'branch' && 'push' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   # The engine for ordinary pages, a program of its own under the GPL. It takes long to build and changes seldom, so it
   # is kept by its commit.
   hemoglobin:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: inputs.pack || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -188,24 +193,24 @@ jobs:
       - name: Security keys in software, and nonsense for what reads their answers
         run: engine/tests/run.sh 60
 
-      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - if: inputs.pack || github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@v8.0.2
         with:
           name: browser
           path: out
 
-      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - if: inputs.pack || github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@v8.0.2
         with:
           name: hemoglobin
           path: out
 
       - name: Cookies that come to the light engine
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: inputs.pack || github.event_name == 'workflow_dispatch'
         run: chmod +x out/hemo && python3 engine/tests/light_cookies_test.py out/hemo
 
       - name: AppImage
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: inputs.pack || github.event_name == 'workflow_dispatch'
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 5 --retry-all-errors -o appimagetool "$APPIMAGETOOL_URL"
@@ -221,7 +226,7 @@ jobs:
           pack/appimage.sh out/platelet out "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" \
             "$RUNNER_TEMP/appimagetool" "$RUNNER_TEMP/runtime" out/Platelet-x86_64.AppImage
 
-      - if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - if: inputs.pack || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: appimage
